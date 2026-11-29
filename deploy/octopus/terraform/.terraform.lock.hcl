@@ -2,18 +2,18 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.terraform.io/octopusdeploy/octopusdeploy" {
-  version     = "1.22.0"
+  version     = "1.22.1"
   constraints = "~> 1.22"
   hashes = [
-    "h1:wlIAIp2GWCnPT0OabGssROsbcGBNX2dhvUHc8/pXMf8=",
-    "zh:057a35b186588fa39fd72e987c89ccd52d348d1649932858d8bd2b69559cdff6",
-    "zh:248038e2e50bb345a6f629dd09dc082eb9ca2eddd146149600df63c13d9ad60d",
-    "zh:41fe9052620b648e01362ccd50e87bde477cead2820c7f32859d8f9620be2795",
-    "zh:74630988ce26560f1aed6c1e5e7dd3654df4bf3ad32bc419d1a4055f9f19acae",
-    "zh:75590c9ffcb4c2a654f4df1e67b678fb73c322edacdb899d14baf79465f0af43",
-    "zh:8704b53027692f8d3af3e9c2a1cacc801d74612e32d59906117be5cf75410571",
-    "zh:ed88e1f7846bc5f04962716dec5564ecfd690aabac234866d658636662ec86d5",
-    "zh:f13cc1da73d66c3a86d1b1719896a008f2709bec1c9446d282edf64fa1190e7b",
-    "zh:f89b0bdc736b2f34e4d08561e174a1376be019568f6a6fc8ec3bca8022d7698c",
+    "h1:2OBD9cY2zLE+ov0N/kTptOX88WvCnnIHQVo9Y7KOhcA=",
+    "zh:03949ab8f66fbf28f4073408de29b517d62b2ac14e3e63bc19def30caec88004",
+    "zh:477a274c7557f9c02685a33d8852263542ac9620675afade3f14bad7055ace15",
+    "zh:760a5b7ff3df8d24882ae956e091118915e2084fa22f78650eef0cab5b35f91f",
+    "zh:8570b7d77304a0424478daecd47a90ee69f9f6609090ee7a05256465219d73d1",
+    "zh:91b783920f40c14bffebcd3aa1236437dc5d4cf805940e816f66bd90015c4401",
+    "zh:b61089f292db9c03e7c8dae5d7c607fb0821bf734a2a50162b18ba6b5ac536f3",
+    "zh:c04fa58333ed7600b4b296af02f89ab367cc660b7dc0e2e5b648eab0ed924984",
+    "zh:d275faaeda358786729cbe7078fc812f1974e7ec2bd0398d832c7f0d5829767a",
+    "zh:eadfc2ccfa5dac3af39c39edfd4f4a2f5df2e868e76e3bb2a4f27829ef929745",
   ]
 }
