@@ -158,12 +158,42 @@ public sealed partial class EfTwinStore
         }
 
         // Rows that arrived after their day was archived: only lifecycle events can (old source timestamps from backfills).
-        // Before the boundary only kept and late lifecycle rows remain, so their narrow columns are few and cheap to read
-        // through the (EventType, OccurredAt) index; the keep rule is applied here rather than in the query.
-        var remaining = await lifecycle.Where(e => e.OccurredAt < before)
-            .Select(e => new { e.OccurredAt, e.EventType, e.ChainId, e.Outcome }).ToListAsync(ct);
-        return remaining.Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome }))
-            .Select(r => JournalArchiveFormat.DayOf(r.OccurredAt)).Distinct().Order().ToList();
+        // Reading ChainId and Outcome for every lifecycle row before the boundary meant a key lookup per row or a scan of the
+        // clustered index (payloads in-row), which outlived the 5 minute timeout on a Basic tier. So read (Id, EventType,
+        // OccurredAt) from the narrow (EventType, OccurredAt) index first: the event type alone decides most rows, and only
+        // rows whose day is still undecided are fetched by clustered key, in short chunks, for their chain and outcome.
+        var candidates = await lifecycle.Where(e => e.OccurredAt < before)
+            .Select(e => new { e.Id, e.OccurredAt, e.EventType }).ToListAsync(ct);
+        var days = new SortedSet<DateOnly>();
+        var undecided = new List<(long Id, DateOnly Day)>();
+        foreach (var c in candidates)
+        {
+            if (keep.Unconditional.Contains(c.EventType))
+            {
+                continue;
+            }
+            var day = JournalArchiveFormat.DayOf(c.OccurredAt);
+            if (keep.Always.Contains(c.EventType) || keep.FailuresOnly.Contains(c.EventType))
+            {
+                undecided.Add((c.Id, day));
+            }
+            else
+            {
+                days.Add(day);
+            }
+        }
+
+        var sql = "SELECT e.* FROM " + JournalTable(db) + " e JOIN OPENJSON({0}) WITH (Id bigint '$') j ON e.Id = j.Id";
+        foreach (var chunk in undecided.Where(u => !days.Contains(u.Day)).Select(u => u.Id).Chunk(StreamChunk))
+        {
+            var rows = await db.ObservedEvents.FromSqlRaw(sql, JsonSerializer.Serialize(chunk)).AsNoTracking()
+                .Select(e => new { e.OccurredAt, e.EventType, e.ChainId, e.Outcome }).ToListAsync(ct);
+            foreach (var r in rows.Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome })))
+            {
+                days.Add(JournalArchiveFormat.DayOf(r.OccurredAt));
+            }
+        }
+        return days.ToList();
     }
 
     public async Task RefreshJournalStatisticsAsync(CancellationToken ct)

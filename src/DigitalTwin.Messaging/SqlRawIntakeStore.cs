@@ -201,8 +201,11 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
         // The sequence bound comes from the received_at index; the page itself is a clustered seek on sequence.
+        // The hint is required: without it MAX(sequence) is planned as a backward scan of the clustered index (ordered by
+        // sequence) that stops at the first row of the day, which for the oldest day reads every newer row and payload.
+        // On the Basic tier that outlived the retention timeout once the table passed ~1 GB, so retention never pruned.
         await using var bounds = new SqlCommand(
-            "SELECT MAX(sequence) FROM twin.raw_intake_events WHERE received_at >= @start AND received_at < @end", conn)
+            "SELECT MAX(sequence) FROM twin.raw_intake_events WITH (INDEX(ix_raw_intake_received)) WHERE received_at >= @start AND received_at < @end", conn)
             { CommandTimeout = RetentionCommandTimeoutSeconds };
         bounds.Parameters.AddWithValue("@start", start);
         bounds.Parameters.AddWithValue("@end", start.AddDays(1));
