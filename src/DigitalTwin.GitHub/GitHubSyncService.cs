@@ -929,7 +929,7 @@ public sealed partial class GitHubSyncService(
                         ProdDeployedAt = GetNestedDate(envs, PlatformCatalog.ProductionStage, "deployedAt"),
                         FtFailures = item.TryGetProperty("ftFailures", out var ft) && ft.TryGetInt32(out var ftv) ? ftv : 0,
                         Reverts = item.TryGetProperty("reverts", out var rv) && rv.TryGetInt32(out var rvv) ? rvv : 0,
-                        ColumnHistoryJson = item.TryGetProperty("columnHistory", out var ch) ? ch.GetRawText() : "[]",
+                        ColumnHistoryJson = item.TryGetProperty("columnHistory", out var ch) ? WorkItemColumnHistory.Normalize(ch) : "[]",
                         LinkedPrsJson = item.TryGetProperty("prs", out var prsEl) ? prsEl.GetRawText() : "[]",
                         CursorSessionsJson = item.TryGetProperty("cursorSessions", out var curEl) ? curEl.GetRawText() : "[]",
                         LatestStatusUrl = item.TryGetProperty("latestStatusComment", out var lsc) && lsc.ValueKind == JsonValueKind.Object && lsc.TryGetProperty("url", out var lsu) ? lsu.GetString() : null,
