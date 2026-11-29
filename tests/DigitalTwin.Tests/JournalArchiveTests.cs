@@ -153,6 +153,33 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     [Fact]
+    public async Task LateRowSearchFindsOnlyDaysWithRowsTheKeepRuleDoesNotKeep()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var keep = JournalRetentionService.Keep;
+        var always = keep.Always[0];
+        var failuresOnly = keep.FailuresOnly[0];
+        var unconditional = keep.Unconditional[0];
+        DateOnly D(int offset) => DateOnly.FromDateTime(Day1.AddDays(offset).UtcDateTime);
+
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("kept-failure", failuresOnly, Day1.AddHours(1), "chain-1", EventOutcome.Failure),
+            Lifecycle("chain-success", failuresOnly, Day1.AddDays(1).AddHours(1), "chain-2", EventOutcome.Success),
+            Lifecycle("config", unconditional, Day1.AddDays(2).AddHours(1), null, EventOutcome.Success),
+            Lifecycle("plain", "twin.test.unlisted", Day1.AddDays(3).AddHours(1), null, EventOutcome.Success),
+            Lifecycle("kept-chain", always, Day1.AddDays(4).AddHours(1), "chain-3", EventOutcome.Success),
+            Lifecycle("no-chain", always, Day1.AddDays(5).AddHours(1), null, EventOutcome.Success),
+            Lifecycle("after-boundary", "twin.test.unlisted", Day1.AddDays(7).AddHours(1), null, EventOutcome.Success)
+        ], default);
+
+        var days = await store.GetCompactableJournalDaysAsync(Day1.AddDays(7), keep, default);
+
+        Assert.Equal([D(1), D(3), D(5)], days);
+    }
+
+    [Fact]
     public async Task OverTheSizeBudgetEverythingButTheLastHourIsArchived()
     {
         var clock = new ManualClock(Day1.AddHours(10));
