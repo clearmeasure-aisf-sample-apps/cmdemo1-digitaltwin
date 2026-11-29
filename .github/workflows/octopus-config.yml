@@ -63,7 +63,7 @@ jobs:
           echo "ARM_ACCESS_KEY=$KEY" >> "$GITHUB_ENV"
           echo "account=$ACCOUNT" >> "$GITHUB_OUTPUT"
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
 
