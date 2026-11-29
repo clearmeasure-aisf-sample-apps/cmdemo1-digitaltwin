@@ -59,7 +59,7 @@ jobs:
       - name: Validate deploy scripts
         run: for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
 
