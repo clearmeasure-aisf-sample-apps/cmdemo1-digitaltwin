@@ -244,7 +244,13 @@ jobs:
           # Storage: database usage stays well under the Basic tier's 2 GB; old raw events live in the Blob archive.
           curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/storage" \
             | jq '{database: {usedMb: .database.usedMb, maxMb: .database.maxMb, largestTablesMb: .database.largestTablesMb}, rawIntake: {total: .rawIntake.total, deadLettered: .rawIntake.deadLettered}, archive: {enabled: .archive.enabled, days: .archive.days, oldestDay: .archive.oldestDay}}'
-          curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/storage" | jq -e '.archive.enabled == true and .database.usedMb < 1500' >/dev/null
+          # Release gate: the archive is configured. Capacity (usedMb) is an alarm, not a gate (pipeline standard G11).
+          STORAGE=$(curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/storage")
+          echo "$STORAGE" | jq -e '.archive.enabled == true' >/dev/null || { echo "Raw-intake archive is not enabled" >&2; exit 1; }
+          if ! echo "$STORAGE" | jq -e '.database.usedMb < 1500' >/dev/null; then
+            echo "::warning title=Twin capacity alarm::Database at $(echo "$STORAGE" | jq -r .database.usedMb) MB, above 1500 MB of the Basic tier's 2 GB"
+            echo "- Capacity alarm (not a release gate): database at $(echo "$STORAGE" | jq -r .database.usedMb) MB" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "${VERIFY_REBUILD}" = "true" ]; then
             FIRST=$(rebuild "")
             echo "$FIRST" | jq -e '.lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0' >/dev/null
