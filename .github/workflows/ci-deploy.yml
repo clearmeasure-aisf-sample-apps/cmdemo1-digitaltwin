@@ -34,7 +34,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6.0.1
+      - uses: actions/checkout@v7.0.1
 
       - name: Setup .NET 11
         uses: actions/setup-dotnet@v6
@@ -78,7 +78,7 @@ jobs:
       version: ${{ steps.rc.outputs.version }}
       image: ${{ steps.rc.outputs.image }}
     steps:
-      - uses: actions/checkout@v6.0.1
+      - uses: actions/checkout@v7.0.1
 
       - name: Azure login
         env:
@@ -135,7 +135,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6.0.1
+      - uses: actions/checkout@v7.0.1
 
       - uses: actions/download-artifact@v8
         with:
@@ -161,7 +161,7 @@ jobs:
       && (needs.octopus-release.result == 'success' || needs.octopus-release.result == 'skipped')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6.0.1
+      - uses: actions/checkout@v7.0.1
 
       - name: Azure login
         env:
