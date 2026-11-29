@@ -246,7 +246,7 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
             SELECT CAST(ISNULL(SUM(a.used_pages), 0) * 8 / 1024.0 AS float)
             FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = p.partition_id
             WHERE p.object_id = OBJECT_ID('twin.raw_intake_events')
-            """, conn) { CommandTimeout = RetentionCommandTimeoutSeconds };
+            """, conn);
         return Math.Round((double)(await cmd.ExecuteScalarAsync(ct) ?? 0d), 1);
     }
 
