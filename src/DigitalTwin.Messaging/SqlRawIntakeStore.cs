@@ -47,8 +47,12 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
             CREATE INDEX ix_raw_intake_received ON twin.raw_intake_events (received_at) INCLUDE (processed_at);
         """;
 
-    // Retention reads and deletes whole days; the Basic tier needs more than the 30 s default.
-    private const int RetentionCommandTimeoutSeconds = 120;
+    // Retention reads and deletes whole days in the background. On the Basic tier (5 DTU) the database sits at 100% DTU
+    // while it is full and intake retries, so a 120 s timeout starved every run before it could free space (Nov 29:
+    // three runs in a row ended in SqlException 258). Retention is not on a request path: give it ten minutes, and
+    // delete in smaller chunks so each statement holds its locks and log briefly.
+    private const int RetentionCommandTimeoutSeconds = 600;
+    private const int DeleteChunk = 100;
 
     private string ConnectionString => options.Value.ConnectionString;
 
@@ -251,7 +255,7 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         var deleted = 0;
         await using var conn = new SqlConnection(ConnectionString);
         await conn.OpenAsync(ct);
-        foreach (var chunk in ids.Chunk(500))
+        foreach (var chunk in ids.Chunk(DeleteChunk))
         {
             await using var cmd = new SqlCommand(
                 "DELETE FROM twin.raw_intake_events WHERE id IN (SELECT CAST(value AS uniqueidentifier) FROM OPENJSON(@ids))", conn)
