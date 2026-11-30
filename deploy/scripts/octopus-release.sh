@@ -46,7 +46,8 @@ for ENV in $ENVIRONMENTS; do
     TASK_ID=$(api "${B}/api/${SPACE}/releases/${RELEASE_ID}/deployments?take=20" | jq -r --arg e "$ENV_ID" '[.Items[] | select(.EnvironmentId == $e)][0].TaskId // empty')
     if [ -z "$TASK_ID" ]; then
       TASK_ID=$(jq -n --arg r "$RELEASE_ID" --arg e "$ENV_ID" '{ReleaseId: $r, EnvironmentId: $e, Comments: "Promoted by ci-deploy after the previous environment succeeded"}' \
-        | api -X POST -H "Content-Type: application/json" -d @- "${B}/api/${SPACE}/deployments" | jq -r .TaskId)
+        | api -X POST -H "Content-Type: application/json" -d @- "${B}/api/${SPACE}/deployments" | jq -r ".TaskId // empty")
+      if [ -z "$TASK_ID" ]; then echo "Octopus did not start a ${ENV} deployment of ${VERSION}" >&2; exit 1; fi
       echo "Promoted ${VERSION} to ${ENV}: ${TASK_ID}"
     fi
   fi
