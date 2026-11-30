@@ -18,3 +18,6 @@ artifacts/
 *.tfstate
 *.tfstate.*
 *.tfvars
+build-metrics/
+__pycache__/
+*.pyc

@@ -29,4 +29,7 @@ public sealed record FactKeys
     public string? ResourceId { get; init; }
 
     public string? ResourceGroup { get; init; }
+
+    /// <summary>A build step's numbers from the build-step metrics convention (#83).</summary>
+    public BuildStepMetrics? Metrics { get; init; }
 }

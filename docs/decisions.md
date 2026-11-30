@@ -509,3 +509,16 @@ Following the domain research in the prompt's prior-art references:
   - Extra instances add facts, which feed per-system questions and domain events, but no read models yet. Change chains and DORA for a second system wait for system-keyed read models.
   - Nothing in the live twin configures an extra instance, and no credential was created for one.
 
+## ADR-048: Build Steps Report Their Numbers Through a Check-Run Convention
+- **Context**: #75 needs every build step with its numbers: tests per suite, coverage against its baseline, warnings, architecture violations and security findings. Workflow jobs give pass or fail only (#83).
+- **Decision**:
+  - **Convention:** CI publishes one check run per step, named `metrics / <step>`. Its output summary carries the marker `<!-- twin-build-metrics/v1 -->` and one fenced `json` block. The block holds the step, its kind (`tests`, `coverage`, `warnings`, `architecture` or `findings`), the workflow run id and attempt, and that kind's numbers. The full format is in [build-step-metrics.md](build-step-metrics.md).
+    - A check run, not a job summary or artifact, because GitHub puts the summary in the `check_run` webhook the twin already receives. The twin needs no API call and no credential.
+    - The marker decides, not the name, so any repository in any system is read without twin code.
+  - **Facts:** a completed check run carrying the block becomes the neutral fact `twin.build.metrics.reported`. It is keyed `<repo>:metrics:<run>:<attempt>:<step>`, so the `created` and `completed` deliveries are one step. Anything malformed stays an ignored check run.
+  - **Domain events:** the fact becomes a `BuildStepCompleted` of its build, using the same build id as the run's jobs, with `metrics` set. Its title states the numbers. A failed metrics step is a deciding step, so "Build failed" names it.
+  - **Publisher:** `scripts/ci/build_metrics.py` publishes the checks with the job's `GITHUB_TOKEN` (`checks: write`). It reads TRX, Cobertura (the standard's G5 arithmetic and `coverage-baseline.json`), the MSBuild log, and SARIF (CodeQL or Qodana, without baselined or suppressed findings). It reports and never gates: missing inputs or a read-only token write nothing and exit 0.
+- **Trade-offs**:
+  - The numbers come from what the repository publishes, so a repository can misreport. This is no worse than its job conclusions, and every metrics event links its check run.
+  - Check runs are not polled. A missed webhook loses that step's numbers, but the job's pass or fail still arrives.
+  - The twin's own build has one test project for unit and Testcontainers tests. It reports them as one `integration` suite. Coverage and CodeQL for the twin arrive with std-ci (G5, G6).

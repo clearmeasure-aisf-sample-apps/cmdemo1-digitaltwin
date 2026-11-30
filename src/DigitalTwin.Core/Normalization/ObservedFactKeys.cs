@@ -74,6 +74,27 @@ public static class ObservedFactKeys
                         Branch = Str(job, "head_branch")
                     };
                 }
+            case GitHubEventNormalizer.BuildMetricsSubjectType:
+                {
+                    // Webhook: { check_run: {...} } whose output summary carries the convention block.
+                    var check = root.TryGetProperty("check_run", out var cr) && cr.ValueKind == JsonValueKind.Object ? cr : root;
+                    var report = BuildMetricsConvention.TryParse(Path(check, "output", "summary"));
+                    if (report is null)
+                    {
+                        return FactKeys.None;
+                    }
+                    return new FactKeys
+                    {
+                        RunId = report.RunId,
+                        RunAttempt = report.RunAttempt,
+                        StepName = report.Step,
+                        StepStartedAt = Date(check, "started_at"),
+                        StepCompletedAt = Date(check, "completed_at"),
+                        Commit = Str(check, "head_sha"),
+                        Branch = Path(check, "check_suite", "head_branch"),
+                        Metrics = report.Metrics
+                    };
+                }
             case "change":
                 {
                     var pr = root.TryGetProperty("pull_request", out var p) && p.ValueKind == JsonValueKind.Object ? p : default;

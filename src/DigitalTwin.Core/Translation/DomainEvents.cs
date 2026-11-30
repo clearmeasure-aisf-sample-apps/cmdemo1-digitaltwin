@@ -122,6 +122,9 @@ public sealed record DomainEvent
 
     /// <summary>RolledOut only: <see cref="RolloutConfidence"/>.</summary>
     public string? Confidence { get; init; }
+
+    /// <summary>BuildStepCompleted from a metrics check (#83): the step's numbers.</summary>
+    public BuildStepMetrics? Metrics { get; init; }
     public IReadOnlyList<string> DecidingSteps { get; init; } = [];
     public IReadOnlyList<string> EvidenceKeys { get; init; } = [];
     public IReadOnlyList<long> EvidenceEventIds { get; init; } = [];

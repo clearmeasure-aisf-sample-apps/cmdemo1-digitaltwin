@@ -274,6 +274,11 @@ public static class GitHubEventNormalizer
         ParseCheck(JsonElement root, string eventName, string? action, string repoShortName, DateTimeOffset fallbackTime)
     {
         var objName = eventName == "check_run" ? "check_run" : "check_suite";
+        if (eventName == "check_run" && GetString(root, "check_run", "status") == "completed"
+            && BuildMetricsConvention.TryParse(GetString(root, "check_run", "output", "summary")) is { } report)
+        {
+            return ParseBuildMetrics(root, report, repoShortName, fallbackTime);
+        }
         var id = GetLong(root, objName, "id") ?? 0;
         var name = GetString(root, objName, "name") ?? eventName;
         var conclusion = GetString(root, objName, "conclusion");
@@ -300,6 +305,45 @@ public static class GitHubEventNormalizer
             null,
             fallbackTime);
     }
+
+    /// <summary>A check run that carries the build-step metrics convention (#83): one build step's numbers.</summary>
+    private static (string, string, string, string, EventOutcome, string, string?, string, string?, DateTimeOffset)
+        ParseBuildMetrics(JsonElement root, BuildMetricsConvention.Report report, string repoShortName, DateTimeOffset fallbackTime)
+    {
+        var id = GetLong(root, "check_run", "id") ?? 0;
+        var conclusion = GetString(root, "check_run", "conclusion");
+        var sha = GetString(root, "check_run", "head_sha");
+        var at = ParseDate(GetString(root, "check_run", "completed_at")) ?? fallbackTime;
+        var outcome = BuildMetricsOutcome(conclusion);
+        var subject = report.RunId is { } run
+            ? $"{repoShortName}:metrics:{run}:{report.RunAttempt ?? 1}:{report.Step}"
+            : $"{repoShortName}:check_run:{id}";
+        return (
+            BuildMetricsEventType,
+            BuildMetricsSubjectType,
+            subject,
+            "reported",
+            outcome,
+            $"[{repoShortName}] Build step '{report.Step}' {report.Metrics.Describe()}{(string.IsNullOrEmpty(conclusion) ? "" : $" ({conclusion})")}",
+            GetString(root, "check_run", "html_url"),
+            string.IsNullOrEmpty(sha) ? $"check:{id}" : $"sha:{sha}",
+            null,
+            at);
+    }
+
+    /// <summary>Neutral fact type for a build step's numbers (#83); any CI connector reading the convention emits it.</summary>
+    public const string BuildMetricsEventType = "twin.build.metrics.reported";
+
+    public const string BuildMetricsSubjectType = "buildMetrics";
+
+    internal static EventOutcome BuildMetricsOutcome(string? conclusion) => conclusion?.ToLowerInvariant() switch
+    {
+        "success" or "neutral" => EventOutcome.Success,
+        "failure" or "timed_out" or "action_required" => EventOutcome.Failure,
+        "cancelled" => EventOutcome.Canceled,
+        "skipped" => EventOutcome.Skipped,
+        _ => EventOutcome.None
+    };
 
     private static (string, string, string, string, EventOutcome, string, string?, string, string?, DateTimeOffset)
         ParseRelease(JsonElement root, string? action, string repoShortName, DateTimeOffset fallbackTime)

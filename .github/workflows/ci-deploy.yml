@@ -33,6 +33,9 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write # build step metrics (docs/build-step-metrics.md): named "metrics / <step>" check runs
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -45,10 +48,23 @@ jobs:
         run: dotnet restore cmdemo1-digitaltwin.sln
 
       - name: Build solution
-        run: dotnet build cmdemo1-digitaltwin.sln --configuration Release --no-restore
+        run: dotnet build cmdemo1-digitaltwin.sln --configuration Release --no-restore "-flp:logfile=build-metrics/compile.log;verbosity=minimal"
 
       - name: Test solution (unit, architecture, Testcontainers SQL Server integration)
-        run: dotnet test cmdemo1-digitaltwin.sln --configuration Release --no-build --verbosity normal
+        run: dotnet test cmdemo1-digitaltwin.sln --configuration Release --no-build --verbosity normal --logger trx --results-directory TestResults
+
+      # Reports, never gates (#83): the numbers the twin shows for this build's steps. Coverage and the security scan
+      # arrive with the standard's std-ci (G5, G6).
+      - name: Build step metrics (twin-build-metrics/v1)
+        if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/build_metrics.py warnings --step warnings --log build-metrics/compile.log --warnings-as-errors
+          python3 scripts/ci/build_metrics.py tests --step unit-and-integration-tests --suite integration --trx 'TestResults/**/*.trx'
+          python3 scripts/ci/build_metrics.py architecture --step architecture --trx 'TestResults/**/*.trx' --class-contains ArchitectureTests
 
       - name: Validate Bicep templates
         run: |
@@ -57,7 +73,9 @@ jobs:
           az bicep build --file infra/servicebus.bicep
 
       - name: Validate deploy scripts
-        run: for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
+        run: |
+          for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
+          python3 scripts/ci/test_build_metrics.py
 
       - uses: hashicorp/setup-terraform@v4
         with:
