@@ -430,3 +430,15 @@ Following the domain research in the prompt's prior-art references:
   - **Surfaces:** `GET /api/pipeline-shapes`, `GET /api/pipeline-shapes/{system}`, `GET /api/pipeline-shapes/{system}/baseline-candidate`, MCP `get_pipeline_shape` and `get_pipeline_drift`.
 - **Next**: slice 2 adds Azure per environment, dashboard stages from the shape, a persisted drift store and alerts on High drift. Slice 3 moves the baseline into the GitOps config with #77.
 - **Verified by** `PipelineShapeTests` (recorded cmdemo1 Octopus and GitHub responses, comparer cases, service history, baseline round-trip, MCP) and `PipelineShapeApiTests` (SQL Server).
+
+## ADR-042: Deployment Steps Come from Octopus Task Details, Read by the Poll
+
+- **Context**: #75 needs every deployment's steps with outcomes, and `DeploymentFailed` to name the failing step. The Octopus subscription only delivers task-level events, and the poll never read the activity tree (#82).
+- **Decision**:
+  - **Read:** during the existing Octopus poll, deploy tasks that finished (Success, Failed, Canceled, TimedOut) within `Twin:Octopus:StepDetails:LookbackHours` (6) get `GET /tasks/{id}/details?verbose=false&tail=0`. At most `MaxTasksPerPoll` (10) are read per poll, newest first. A task read once is not read again by the same process (bounded to 2,000 ids). A failed read is logged and retried next poll; it never fails the poll. A terminal deployment webhook already triggers a follow-up poll, so steps arrive within that poll.
+  - **No log text:** `tail=0` returns no log lines, and the parser keeps only the activity name, status and times.
+  - **Facts:** `OctopusTaskDetailsParser` gives one `twin.octopus.step.finished` fact per "Step N:" activity, plus "Acquire packages". The fact carries the step name, ordinal, number, status, a warning flag, times and duration in a compact payload (about 400 bytes). The key `octopus:step:{task}:{activity}` makes webhook-triggered and repeated polls idempotent. A new catalog source, `OctopusTaskDetails`, lists the row.
+  - **Translation (rules 1.1.0):** `deployment.step` turns a step fact into `DeploymentStepCompleted`. Its kind comes from the step name with `DeploymentStepKinds` (#80), and its outcome is passed, failed, skipped or canceled. A passed sign-off step shares the sign-off answer's event, keeping who answered. `DeploymentFailed` names its failed steps ("… failed at Migrate database").
+- **Trade-off**: about 15 journal rows per deployment. They go through the normal intake, so they're subject to retention and the size cap like every other fact.
+- **Not yet**: steps of running deployments (live progress), runbook steps, and per-instance spaces (#78 slice 2).
+- **Verified by** `DeploymentStepFactTests` (recorded cmdemo1 task details, the translation, and the poll against a stubbed Octopus with SQLite).

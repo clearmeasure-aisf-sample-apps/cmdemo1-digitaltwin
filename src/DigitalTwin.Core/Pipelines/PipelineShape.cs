@@ -30,6 +30,8 @@ public static class DeploymentStepKinds
         }
         return name switch
         {
+            _ when Has(name, "sign-off") || Has(name, "signoff") || Has(name, "approval") => SignOffGate,
+            _ when Has(name, "revert") || Has(name, "rollback") || Has(name, "roll back") => Rollback,
             _ when Has(name, "restore point") => RestorePoint,
             _ when Has(name, "migrat") => SchemaMigration,
             _ when Has(name, "acceptance") => AcceptanceTests,

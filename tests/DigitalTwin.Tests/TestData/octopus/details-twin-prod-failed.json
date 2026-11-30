@@ -1,0 +1,157 @@
+{
+ "Task": {
+  "Id": "ServerTasks-12391845",
+  "Name": "Deploy",
+  "Description": "Deploy cmdemo1-digitaltwin release 1.0.151 to prod",
+  "State": "Failed",
+  "QueuedTime": null,
+  "StartTime": "2026-11-30T01:25:05.641+00:00",
+  "CompletedTime": "2026-11-30T01:55:15.553+00:00",
+  "ErrorMessage": "The deployment failed because one or more steps failed.",
+  "FinishedSuccessfully": false,
+  "SpaceId": "Spaces-355",
+  "Arguments": {
+   "DeploymentId": "Deployments-60609"
+  }
+ },
+ "ActivityLogs": [
+  {
+   "Id": "ServerTasks-12391845_K8R13KYYKU",
+   "Name": "Apply compliance policies",
+   "Started": "2026-11-30T01:25:05.434+00:00",
+   "Ended": "2026-11-30T01:25:05.487+00:00",
+   "Status": "SuccessWithWarning",
+   "Children": [],
+   "LogElements": []
+  },
+  {
+   "Id": "ServerTasks-12391845_K8R13KYYKU",
+   "Name": "Deploy cmdemo1-digitaltwin release 1.0.151 to prod",
+   "Started": "2026-11-30T01:25:06.073+00:00",
+   "Ended": "2026-11-30T01:55:15.554+00:00",
+   "Status": "Failed",
+   "ShowAtSummaryLevel": true,
+   "Children": [
+    {
+     "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05",
+     "Name": "Acquire packages",
+     "Started": "2026-11-30T01:25:06.095+00:00",
+     "Ended": "2026-11-30T01:25:13.056+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/88d8aebc727f4d1baf23ca2663b4664f",
+       "Name": "DynamicWorker 26-11-28-0731-sexdn",
+       "Started": "2026-11-30T01:25:06.567+00:00",
+       "Ended": "2026-11-30T01:25:13.056+00:00",
+       "Status": "Success",
+       "Children": [
+        {
+         "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/88d8aebc727f4d1baf23ca2663b4664f/7ace5171fca6442990006f0eae6606b5",
+         "Name": "Clean packages",
+         "Started": "2026-11-30T01:25:06.685+00:00",
+         "Ended": "2026-11-30T01:25:07.482+00:00",
+         "Status": "Success",
+         "Children": [],
+         "LogElements": []
+        },
+        {
+         "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/88d8aebc727f4d1baf23ca2663b4664f/dba21ef1825a41c7a0a676ef56fd2fc3",
+         "Name": "Acquiring package octopusdeploy/worker-tools v6.6.5-ubuntu.24.04",
+         "Started": "2026-11-30T01:25:07.923+00:00",
+         "Ended": "2026-11-30T01:25:12.788+00:00",
+         "Status": "Success",
+         "Children": [
+          {
+           "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/88d8aebc727f4d1baf23ca2663b4664f/dba21ef1825a41c7a0a676ef56fd2fc3/9002ea3614e7494a89a15f14059aa0d3",
+           "Name": "Download package octopusdeploy/worker-tools v6.6.5-ubuntu.24.04 directly from Docker Registry v2 'docker-hub' at https://index.docker.io",
+           "Started": "2026-11-30T01:25:08.315+00:00",
+           "Ended": "2026-11-30T01:25:12.617+00:00",
+           "Status": "Success",
+           "Children": [],
+           "LogElements": []
+          }
+         ],
+         "LogElements": []
+        },
+        {
+         "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/88d8aebc727f4d1baf23ca2663b4664f/d0c534f6291040e68150a9fd99749941",
+         "Name": "Acquiring package cmdemo1-digitaltwin v1.0.151",
+         "Started": "2026-11-30T01:25:07.928+00:00",
+         "Ended": "2026-11-30T01:25:08.710+00:00",
+         "Status": "Success",
+         "Children": [],
+         "LogElements": []
+        }
+       ],
+       "LogElements": []
+      },
+      {
+       "Id": "ServerTasks-12391845_K8R13KYYKU/2f13df2abde94117abea25f589fe1a05/4c454a2ee15849579970b29222d78da3",
+       "Name": "Download dependencies to Octopus Server cache",
+       "Started": "2026-11-30T01:25:07.696+00:00",
+       "Ended": "2026-11-30T01:25:07.718+00:00",
+       "Status": "Success",
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391845_K8R13KYYKU/915972ea63ff4f238c230d022674afbf",
+     "Name": "Step 2: Deploy twin",
+     "Started": "2026-11-30T01:25:13.068+00:00",
+     "Ended": "2026-11-30T01:55:13.065+00:00",
+     "Status": "Failed",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391845_K8R13KYYKU/915972ea63ff4f238c230d022674afbf/3b7c4d12223e4b52a6b5b2b26252a297",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:25:13.068+00:00",
+       "Ended": "2026-11-30T01:55:13.064+00:00",
+       "Status": "Failed",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391845_K8R13KYYKU/95a4d7afcf874090a91c1db0d8a7a0cb",
+     "Name": "Step 3: Register hooks and subscriptions",
+     "Started": "2026-11-30T01:55:13.065+00:00",
+     "Ended": null,
+     "Status": "Skipped",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391845_K8R13KYYKU/bed4f4eb474d4365a7ef8d25800fbc03",
+     "Name": "Step 4: Verify twin",
+     "Started": "2026-11-30T01:55:13.065+00:00",
+     "Ended": null,
+     "Status": "Skipped",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391845_K8R13KYYKU/7cc1106735654660ad929204afa98651",
+     "Name": "Release packages",
+     "Started": "2026-11-30T01:55:13.075+00:00",
+     "Ended": "2026-11-30T01:55:13.075+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    }
+   ],
+   "LogElements": []
+  }
+ ]
+}
