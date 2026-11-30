@@ -3,7 +3,7 @@ using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Translation;
 
-/// <summary>Domain event names in the system's ubiquitous language (#75 catalog v1): the Work, Change, Build, Release, Deploy, Promote, Rollout and Health phases.</summary>
+/// <summary>Domain event names in the system's ubiquitous language (#75 catalog v1): the Work, Change, Build, Release, Deploy, Promote, Rollout, Health and Done phases.</summary>
 public static class DomainEventTypes
 {
     public const string WorkItemOpened = nameof(WorkItemOpened);
@@ -14,6 +14,9 @@ public static class DomainEventTypes
     public const string ChangeReviewed = nameof(ChangeReviewed);
     public const string ChangeMerged = nameof(ChangeMerged);
     public const string ChangeAbandoned = nameof(ChangeAbandoned);
+
+    /// <summary>The change reached production and passed the health window (a prod RolledOut whose release names its commit).</summary>
+    public const string ChangeDelivered = nameof(ChangeDelivered);
 
     public const string BuildStarted = nameof(BuildStarted);
     public const string BuildStepStarted = nameof(BuildStepStarted);
@@ -49,7 +52,7 @@ public static class DomainEventTypes
         BuildStarted, BuildStepStarted, BuildStepCompleted, BuildSucceeded, BuildFailed, BuildCanceled, ArtifactPublished,
         ReleaseCreated,
         DeploymentQueued, DeploymentStarted, DeploymentStepStarted, DeploymentStepCompleted, DeploymentSucceeded, DeploymentFailed, DeploymentCanceled,
-        ReleasePromoted, RolledOut,
+        ReleasePromoted, RolledOut, ChangeDelivered,
         StageUnhealthy, StageRecovered,
         UnrecognizedInfrastructureChange
     ];
@@ -120,7 +123,7 @@ public sealed record DomainEvent
     public string? Actor { get; init; }
     public double? DurationSeconds { get; init; }
 
-    /// <summary>RolledOut only: <see cref="RolloutConfidence"/>.</summary>
+    /// <summary>RolledOut and ChangeDelivered: <see cref="RolloutConfidence"/>.</summary>
     public string? Confidence { get; init; }
 
     /// <summary>BuildStepCompleted from a metrics check (#83): the step's numbers.</summary>

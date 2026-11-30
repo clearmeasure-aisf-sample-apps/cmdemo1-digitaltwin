@@ -301,5 +301,41 @@
       "resourceGroups": []
     }
   ],
-  "defaultAzureStage": "shared"
+  "defaultAzureStage": "shared",
+  "azureResourceRules": [
+    {
+      "pipelineId": "twin-observer",
+      "nameTokens": [
+        "twin"
+      ],
+      "nameContains": [
+        "cmdemo1twin"
+      ],
+      "resourceGroups": []
+    },
+    {
+      "pipelineId": "app-dashboard",
+      "nameTokens": [
+        "dashboard"
+      ],
+      "nameContains": [],
+      "resourceGroups": []
+    },
+    {
+      "pipelineId": "app-ui",
+      "nameTokens": [
+        "ui"
+      ],
+      "nameContains": [],
+      "resourceGroups": []
+    },
+    {
+      "pipelineId": "measurement-scorecard",
+      "nameTokens": [
+        "scorecard"
+      ],
+      "nameContains": [],
+      "resourceGroups": []
+    }
+  ]
 }

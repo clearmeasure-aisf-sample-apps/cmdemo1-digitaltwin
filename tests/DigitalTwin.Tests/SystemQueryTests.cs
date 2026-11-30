@@ -117,8 +117,15 @@ public sealed class SystemQueryServiceTests : IAsyncLifetime, IAsyncDisposable
         var view = await _queries.ListSystemsAsync(default);
         Assert.Equal(["cmdemo1", "contoso"], view.Systems.Select(s => s.Id));
         var cmdemo1 = view.Systems[0];
-        Assert.DoesNotContain("cmdemo1-digitaltwin", cmdemo1.Repositories);
+        // #75 slice 3a: the repositories as they are today. The twin's own repository deploys through cmdemo1's lifecycle; retired ones are not listed.
+        Assert.Contains("cmdemo1-digitaltwin", cmdemo1.Repositories);
+        Assert.Equal(1, cmdemo1.Repositories.Count(r => r == "cmdemo1-digitaltwin"));
+        foreach (var retired in new[] { "cmdemo1-aisf", "cmdemo1-fworker", "cmdemo1-app2-ui", "cmdemo1-scorecard" })
+        {
+            Assert.DoesNotContain(retired, cmdemo1.Repositories);
+        }
         Assert.DoesNotContain("twin-observer", cmdemo1.Pipelines);
+        Assert.DoesNotContain("factory-agentic", cmdemo1.Pipelines);
         Assert.Equal("Spaces-355", cmdemo1.OctopusSpaceId);
         Assert.Equal("prod", cmdemo1.ProductionStage);
         Assert.Equal(2, cmdemo1.EventsLast24Hours);

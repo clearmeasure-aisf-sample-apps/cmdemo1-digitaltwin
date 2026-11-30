@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.3.0";
+    public const string Version = "1.4.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";
@@ -50,6 +50,7 @@ public static class TranslationRules
     public const string SignOffAnswered = "signoff.answered";
     public const string ReleasePromoted = "release.promoted";
     public const string RolledOut = "rollout";
+    public const string ChangeDelivered = "change.delivered";
     public const string HealthIncident = "health.incident";
     public const string StageRecovered = "health.recovered";
     public const string WorkItemOpened = "work.opened";

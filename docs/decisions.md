@@ -536,3 +536,26 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - ARM locks writes on both groups while the move runs (usually minutes, up to four hours), so cmdemo1 nonprod promotions are held for the window.
   - Each container app's environment reference and the Event Grid watch on the twin's own group need a redeploy right after the move. The runbook does both in step 6. A read-only runtime identity is still a separate decision: the "read only" acceptance criterion needs it, and it is a new credential.
+
+## ADR-050: Step 1 Resolves Azure Resources from Platform Rules; ChangeDelivered Needs a Commit (#75 Slice 3a)
+- **Context**: step 1 still guessed cmdemo1 meaning from names. The Azure normalizers and the Azure sync assigned the pipeline and deployable with `Contains("ui")`, `"dashboard"` and `"twin"`, so any name containing the letters "ui" (a "build" cache, a "guid" store) was the Work Orders UI, and a twin vault (`kvcmdemo1twin…`) was only recognized by the letters "twin". The Octopus normalizer matched project slugs by substring, so `contoso-web` matched `contoso-web-beta`. `ChangeDelivered` was deferred from slice 2 for lack of a release → commit link (#75).
+- **Decision** (rules 1.4.0):
+  - **Rules, not names in code:** `azureResourceRules` in the platform definition, `{ pipelineId, nameTokens, nameContains, resourceGroups }`, first match wins.
+    - `nameTokens` match whole tokens of the name, split on `-`, `_`, `.` and `/`.
+    - `nameContains` is for compact names without separators, such as Key Vault and storage accounts.
+    - A matched rule's deployable is its pipeline's `deployableName`. Anything unmatched belongs to `defaultPipelineId` with no deployable, as before.
+  - **One resolver:** `PlatformDefinition.ResolveAzureResource` is used by both Azure normalizer paths, by the Azure sync's resource snapshots and revision facts, and by the twin-own check (`IsTwinResource`, or the `purpose=digital-twin` tag). The Octopus message fallback uses the same whole-token match as the translator (`FindOctopusProjectInText`).
+  - **The translator re-resolves Azure facts from their step-1 keys:** the resource id, or the Container App name on revision facts, whose stage stays the tag-derived one. So rows journaled before a rule change are judged by today's rules on read. The stored `PipelineId`, `DeployableName` and `StageName` stay on the row for compatibility.
+  - **`ChangeDelivered`:** a `RolledOut` in the system's production stage whose release has provenance becomes one `ChangeDelivered`.
+    - Provenance means `ReleaseProvenance`: system, pipeline, version and commit, read by the query service from the Octopus release projection. That is the same link the change chain uses.
+    - The event carries the rollout's version, stage and confidence, the commit, and the pull request of a `ChangeMerged` whose merge commit is that commit.
+    - Without provenance nothing is emitted; the `RolledOut` still stands. A release whose pipeline id more than one system declares is skipped, not guessed.
+  - **Catalog:** `list_systems` and `/api/systems` list observed repositories minus retired ones, plus the twin's own repository, which deploys through the system's lifecycle. Retired pipelines are not listed. `observedRepositories` is unchanged, so history, hooks and reconciliation still read retired repositories.
+- **Not done**:
+  - Commits between the previous production release and this one are not listed as delivered. That needs a commit-range read per release.
+  - The Azure sync's workload-id fallbacks (a Container App without a deployable is keyed "ui", a Static Web App "dashboard") stay, because changing them would re-key stored workloads.
+  - Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
+- **Trade-offs**:
+  - Changing a rule changes how history reads, which is intended (ADR-040), and every domain event id changes with the version bump.
+  - Resources named outside the rules fall to the system's GitOps pipeline, so a new app needs a rule. The rule is data in the platform definition, not code.
+

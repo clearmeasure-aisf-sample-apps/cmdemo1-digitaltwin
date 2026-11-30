@@ -110,7 +110,7 @@ public static class OctopusEventNormalizer
 
         var projectName = projectId is not null && projectNamesById is not null && projectNamesById.TryGetValue(projectId, out var pn)
             ? pn
-            : InferProjectFromMessage(platform, message);
+            : platform.FindOctopusProjectInText(message);
         var stageName = envId is not null && environmentNamesById is not null && environmentNamesById.TryGetValue(envId, out var en)
             ? en
             : InferStageFromMessage(platform, message);
@@ -220,18 +220,6 @@ public static class OctopusEventNormalizer
             : category.EndsWith("Succeeded", StringComparison.Ordinal) || category.EndsWith("Healthy", StringComparison.Ordinal)
                 ? EventOutcome.Success
                 : EventOutcome.None;
-
-    private static string? InferProjectFromMessage(PlatformDefinition platform, string message)
-    {
-        foreach (var slug in platform.OctopusProjectPipelines.Keys.OrderByDescending(k => k.Length))
-        {
-            if (message.Contains(slug, StringComparison.OrdinalIgnoreCase))
-            {
-                return slug;
-            }
-        }
-        return null;
-    }
 
     private static string? InferStageFromMessage(PlatformDefinition platform, string message)
     {

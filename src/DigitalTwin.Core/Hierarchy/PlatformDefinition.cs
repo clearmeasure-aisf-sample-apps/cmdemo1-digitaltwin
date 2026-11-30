@@ -54,6 +54,13 @@ public sealed class PlatformDefinition
     /// <summary>Stage for Azure resources no rule matches.</summary>
     public string DefaultAzureStage { get; init; } = "shared";
 
+    /// <summary>
+    /// First match wins: a resource whose name has any of the whole tokens (split on '-', '_', '.', '/'), or that sits in any
+    /// listed resource group, or whose compact name (no separators, e.g. Key Vault and storage) contains a listed value, belongs to the pipeline (and its deployable). Unmatched resources belong to <see cref="DefaultPipelineId"/>
+    /// with no deployable (ADR-050). Replaces name guessing in step 1.
+    /// </summary>
+    public List<AzureResourceRule> AzureResourceRules { get; init; } = [];
+
     /// <summary>The active (not declared-only) stages in delivery order: two or three, the last one is production.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> DeliveryStageNames => Stages.Where(s => !s.IsDeclaredOnly).OrderBy(s => s.Order).Select(s => s.Name).ToList();
@@ -125,6 +132,8 @@ public sealed class PlatformDefinition
         }
         errors.AddRange(RepositoryPipelines.Concat(OctopusProjectPipelines).Where(kv => !known.Contains(kv.Value))
             .Select(kv => $"'{kv.Key}' maps to unknown pipeline '{kv.Value}'"));
+        errors.AddRange(AzureResourceRules.Where(r => !known.Contains(r.PipelineId))
+            .Select(r => $"azureResourceRules maps to unknown pipeline '{r.PipelineId}'"));
         errors.AddRange(Stages.GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => $"stage '{g.Key}' is duplicated"));
 
         if (errors.Count > 0)
@@ -164,6 +173,78 @@ public sealed class PlatformDefinition
         return DefaultAzureStage;
     }
 
+    /// <summary>
+    /// The pipeline, deployable and stage an Azure resource belongs to, from <see cref="AzureResourceRules"/> and
+    /// <see cref="AzureStageRules"/> only: no names are written in code (ADR-050).
+    /// </summary>
+    public AzureResourceOwner ResolveAzureResource(string? resourceName, string? resourceGroup)
+    {
+        var stage = InferStageFromAzureResourceName(resourceName, resourceGroup);
+        if (string.IsNullOrWhiteSpace(resourceName) && string.IsNullOrWhiteSpace(resourceGroup))
+        {
+            return new AzureResourceOwner(DefaultPipelineId, null, stage);
+        }
+        var tokens = NameTokens(resourceName);
+        foreach (var rule in AzureResourceRules)
+        {
+            if (rule.NameTokens.Any(t => tokens.Contains(t))
+                || (resourceName is not null && rule.NameContains.Any(c => resourceName.Contains(c, StringComparison.OrdinalIgnoreCase)))
+                || rule.ResourceGroups.Any(rg => string.Equals(rg, resourceGroup, StringComparison.OrdinalIgnoreCase)))
+            {
+                var pipeline = Pipelines.FirstOrDefault(p => p.Id.Equals(rule.PipelineId, StringComparison.OrdinalIgnoreCase));
+                return new AzureResourceOwner(pipeline?.Id ?? rule.PipelineId, pipeline?.DeployableName, stage);
+            }
+        }
+        return new AzureResourceOwner(DefaultPipelineId, null, stage);
+    }
+
+    /// <summary>True when the resource belongs to the twin's own observer pipeline (ADR-002).</summary>
+    public bool IsTwinResource(string? resourceName, string? resourceGroup)
+    {
+        var owner = ResolveAzureResource(resourceName, resourceGroup).PipelineId;
+        return Pipelines.Exists(p => p.IsTwinObserver && p.Id.Equals(owner, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The Octopus project slug (declared in <see cref="OctopusProjectPipelines"/> or on a pipeline) that the text names as a whole token, longest first.</summary>
+    public string? FindOctopusProjectInText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        return OctopusProjectPipelines.Keys
+            .Concat(Pipelines.Where(p => !string.IsNullOrWhiteSpace(p.OctopusProjectSlug)).Select(p => p.OctopusProjectSlug!))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(k => k.Length)
+            .ThenBy(k => k, StringComparer.Ordinal)
+            .FirstOrDefault(slug => NamesToken(text, slug));
+    }
+
+    /// <summary>The value appears as a whole slug token: "cmdemo1-ui" does not match "cmdemo1-ui-runtime" or "xcmdemo1-ui".</summary>
+    public static bool NamesToken(string text, string slug)
+    {
+        if (string.IsNullOrEmpty(slug))
+        {
+            return false;
+        }
+        for (var at = text.IndexOf(slug, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(slug, at + 1, StringComparison.OrdinalIgnoreCase))
+        {
+            var end = at + slug.Length;
+            if ((at == 0 || !IsSlugChar(text[at - 1])) && (end == text.Length || !IsSlugChar(text[end])))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsSlugChar(char c) => char.IsLetterOrDigit(c) || c is '-' or '_';
+
+    private static HashSet<string> NameTokens(string? name)
+        => string.IsNullOrWhiteSpace(name)
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : name.Split(['-', '_', '.', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private static string? ShortName(string? repositoryName)
     {
         if (string.IsNullOrWhiteSpace(repositoryName))
@@ -192,7 +273,8 @@ public sealed class PlatformDefinition
         OctopusProjectPipelines = new(OctopusProjectPipelines, StringComparer.OrdinalIgnoreCase),
         OctopusProjectDeployables = new(OctopusProjectDeployables, StringComparer.OrdinalIgnoreCase),
         AzureStageRules = AzureStageRules,
-        DefaultAzureStage = DefaultAzureStage
+        DefaultAzureStage = DefaultAzureStage,
+        AzureResourceRules = AzureResourceRules
     };
 
     /// <summary>Immutable cmdemo1 definition used when a caller (typically a test) passes no system. Never mutated; not ambient state.</summary>
@@ -326,7 +408,14 @@ public sealed class PlatformDefinition
                 new("prod", ["-prod", "cmdemo1prod"], [prod]),
                 new("pool", ["-pool", "cmdemo1pool"], [])
             ],
-            DefaultAzureStage = "shared"
+            DefaultAzureStage = "shared",
+            AzureResourceRules =
+            [
+                new("twin-observer", ["twin"], ["cmdemo1twin"], []),
+                new("app-dashboard", ["dashboard"], [], []),
+                new("app-ui", ["ui"], [], []),
+                new("measurement-scorecard", ["scorecard"], [], [])
+            ]
         };
     }
 }
@@ -410,3 +499,13 @@ public sealed class AzurePlatform
 }
 
 public sealed record StageInferenceRule(string Stage, string[] NameContains, string[] ResourceGroups);
+
+/// <summary>
+/// Resources whose name has one of <paramref name="NameTokens"/> as a whole token, whose name contains one of <paramref name="NameContains"/>
+/// (for compact names without separators, such as Key Vault and storage accounts), or that sit in one of <paramref name="ResourceGroups"/>,
+/// belong to the pipeline.
+/// </summary>
+public sealed record AzureResourceRule(string PipelineId, string[] NameTokens, string[] NameContains, string[] ResourceGroups);
+
+/// <summary>Who an Azure resource belongs to: pipeline, deployable (null for infrastructure no app owns) and stage.</summary>
+public sealed record AzureResourceOwner(string PipelineId, string? Deployable, string? Stage);

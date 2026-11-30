@@ -175,5 +175,66 @@ public static partial class DomainTranslator
                 _order.Add(id);
             }
         }
+
+        // ---------------- Done ----------------
+
+        /// <summary>
+        /// A rollout to the system's production stage is a ChangeDelivered when the release's provenance names its commit. The pull
+        /// request comes from a ChangeMerged whose merge commit is that commit. Without provenance nothing is emitted: a delivery is
+        /// never named without its commit (the RolledOut still stands). Commits between the previous production release and this one
+        /// are not listed in v1 (ADR-050).
+        /// </summary>
+        private void AddDeliveries()
+        {
+            if (provenance.Count == 0)
+            {
+                return;
+            }
+            var rollouts = _order.Select(id => _events[id])
+                .Where(e => e.Type == DomainEventTypes.RolledOut && e.Version is not null && e.PipelineId is not null)
+                .OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal)
+                .ToList();
+            foreach (var rollout in rollouts)
+            {
+                var system = registry.Find(rollout.SystemId);
+                if (system is null || !string.Equals(rollout.Stage, system.ProductionStage, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var commit = provenance
+                    .Where(p => string.Equals(p.SystemId, rollout.SystemId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(p.PipelineId, rollout.PipelineId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(p.Version, rollout.Version, StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(p.Commit))
+                    .Select(p => p.Commit.Trim().ToLowerInvariant())
+                    .Order(StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (commit is null)
+                {
+                    continue;
+                }
+                var merged = _order.Select(id => _events[id])
+                    .Where(e => e.Type == DomainEventTypes.ChangeMerged && e.SystemId == rollout.SystemId
+                        && string.Equals(e.Commit, commit, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                var logical = $"delivered:{rollout.Id}";
+                var id = EventId(TranslationRules.ChangeDelivered, rollout.SystemId, logical);
+                _events[id] = rollout with
+                {
+                    Id = id,
+                    Type = DomainEventTypes.ChangeDelivered,
+                    RuleId = TranslationRules.ChangeDelivered,
+                    Commit = commit,
+                    PullRequest = merged?.PullRequest,
+                    RepositoryId = merged?.RepositoryId ?? rollout.RepositoryId,
+                    Title = $"{rollout.Deployable ?? "Release"} {rollout.Version}{ShortSha(commit)}{(merged?.PullRequest is { } pr ? $", change #{pr}," : "")} delivered to {Label(rollout.Stage)}",
+                    Outcome = $"rolled out to {Label(rollout.Stage)} and healthy for {HealthWindow.TotalMinutes:0} minutes ({rollout.Confidence})",
+                    EvidenceKeys = merged is null ? rollout.EvidenceKeys : [.. rollout.EvidenceKeys.Concat(merged.EvidenceKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    EvidenceEventIds = merged is null ? rollout.EvidenceEventIds : [.. rollout.EvidenceEventIds.Concat(merged.EvidenceEventIds).Distinct().Order()]
+                };
+                _order.Add(id);
+            }
+        }
     }
 }

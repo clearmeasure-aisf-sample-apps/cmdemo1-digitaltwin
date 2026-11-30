@@ -127,7 +127,7 @@ public sealed partial class AzureSyncService(
                                 Channel = IngestionChannel.Poll,
                                 CorrelationId = workload.ActiveRevisionName,
                                 ChainId = workload.ActiveRevisionName,
-                                PipelineId = workload.DeployableName == "ui" ? "app-ui" : "system-gitops",
+                                PipelineId = platform.ResolveAzureResource(workload.ResourceName, res.ResourceGroup).PipelineId,
                                 StageName = workload.StageName,
                                 DeployableName = workload.DeployableName,
                                 Actor = "azure-container-apps",
@@ -491,12 +491,13 @@ public sealed partial class AzureSyncService(
                 tagPurpose = tagsEl.TryGetProperty("purpose", out var tp) ? tp.GetString() : null;
             }
 
-            var isTwin = name.Contains("twin", StringComparison.OrdinalIgnoreCase) ||
+            var owner = platform.ResolveAzureResource(name, rg);
+            var isTwin = platform.IsTwinResource(name, rg) ||
                          string.Equals(tagPurpose, "digital-twin", StringComparison.OrdinalIgnoreCase);
 
             var stage = !string.IsNullOrWhiteSpace(tagEnv)
                 ? tagEnv
-                : platform.InferStageFromAzureResourceName(name, rg);
+                : owner.Stage;
 
             var address = !string.IsNullOrWhiteSpace(fqdn) ? $"https://{fqdn}"
                 : !string.IsNullOrWhiteSpace(defaultHost) ? $"https://{defaultHost}"
@@ -512,7 +513,7 @@ public sealed partial class AzureSyncService(
                 ResourceGroup = rg,
                 Location = location,
                 StageName = stage,
-                DeployableName = tagDeployable ?? (name.Contains("-ui", StringComparison.OrdinalIgnoreCase) ? "ui" : name.Contains("-dashboard", StringComparison.OrdinalIgnoreCase) ? "dashboard" : null),
+                DeployableName = tagDeployable ?? owner.Deployable,
                 ProvisioningState = provState,
                 ResourceHealthStatus = string.IsNullOrWhiteSpace(rh.Status) ? (string.IsNullOrWhiteSpace(provState) ? "unknown" : provState.ToLowerInvariant()) : rh.Status,
                 ResourceHealthSummary = rh.Summary,

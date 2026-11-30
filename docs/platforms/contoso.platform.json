@@ -120,5 +120,10 @@
     { "stage": "dev", "nameContains": ["-dev"], "resourceGroups": ["rg-contoso-dev"] },
     { "stage": "prod", "nameContains": ["-prod"], "resourceGroups": ["rg-contoso-prod"] }
   ],
-  "defaultAzureStage": "shared"
+  "defaultAzureStage": "shared",
+  "azureResourceRules": [
+    { "pipelineId": "twin-observer", "nameTokens": ["twin"], "nameContains": ["contosotwin"], "resourceGroups": [] },
+    { "pipelineId": "storefront", "nameTokens": ["web", "storefront"], "nameContains": [], "resourceGroups": [] },
+    { "pipelineId": "api", "nameTokens": ["api"], "nameContains": [], "resourceGroups": [] }
+  ]
 }
