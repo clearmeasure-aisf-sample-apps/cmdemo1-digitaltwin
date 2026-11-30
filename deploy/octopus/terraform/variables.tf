@@ -40,6 +40,12 @@ variable "rollout_environment" {
   default     = "prod"
 }
 
+variable "lifecycle_name" {
+  description = "Existing space lifecycle the twin is promoted on (looked up, never changed): tdd automatic, uat and prod manual. deploy/scripts/octopus-release.sh promotes each manual phase once the previous one succeeds."
+  type        = string
+  default     = "cmdemo1-lifecycle"
+}
+
 variable "auto_deploy" {
   description = "Promote each release through every phase automatically once the previous one succeeds."
   type        = bool

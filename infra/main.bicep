@@ -92,6 +92,14 @@ param platformTag string = 'clear-measure'
 @description('Platform definition JSON for a platform other than cmdemo1 (see docs/setup/README.md). Empty observes cmdemo1.')
 param platformJson string = ''
 
+@description('The twin\'s own environment (#77). prod is the live twin (names unchanged). tdd and uat test a release first: their own Container App, Basic database and intake queue, scale to zero, no archive, no polling or live webhooks.')
+@allowed([
+  'tdd'
+  'uat'
+  'prod'
+])
+param environmentName string = 'prod'
+
 var compactSlug = replace(toLower(systemSlug), '-', '')
 var suffix = take(uniqueString(subscription().id, resourceGroup().id, '${systemSlug}-twin'), 5)
 var tags = {
@@ -101,12 +109,16 @@ var tags = {
   layer: 'platform-observer'
 }
 
+var isProd = environmentName == 'prod'
+var envSuffix = isProd ? '' : '-${environmentName}'
+var deployArchiveHere = deployArchive && isProd
 var logName = 'log-${systemSlug}-twin'
 var caeName = 'cae-${systemSlug}-twin'
-var appName = 'ca-${systemSlug}-twin'
+var appName = 'ca-${systemSlug}-twin${envSuffix}'
 var kvName = take('kv${compactSlug}twin${suffix}', 24)
 var sqlServerName = 'sql-${systemSlug}-twin-${suffix}'
-var sqlDbName = 'sqldb-${systemSlug}-twin'
+var sqlDbName = 'sqldb-${systemSlug}-twin${envSuffix}'
+var intakeQueueName = 'twin-intake${envSuffix}'
 var sqlAdminLogin = 'twinadmin'
 var sqlConnectionString = 'Server=tcp:${sqlServerName}${az.environment().suffixes.sqlServerHostname},1433;Database=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;'
 
@@ -217,7 +229,7 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = {
 var archiveAccountName = take('st${compactSlug}twin${suffix}', 24)
 var archiveContainerName = 'raw-intake-archive'
 
-resource archiveAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = if (deployArchive) {
+resource archiveAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = if (deployArchiveHere) {
   name: archiveAccountName
   location: location
   tags: tags
@@ -233,12 +245,12 @@ resource archiveAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = if (dep
   }
 }
 
-resource archiveBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (deployArchive) {
+resource archiveBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (deployArchiveHere) {
   parent: archiveAccount
   name: 'default'
 }
 
-resource archiveContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (deployArchive) {
+resource archiveContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (deployArchiveHere) {
   parent: archiveBlobService
   name: archiveContainerName
   properties: {
@@ -247,13 +259,13 @@ resource archiveContainer 'Microsoft.Storage/storageAccounts/blobServices/contai
 }
 
 // Shared key via listKeys (Contributor-compatible: no role assignment needed); passed only as a Container App secret.
-var archiveConnectionString = deployArchive
+var archiveConnectionString = deployArchiveHere
   ? 'DefaultEndpointsProtocol=https;AccountName=${archiveAccountName};AccountKey=${archiveAccount!.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
   : ''
 
-var archiveSecrets = deployArchive ? [{ name: 'archive-connection', value: archiveConnectionString }] : []
+var archiveSecrets = deployArchiveHere ? [{ name: 'archive-connection', value: archiveConnectionString }] : []
 
-var archiveEnv = deployArchive
+var archiveEnv = deployArchiveHere
   ? [
       { name: 'Twin__Archive__Provider', value: 'AzureBlob' }
       { name: 'Twin__Archive__Container', value: archiveContainerName }
@@ -275,10 +287,11 @@ var serviceBusNamespaceName = 'sb-${systemSlug}-twin'
 var platformEnv = empty(platformJson) ? [] : [{ name: 'Twin__Platform__Json', value: platformJson }]
 
 module serviceBus 'servicebus.bicep' = if (deployServiceBus) {
-  name: 'deploy-${systemSlug}-twin-servicebus'
+  name: 'deploy-${systemSlug}-twin-servicebus${envSuffix}'
   params: {
     location: location
     namespaceName: serviceBusNamespaceName
+    queueName: intakeQueueName
     identityName: twinIdentityName
     tags: tags
     auth: serviceBusAuth
@@ -301,16 +314,24 @@ var intakeEnv = serviceBusUsesKey
   ? [
       { name: 'Twin__Messaging__Transport', value: 'AzureServiceBus' }
       { name: 'Twin__Messaging__ServiceBusConnectionString', secretRef: 'servicebus-connection' }
+      { name: 'Twin__Messaging__QueueName', value: intakeQueueName }
     ]
   : intakeOnServiceBus
   ? [
       { name: 'Twin__Messaging__Transport', value: 'AzureServiceBus' }
       { name: 'Twin__Messaging__ServiceBusNamespace', value: serviceBus!.outputs.namespaceFqdn }
       { name: 'Twin__Messaging__ManagedIdentityClientId', value: serviceBus!.outputs.identityClientId }
+      { name: 'Twin__Messaging__QueueName', value: intakeQueueName }
     ]
   : [
       { name: 'Twin__Messaging__Transport', value: 'SqlServer' }
     ]
+
+// tdd and uat only prove a release: no polling, no follow-up refreshes, no live webhooks (the hooks step runs in prod).
+var environmentEnv = isProd ? [] : [
+  { name: 'Twin__EnableBackgroundWorkers', value: 'false' }
+  { name: 'Twin__EnvironmentName', value: environmentName }
+]
 
 var twinPublicUrl = 'https://${appName}.${managedEnvironment.properties.defaultDomain}'
 
@@ -368,8 +389,8 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
           name: 'twin'
           image: containerImage
           resources: {
-            cpu: json('1.0')
-            memory: '2Gi'
+            cpu: isProd ? json('1.0') : json('0.5')
+            memory: isProd ? '2Gi' : '1Gi'
           }
           env: concat([
             { name: 'ASPNETCORE_URLS', value: 'http://+:8080' }
@@ -384,7 +405,7 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'GH_PAT', secretRef: 'gh-pat' }
             { name: 'WEBHOOK_SECRET', secretRef: 'webhook-secret' }
             { name: 'TWIN_API_KEY', secretRef: 'twin-api-key' }
-          ], intakeEnv, archiveEnv, alertEnv, platformEnv)
+          ], intakeEnv, archiveEnv, alertEnv, platformEnv, environmentEnv)
           probes: [
             {
               type: 'Startup'
@@ -413,8 +434,9 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
           ]
         }
       ]
+      // tdd and uat scale to zero between releases: they cost only while a release is being proven.
       scale: {
-        minReplicas: 1
+        minReplicas: isProd ? 1 : 0
         maxReplicas: 1
       }
     }
@@ -428,5 +450,5 @@ output managedEnvironmentName string = managedEnvironment.name
 output keyVaultName string = keyVault.name
 output sqlServerName string = sqlServer.name
 output sqlDatabaseName string = sqlDatabase.name
-output archiveAccountName string = deployArchive ? archiveAccountName : ''
+output archiveAccountName string = deployArchiveHere ? archiveAccountName : ''
 output intakeTransport string = intakeOnServiceBus ? 'AzureServiceBus' : 'SqlServer'

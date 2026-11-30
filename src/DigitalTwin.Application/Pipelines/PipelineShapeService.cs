@@ -58,6 +58,9 @@ public sealed partial class PipelineShapeService(
 
     public DateTimeOffset? LastDiscoveryAt { get; private set; }
 
+    /// <summary>When discovery last ran, whether or not it succeeded; the scheduler backs off from this.</summary>
+    public DateTimeOffset? LastDiscoveryAttemptAt { get; private set; }
+
     /// <summary>Discovers every system (or one). Discoveries never overlap.</summary>
     public async Task DiscoverAsync(string? systemId, CancellationToken ct)
     {
@@ -72,6 +75,7 @@ public sealed partial class PipelineShapeService(
         }
         finally
         {
+            LastDiscoveryAttemptAt = clock.GetUtcNow();
             _gate.Release();
         }
     }
@@ -105,7 +109,10 @@ public sealed partial class PipelineShapeService(
         var projects = fragments.Any(f => !f.Complete && f.Source == "octopus") && previous is not null
             ? previous.Projects
             : fragments.SelectMany(f => f.Projects);
-        var environments = fragments.SelectMany(f => f.Environments).ToList();
+        // Environments come from Octopus: an incomplete Octopus read keeps them together with the projects above.
+        var environments = fragments.Any(f => !f.Complete && f.Source == "octopus") && previous is not null
+            ? [.. previous.Environments]
+            : fragments.SelectMany(f => f.Environments).ToList();
         if (environments.Count == 0 && previous is not null)
         {
             environments = [.. previous.Environments];
@@ -225,7 +232,8 @@ public sealed partial class PipelineShapeDiscoveryService(
             using var timer = new PeriodicTimer(SignalCheck, clock);
             do
             {
-                var last = shapes.LastDiscoveryAt;
+                // Back off from the last attempt, so a discovery that keeps failing retries every 6 hours, not every 5 minutes.
+                var last = shapes.LastDiscoveryAttemptAt;
                 var signalled = connectors.GetHealth().Any(h => h.LastShapeSignalAt is { } at && (last is null || at > last));
                 if (last is null || signalled || clock.GetUtcNow() - last >= Interval)
                 {

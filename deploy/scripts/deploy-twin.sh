@@ -4,21 +4,31 @@
 # TWIN_WHAT_IF=true is the gate used before the rollout: the image must be in the registry and a Bicep what-if of the
 # release must delete nothing; nothing is deployed.
 # Used by GitHub Actions (ci-deploy.yml) and by the Octopus process in deploy/octopus/terraform.
+# TWIN_ENVIRONMENT (tdd | uat | prod, default prod) picks the twin instance (#77): tdd and uat get <app>-<env>, their own
+# Basic database and intake queue, and their own API key and webhook secret from Key Vault (twin-env-secrets.sh).
 # Expects an Azure CLI session (deploy/scripts/azure-login.sh). Secrets come from the environment only and are never echoed.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE is required (registry/repository:tag)}"
 : "${VERSION:?VERSION is required (the release candidate version the new revision must serve)}"
 : "${ARM_CLIENT_ID:?}" "${ARM_CLIENT_SECRET:?}" "${ARM_TENANT_ID:?}" "${ARM_SUBSCRIPTION_ID:?}"
-: "${OCTOPUS_URL:?}" "${OCTOPUS_API_KEY:?}" "${GH_PAT:?}" "${WEBHOOK_SECRET:?}" "${TWIN_API_KEY:?}"
+: "${OCTOPUS_URL:?}" "${OCTOPUS_API_KEY:?}" "${GH_PAT:?}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SLUG="${TWIN_SYSTEM_SLUG:-cmdemo1}"
 RG="${TWIN_RESOURCE_GROUP:-rg-${SLUG}-nonprod}"
-APP="${TWIN_APP_NAME:-ca-${SLUG}-twin}"
+TWIN_ENVIRONMENT="${TWIN_ENVIRONMENT:-prod}"
+case "$TWIN_ENVIRONMENT" in tdd|uat|prod) ;; *) echo "TWIN_ENVIRONMENT must be tdd, uat or prod (was ${TWIN_ENVIRONMENT})" >&2; exit 1 ;; esac
+ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
+APP="${TWIN_APP_NAME:-ca-${SLUG}-twin}${ENV_SUFFIX}"
 ACR_NAME="${ACR_NAME:-acrcmdemo1chu4gq}"
 ACR_RG="${ACR_RESOURCE_GROUP:-$RG}"
-DEPLOYMENT_NAME="${TWIN_DEPLOYMENT_NAME:-deploy-${SLUG}-twin}"
+DEPLOYMENT_NAME="${TWIN_DEPLOYMENT_NAME:-deploy-${SLUG}-twin}${ENV_SUFFIX}"
+export TWIN_ENVIRONMENT TWIN_RESOURCE_GROUP="$RG" TWIN_SYSTEM_SLUG="$SLUG"
+# shellcheck source=twin-env-secrets.sh
+source "$ROOT/deploy/scripts/twin-env-secrets.sh"
+: "${WEBHOOK_SECRET:?}" "${TWIN_API_KEY:?}"
+echo "== Twin environment ${TWIN_ENVIRONMENT}: ${APP} in ${RG}"
 # Another platform: TWIN_SYSTEM_SLUG names the twin's resources, TWIN_PLATFORM_FILE is its *.platform.json (docs/setup/README.md).
 PLATFORM_JSON=""
 if [ -n "${TWIN_PLATFORM_FILE:-}" ]; then PLATFORM_JSON=$(grep -vE '^[[:space:]]*//' "$TWIN_PLATFORM_FILE" | jq -c .); fi
@@ -73,7 +83,7 @@ trap 'rm -f "$PARAMS_FILE"' EXIT
 jq -n \
   --arg img "$IMAGE" --arg acrUser "$ACR_USER" --arg acrPass "$ACR_PASS" --arg oid "$DEPLOYER_OID" --arg sqlPass "$SQL_PASS" \
   --arg azCid "$ARM_CLIENT_ID" --arg azSec "$ARM_CLIENT_SECRET" --arg azTid "$ARM_TENANT_ID" --arg azSub "$ARM_SUBSCRIPTION_ID" \
-  --arg octoUrl "$OCTOPUS_URL" --arg octoKey "$OCTOPUS_API_KEY" --arg ghPat "$GH_PAT" --arg whSec "$WEBHOOK_SECRET" --arg apiKey "$TWIN_API_KEY" --arg slug "$SLUG" --arg platformJson "$PLATFORM_JSON" \
+  --arg octoUrl "$OCTOPUS_URL" --arg octoKey "$OCTOPUS_API_KEY" --arg ghPat "$GH_PAT" --arg whSec "$WEBHOOK_SECRET" --arg apiKey "$TWIN_API_KEY" --arg slug "$SLUG" --arg platformJson "$PLATFORM_JSON" --arg envName "$TWIN_ENVIRONMENT" \
   '{
     "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
     "contentVersion": "1.0.0.0",
@@ -93,7 +103,8 @@ jq -n \
       "webhookSecret": { "value": $whSec },
       "twinApiKey": { "value": $apiKey },
       "systemSlug": { "value": $slug },
-      "platformJson": { "value": $platformJson }
+      "platformJson": { "value": $platformJson },
+      "environmentName": { "value": $envName }
     }
   }' > "$PARAMS_FILE"
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
@@ -109,8 +120,9 @@ if [ "$WHAT_IF" = "true" ]; then
   echo "$CHANGES" | cut -f1 | sort | uniq -c
   echo "$CHANGES" | awk -F'\t' '$1 != "Ignore" && $1 != "NoChange" { print "  " $1 ": " $2 }' | sed -E 's#/subscriptions/[^/]+#/subscriptions/<sub>#'
   if echo "$CHANGES" | grep -q '^Delete'; then echo "What-if would delete resources; refusing to promote ${VERSION}" >&2; exit 1; fi
-  FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
-  if [ -n "${TWIN_OUTPUT_FILE:-}" ]; then echo "https://${FQDN}" > "$TWIN_OUTPUT_FILE"; fi
+  # A first tdd or uat release has no app yet; the what-if above shows it being created.
+  FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv 2>/dev/null || true)
+  if [ -n "${TWIN_OUTPUT_FILE:-}" ] && [ -n "$FQDN" ]; then echo "https://${FQDN}" > "$TWIN_OUTPUT_FILE"; fi
   echo "Gate passed for ${VERSION}"
   exit 0
 fi

@@ -46,6 +46,11 @@ public static class PipelineBaselinesConfiguration
         {
             throw new InvalidOperationException($"Twin:PipelineBaselines names systems the twin does not mirror: {string.Join(", ", unknown)}");
         }
+        var shapeless = baselines.Where(b => b.Shape is null).Select(b => b.SystemId).ToList();
+        if (shapeless.Count > 0)
+        {
+            throw new InvalidOperationException($"Twin:PipelineBaselines entries have no shape: {string.Join(", ", shapeless)}");
+        }
         return [.. baselines.Select(b => b with
         {
             Shape = PipelineShape.Create(b.SystemId, b.Shape.DiscoveredAt, b.Shape.Builds ?? [], b.Shape.Projects ?? [], b.Shape.Environments ?? [])

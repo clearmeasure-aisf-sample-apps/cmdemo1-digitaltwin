@@ -25,10 +25,11 @@ public static class OctopusShapeParser
             var environments = Items(environmentsDoc.RootElement)
                 .Select(e => (Id: Str(e, "Id") ?? "", Name: Str(e, "Name") ?? "", Order: Int(e, "SortOrder") ?? int.MaxValue))
                 .Where(e => e.Id.Length > 0)
+                .DistinctBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(e => e.Order).ThenBy(e => e.Name, StringComparer.Ordinal)
                 .ToList();
             var envName = environments.ToDictionary(e => e.Id, e => e.Name, StringComparer.OrdinalIgnoreCase);
-            var lifecycles = Items(lifecyclesDoc.RootElement).Where(l => Str(l, "Id") is not null).ToDictionary(l => Str(l, "Id")!, l => l.Clone(), StringComparer.OrdinalIgnoreCase);
+            var lifecycles = Items(lifecyclesDoc.RootElement).Where(l => Str(l, "Id") is not null).DistinctBy(l => Str(l, "Id"), StringComparer.OrdinalIgnoreCase).ToDictionary(l => Str(l, "Id")!, l => l.Clone(), StringComparer.OrdinalIgnoreCase);
 
             var notes = new List<string>();
             var projects = new List<ProjectShape>();
