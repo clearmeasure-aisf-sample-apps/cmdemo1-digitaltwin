@@ -54,11 +54,12 @@ public sealed partial class ConnectorHost
     public async Task<IReadOnlyList<ConnectorBackfillResult>> BackfillAllAsync(Func<ITwinConnector, bool>? include, CancellationToken ct)
     {
         var selected = _connectors.Where(c => include?.Invoke(c) ?? true).ToList();
-        var results = await Task.WhenAll(selected.Select(async c =>
+        // Task.Run: a connector's synchronous start (e.g. building a client) never delays the others or the caller's thread.
+        var results = await Task.WhenAll(selected.Select(c => Task.Run(async () =>
         {
             var error = await RecordAsync(c, "backfill", () => c.BackfillAsync(ct), ct);
             return new ConnectorBackfillResult(c.Descriptor, error is null, error);
-        }));
+        }, ct)));
         return results;
     }
 
