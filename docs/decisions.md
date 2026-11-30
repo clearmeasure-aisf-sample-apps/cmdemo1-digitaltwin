@@ -357,6 +357,20 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-off**: a lifecycle event that arrived after its day was archived, and that the next retention run has not merged yet, is dropped from SQL by a rebuild's compaction. It is still in the raw archive, which a rebuild replays.
 
 
+## ADR-037: Many Systems, One Registry; Routing Is Derived on Read
+
+- **Context**: the twin is a platform-level system that mirrors any number of systems (#76), each with any number of repositories and pipelines, on any cloud. Until now it observed exactly one `PlatformDefinition`.
+- **Decision**:
+  - **Registry:** `Twin:Systems:Json` or `Twin:Systems:File` holds a JSON array of platform definitions, one per mirrored system. Without it, the single `Twin:Platform:*` definition (default cmdemo1) is the only system. Ownership is exclusive and checked at startup: a GitHub repository, an Octopus instance + space and an Azure subscription + resource group each belong to at most one system.
+  - **Router:** every fact routes to one of three scopes, matched on the GitHub repository or project board, the Octopus instance and space, or the Azure subscription and resource group. Facts that name none of these route by a pipeline id that only one system declares. An id no system declares is `Unrecognized`. An id several systems declare is `Platform`, because it's ambiguous and never guessed. A fact that names nothing at all is `Platform`.
+    - `System`: the fact belongs to a registered system, with its repository and pipeline attached.
+    - `Platform`: the fact is about the twin itself (its repository, pipeline or resources; ADR-002).
+    - `Unrecognized`: a locator no system claims. These facts are kept and listed, never dropped.
+  - **Derived, not stored:** facts are never rewritten, and no column is added. History recorded before the registry routes to cmdemo1 on read, so there is no data migration while the database is at its size cap. A persisted, indexed system id comes with connector-tagged facts (#78, #77).
+  - **Surfaces:** REST `GET /api/systems`, `/api/systems/{id}/events`, `/api/platform/events`, `/api/platform/unrecognized`; MCP `list_systems`, `get_system_events`, `get_unrecognized_events`.
+- **Trade-off**: per-system queries scan the journal with a bounded over-fetch (at most 5,000 rows) and filter after routing, so a very quiet system next to a very busy one can return fewer rows than asked for in a long window. Answers say so with `scanLimitReached`. The persisted system id removes that limit.
+- **Next**: `PlatformCatalog` (the process-wide single system) is replaced by per-system context passed explicitly once the normalizers become per-instance connectors (#78). The dashboard then gets its platform and per-system views.
+
 ## ADR-038: Event Sources Are Connector Instances Run by One Host
 
 - **Context**: each event source (GitHub, Octopus, Azure, health probes) was a hand-wired single instance polled by private loops in `TwinPollingHostedService`. Mirroring many systems (#76) means many instances of each kind (for example, one Octopus connector per instance + space), and one broken instance must never stop the others (#78).

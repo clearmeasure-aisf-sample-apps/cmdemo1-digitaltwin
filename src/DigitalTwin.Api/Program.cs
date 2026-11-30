@@ -10,6 +10,7 @@ using DigitalTwin.Application;
 using DigitalTwin.Azure;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Ports;
+using DigitalTwin.Core.Systems;
 using DigitalTwin.GitHub;
 using DigitalTwin.Messaging;
 using DigitalTwin.Octopus;
@@ -18,7 +19,11 @@ using DigitalTwin.Probes;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
-PlatformCatalog.Use(PlatformConfiguration.Load(builder.Configuration));
+var systems = SystemsConfiguration.Load(builder.Configuration);
+// Single-system code paths observe the first configured system until they take a system explicitly (#79).
+PlatformCatalog.Use(systems.Primary);
+builder.Services.AddSingleton(systems);
+builder.Services.AddSingleton<SystemRouter>();
 
 builder.Services.ConfigureHttpJsonOptions(opts =>
 {
@@ -64,6 +69,7 @@ builder.Services.AddMcpServer(opts =>
 })
 .WithHttpTransport(httpOpts => httpOpts.Stateless = true)
 .WithTools<TwinMcpTools>()
+.WithTools<SystemMcpTools>()
 .WithTools<ConnectorMcpTools>();
 
 var app = builder.Build();
