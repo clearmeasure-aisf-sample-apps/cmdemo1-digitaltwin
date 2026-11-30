@@ -1,5 +1,7 @@
+using DigitalTwin.Application.Pipelines;
 using DigitalTwin.Core.Normalization;
 using DigitalTwin.Core.Observation;
+using DigitalTwin.Core.Pipelines;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.ReleaseAndDelivery;
 using DigitalTwin.Core.Systems;
@@ -46,7 +48,7 @@ public sealed record TranslationRulesDto(string TranslatorVersion, int SchemaVer
 /// (#79), extracts step-1 keys and runs the pure <see cref="DomainTranslator"/>. No table and no write path, so a
 /// translator change applies to history immediately and replays are identical by construction.
 /// </summary>
-public sealed class DomainEventQueryService(ITwinStore store, SystemRouter router, TimeProvider clock)
+public sealed class DomainEventQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, PipelineShapeService? shapes = null)
 {
     public const int MaxLimit = 500;
     private const int MaxScan = 5000;
@@ -126,7 +128,8 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
         var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
         var provenance = Provenance(await store.GetReleasesAsync(ProvenanceReleases, ct), router.Registry);
         var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
-        var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now, provenance: provenance), facts, facts.Count >= MaxScan);
+        var shapesNow = shapes is null ? [] : router.Registry.Systems.Select(s => shapes.Get(s.SystemSlug)?.Current).OfType<PipelineShape>().ToList();
+        var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now, provenance: provenance, shapes: shapesNow), facts, facts.Count >= MaxScan);
         _cache = new CachedTranslation(from, now, value);
         return value;
     }

@@ -566,3 +566,16 @@ Following the domain research in the prompt's prior-art references:
   - A Resource Graph read of the live cmdemo1 groups (Nov 29 2026, 61 resources) shows one resource snapshot changing deployable: `id-cmdemo1-prod-scorecard-site` now reads as the scorecard's. Resource snapshots are keyed by resource id, so nothing is re-keyed; workload ids keep their fallbacks.
   - Resources named outside the rules fall to the system's GitOps pipeline, so a new app needs a rule. The rule is data in the platform definition, not code.
 
+
+## ADR-051: Terminal Builds and Deployments Carry Expected vs Actual Steps and Step Metrics (#75 Slice 3b)
+- **Context**: the discovered pipeline shape (#80) says which jobs a workflow runs and which steps a release project runs in each environment. Octopus task details (#82) and GitHub job events say which steps actually ran, and build-step metrics check runs (#83) carry test, coverage and findings numbers. Step 2 emitted each step on its own, so "did this deployment run everything it should have?" took an agent several queries and its own diffing (#75).
+- **Decision** (rules 1.5.0):
+  - **Shapes are a translator input**, like provenance: `DomainEventQueryService` passes each system's current discovered shape from `PipelineShapeService`. The translator stays pure, and without a shape it adds nothing.
+  - **`StepCoverage`** on terminal `BuildSucceeded`/`BuildFailed`/`BuildCanceled` and on terminal deployment events: the shape fingerprint, `expected`, `ran`, `missing`, `unexpected` and `notReached`.
+    - Builds: expected is the shape's jobs for the build's repository and workflow. Ran is the build's job step events, with matrix shards collapsed by the same rule discovery uses (`StepNames.Collapse`).
+    - Deployments: expected is the release project's enabled, non-rollback steps that run in the deployment's environment. A sign-off gate step is satisfied by any sign-off answer. Octopus's own "Acquire packages" is ignored. On a failed or canceled deployment, expected steps after the last one that ran are `notReached`, not `missing`.
+    - Only when at least one step fact for that run was observed, so a run seen only by the poll is not shown with every step missing. Missing and unexpected steps are named in the title.
+  - **Deployment step kinds** come from the shape step's discovered kind (action type and condition), falling back to the name classifier. A step carries `deploymentMetrics` (`stepNumber`, `warning`) when task details report them, and "passed with warnings" in its title.
+  - **Rollups:** a terminal build carries `stepMetrics`, the latest metrics report per kind, suite and findings category of its steps, summarized in the title. A terminal deployment carries `stepTotals`: passed, failed, skipped, canceled, warnings and step seconds.
+- **Not done**: shapes are not versioned in history, so a build is compared with the current shape, not the shape when it ran. The fingerprint on each coverage says which shape was used. Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
+- **Trade-offs**: a shape change changes how past runs read, as rule changes do (ADR-040). Every domain event id changes with the version bump.

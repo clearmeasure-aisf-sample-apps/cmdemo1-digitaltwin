@@ -28,8 +28,9 @@ public static partial class DomainTranslator
     /// window has passed by then. Null uses the latest fact's time, so the same facts always give the same events.
     /// </param>
     /// <param name="provenance">Release version → commit per system and pipeline; a production rollout with provenance is a ChangeDelivered.</param>
+    /// <param name="shapes">Each system's discovered pipeline shape (#80): expected steps and deployment step kinds. Without one, no step coverage.</param>
     public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null,
-        IEnumerable<ReleaseProvenance>? provenance = null)
+        IEnumerable<ReleaseProvenance>? provenance = null, IEnumerable<PipelineShape>? shapes = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(registry);
@@ -40,7 +41,9 @@ public static partial class DomainTranslator
             .ThenBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .ToList();
         var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
-        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? []);
+        var shapeBySystem = (shapes ?? []).GroupBy(x => x.SystemId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.DiscoveredAt).First(), StringComparer.OrdinalIgnoreCase);
+        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? [], shapeBySystem);
         return session.Run(ordered);
     }
 
@@ -60,7 +63,8 @@ public static partial class DomainTranslator
     [GeneratedRegex(@"\brelease\s+(?<v>[0-9][0-9A-Za-z.\-+_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseVersion();
 
-    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf, List<ReleaseProvenance> provenance)
+    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf, List<ReleaseProvenance> provenance,
+        Dictionary<string, PipelineShape> shapes)
     {
         private readonly Dictionary<string, DomainEvent> _events = new(StringComparer.Ordinal);
         private readonly List<string> _order = [];
@@ -98,6 +102,8 @@ public static partial class DomainTranslator
             AddRollouts(episodes);
             AddDeliveries();
             AddDecidingSteps();
+            AddStepRollups();
+            AddStepCoverage();
 
             var events = _order.Select(id => _events[id]).OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
             return new TranslationResult(events, _dispositions);
@@ -423,7 +429,7 @@ public static partial class DomainTranslator
         /// One finished deployment step from Octopus task details (#82). Its kind is the discovered process step's kind (#80).
         /// A passed sign-off step is the sign-off answer itself, so it shares that event (and its "answered by").
         /// </summary>
-        private static (DomainEvent, string)? DeploymentStep(TranslationInput input, PlatformDefinition system)
+        private (DomainEvent, string)? DeploymentStep(TranslationInput input, PlatformDefinition system)
         {
             var fact = input.Fact;
             var deploymentId = DeploymentIdOf(fact);
@@ -432,7 +438,7 @@ public static partial class DomainTranslator
             {
                 return null;
             }
-            var kind = DeploymentStepKinds.Classify(name, null, null);
+            var kind = ShapeStep(system, OctopusDeployable(fact, system).PipelineId, name)?.Kind ?? DeploymentStepKinds.Classify(name, null, null);
             if (kind == DeploymentStepKinds.SignOffGate && fact.Outcome == EventOutcome.Success)
             {
                 return SignOff(input, system, TranslationRules.SignOffAnswered);
@@ -450,9 +456,12 @@ public static partial class DomainTranslator
             var version = VersionOf(fact);
             var logical = $"deploystep:{deploymentId}:{AfterLast(fact.SourceEventId, '/')}";
             var keys = input.Keys;
+            var warning = keys.StepWarning == true;
+            var shown = warning && outcome == StepOutcomes.Passed ? "passed with warnings" : outcome;
             return (Base(input, system, TranslationRules.DeploymentStep, DomainEventTypes.DeploymentStepCompleted, logical) with
             {
-                Title = $"{deployable.Label} {version ?? "release"} deployment to {Label(stage)}: step '{name}' {outcome}",
+                Title = $"{deployable.Label} {version ?? "release"} deployment to {Label(stage)}: step '{name}' {shown}",
+                DeploymentMetrics = keys.StepNumber is null && keys.StepWarning is null ? null : new DeploymentStepMetrics(keys.StepNumber, warning),
                 PipelineId = deployable.PipelineId,
                 Deployable = deployable.Name,
                 Stage = stage,

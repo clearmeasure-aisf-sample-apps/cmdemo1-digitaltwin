@@ -120,7 +120,9 @@ public static class ObservedFactKeys
     {
         StepName = Str(root, "stepName"),
         StepStartedAt = Date(root, "stepStartedAt"),
-        StepCompletedAt = Date(root, "stepCompletedAt")
+        StepCompletedAt = Date(root, "stepCompletedAt"),
+        StepNumber = Int(root, "stepNumber"),
+        StepWarning = root.TryGetProperty("warning", out var w) && w.ValueKind is JsonValueKind.True or JsonValueKind.False ? w.GetBoolean() : null
     };
 
     private static FactKeys Azure(JsonElement root)

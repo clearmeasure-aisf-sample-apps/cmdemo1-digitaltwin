@@ -30,6 +30,12 @@ public sealed record FactKeys
 
     public string? ResourceGroup { get; init; }
 
+    /// <summary>Octopus deployment step (#82): the process step number ("Step N").</summary>
+    public int? StepNumber { get; init; }
+
+    /// <summary>Octopus deployment step (#82): finished with warnings.</summary>
+    public bool? StepWarning { get; init; }
+
     /// <summary>A build step's numbers from the build-step metrics convention (#83).</summary>
     public BuildStepMetrics? Metrics { get; init; }
 }

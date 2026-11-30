@@ -17,7 +17,7 @@ public sealed class DomainEventMcpTools(DomainEventQueryService domain, TimeProv
     };
 
     [McpServerTool(Name = "query_domain_events", Title = "Query Domain Events", ReadOnly = true, Idempotent = true)]
-    [Description("What happened, in the system's language: builds succeeded/failed/canceled with their steps, releases created, deployments queued/started/succeeded/failed per stage, sign-off gates, releases promoted between stages, and unrecognized infrastructure changes. Newest first. Use stage=prod and sinceHours=24 for 'what changed in Prod today'. Each event has an id for explain_domain_event.")]
+    [Description("What happened, in the system's language: builds succeeded/failed/canceled with their steps, releases created, deployments queued/started/succeeded/failed per stage, sign-off gates, releases promoted between stages, changes delivered to Prod, and unrecognized infrastructure changes. Terminal builds and deployments carry stepCoverage (the pipeline shape's expected steps vs the steps that ran: missing, unexpected, notReached) and their step metrics or step totals. Newest first. Use stage=prod and sinceHours=24 for 'what changed in Prod today'. Each event has an id for explain_domain_event.")]
     public async Task<string> QueryDomainEventsAsync(
         [Description("System id from list_systems (e.g. cmdemo1). Omit for every system.")] string? system = null,
         [Description("Look back this many hours (default 24)")] int sinceHours = 24,
