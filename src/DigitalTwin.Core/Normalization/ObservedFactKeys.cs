@@ -130,9 +130,12 @@ public static class ObservedFactKeys
             ?? Path(root, "properties", "targetResourceId")
             ?? Str(root, "targetResourceId")
             ?? Str(root, "subject");
-        return resourceId is null
-            ? FactKeys.None
-            : new FactKeys { ResourceId = resourceId, ResourceGroup = AzureEventNormalizer.ExtractResourceGroup(resourceId) };
+        if (resourceId is not null)
+        {
+            return new FactKeys { ResourceId = resourceId, ResourceGroup = AzureEventNormalizer.ExtractResourceGroup(resourceId) };
+        }
+        // Container App revision facts carry the workload snapshot, whose resource group the platform's rules may match on.
+        return Str(root, "ResourceGroup") is { Length: > 0 } group ? new FactKeys { ResourceGroup = group } : FactKeys.None;
     }
 
     private static int? FirstPullRequest(JsonElement run)

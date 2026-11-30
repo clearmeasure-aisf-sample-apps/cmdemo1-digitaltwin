@@ -134,6 +134,10 @@ public sealed class PlatformDefinition
             .Select(kv => $"'{kv.Key}' maps to unknown pipeline '{kv.Value}'"));
         errors.AddRange(AzureResourceRules.Where(r => !known.Contains(r.PipelineId))
             .Select(r => $"azureResourceRules maps to unknown pipeline '{r.PipelineId}'"));
+        errors.AddRange(AzureResourceRules.Where(r => !r.HasMatcher)
+            .Select(r => $"azureResourceRules for '{r.PipelineId}' needs nameTokens, nameContains or resourceGroups"));
+        errors.AddRange(AzureResourceRules.Where(r => r.HasBlankValue)
+            .Select(r => $"azureResourceRules for '{r.PipelineId}' has a blank value, which would match every resource"));
         errors.AddRange(Stages.GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => $"stage '{g.Key}' is duplicated"));
 
         if (errors.Count > 0)
@@ -187,7 +191,7 @@ public sealed class PlatformDefinition
         var tokens = NameTokens(resourceName);
         foreach (var rule in AzureResourceRules)
         {
-            if (rule.NameTokens.Any(t => tokens.Contains(t))
+            if (rule.NameTokens.Any(tokens.Contains)
                 || (resourceName is not null && rule.NameContains.Any(c => resourceName.Contains(c, StringComparison.OrdinalIgnoreCase)))
                 || rule.ResourceGroups.Any(rg => string.Equals(rg, resourceGroup, StringComparison.OrdinalIgnoreCase)))
             {
@@ -505,7 +509,19 @@ public sealed record StageInferenceRule(string Stage, string[] NameContains, str
 /// (for compact names without separators, such as Key Vault and storage accounts), or that sit in one of <paramref name="ResourceGroups"/>,
 /// belong to the pipeline.
 /// </summary>
-public sealed record AzureResourceRule(string PipelineId, string[] NameTokens, string[] NameContains, string[] ResourceGroups);
+public sealed record AzureResourceRule(string PipelineId, string[]? NameTokens = null, string[]? NameContains = null, string[]? ResourceGroups = null)
+{
+    // A platform file may leave a list out; it is then empty, never null.
+    public string[] NameTokens { get; init; } = NameTokens ?? [];
+    public string[] NameContains { get; init; } = NameContains ?? [];
+    public string[] ResourceGroups { get; init; } = ResourceGroups ?? [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasMatcher => NameTokens.Length + NameContains.Length + ResourceGroups.Length > 0;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasBlankValue => NameTokens.Concat(NameContains).Concat(ResourceGroups).Any(string.IsNullOrWhiteSpace);
+}
 
 /// <summary>Who an Azure resource belongs to: pipeline, deployable (null for infrastructure no app owns) and stage.</summary>
 public sealed record AzureResourceOwner(string PipelineId, string? Deployable, string? Stage);

@@ -92,7 +92,8 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             system.SystemName,
             system.GitHub.Org,
             ActiveRepositories(system),
-            system.Pipelines.Where(p => !p.IsTwinObserver && !p.IsRetired).Select(p => p.Id).ToList(),
+            // The twin's repository is listed but its observer pipeline is not: the twin observes the platform, it is not a deployable of it (ADR-050).
+            system.Pipelines.Where(p => p is { IsTwinObserver: false, IsRetired: false }).Select(p => p.Id).ToList(),
             system.Octopus.Url,
             system.Octopus.SpaceId,
             system.Azure.SubscriptionId,
@@ -117,7 +118,7 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
     /// The system's repositories as they are today: observed repositories minus retired ones, plus the twin's own repository, which
     /// deploys through the system's lifecycle. Retired repositories stay observed for history; they are just not listed.
     /// </summary>
-    public static IReadOnlyList<string> ActiveRepositories(PlatformDefinition system)
+    private static List<string> ActiveRepositories(PlatformDefinition system)
         => system.GitHub.ObservedRepositories
             .Append(system.GitHub.TwinRepository)
             .Where(r => !string.IsNullOrWhiteSpace(r) && !system.GitHub.RetiredRepositories.Contains(r, StringComparer.OrdinalIgnoreCase))

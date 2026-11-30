@@ -544,18 +544,25 @@ Following the domain research in the prompt's prior-art references:
     - `nameTokens` match whole tokens of the name, split on `-`, `_`, `.` and `/`.
     - `nameContains` is for compact names without separators, such as Key Vault and storage accounts.
     - A matched rule's deployable is its pipeline's `deployableName`. Anything unmatched belongs to `defaultPipelineId` with no deployable, as before.
+    - A list left out of a rule is empty. A rule with no matcher, or with a blank value (which would match every resource), stops startup.
   - **One resolver:** `PlatformDefinition.ResolveAzureResource` is used by both Azure normalizer paths, by the Azure sync's resource snapshots and revision facts, and by the twin-own check (`IsTwinResource`, or the `purpose=digital-twin` tag). The Octopus message fallback uses the same whole-token match as the translator (`FindOctopusProjectInText`).
-  - **The translator re-resolves Azure facts from their step-1 keys:** the resource id, or the Container App name on revision facts, whose stage stays the tag-derived one. So rows journaled before a rule change are judged by today's rules on read. The stored `PipelineId`, `DeployableName` and `StageName` stay on the row for compatibility.
+  - **The translator re-resolves Azure facts from their step-1 keys:** the resource id, or the Container App name and resource group on revision facts, whose stage stays the tag-derived one. So rows journaled before a rule change are judged by today's rules on read. The stored `PipelineId`, `DeployableName` and `StageName` stay on the row for compatibility.
   - **`ChangeDelivered`:** a `RolledOut` in the system's production stage whose release has provenance becomes one `ChangeDelivered`.
     - Provenance means `ReleaseProvenance`: system, pipeline, version and commit, read by the query service from the Octopus release projection. That is the same link the change chain uses.
     - The event carries the rollout's version, stage and confidence, the commit, and the pull request of a `ChangeMerged` whose merge commit is that commit.
     - Without provenance nothing is emitted; the `RolledOut` still stands. A release whose pipeline id more than one system declares is skipped, not guessed.
+    - One delivery per commit and pipeline (`delivered:{system}:{pipeline}:{commit}`): a redeploy of a delivered version is not a second delivery, and a production rollout of a version older than one already rolled out in the window is a rollback, not a delivery.
+    - A short SHA in build information matches a merge commit by prefix (7 characters or more).
   - **Catalog:** `list_systems` and `/api/systems` list observed repositories minus retired ones, plus the twin's own repository, which deploys through the system's lifecycle. Retired pipelines are not listed. `observedRepositories` is unchanged, so history, hooks and reconciliation still read retired repositories.
 - **Not done**:
   - Commits between the previous production release and this one are not listed as delivered. That needs a commit-range read per release.
   - The Azure sync's workload-id fallbacks (a Container App without a deployable is keyed "ui", a Static Web App "dashboard") stay, because changing them would re-key stored workloads.
+  - The pull request is found only among merges in the translated window (the query window plus 24 hours). A delivery days after its merge names its commit without "change #N" until the release projection carries the pull request.
+  - Provenance comes from the 500 most recent releases, read whole from the release projection (SQLite cannot order by `DateTimeOffset` in SQL). Older production rollouts in a long window lose their delivery; this is cached with the translation for 15 seconds.
+  - The twin's rule has no resource group: until #74 moves it, the twin shares `rg-cmdemo1-nonprod` with cmdemo1, so a group rule would claim cmdemo1's nonprod resources. Twin child resources without "twin" in their last id segment still read as cmdemo1's.
   - Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
 - **Trade-offs**:
   - Changing a rule changes how history reads, which is intended (ADR-040), and every domain event id changes with the version bump.
+  - A Resource Graph read of the live cmdemo1 groups (Nov 29 2026, 61 resources) shows one resource snapshot changing deployable: `id-cmdemo1-prod-scorecard-site` now reads as the scorecard's. Resource snapshots are keyed by resource id, so nothing is re-keyed; workload ids keep their fallbacks.
   - Resources named outside the rules fall to the system's GitOps pipeline, so a new app needs a rule. The rule is data in the platform definition, not code.
 

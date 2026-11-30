@@ -9,7 +9,7 @@ using Xunit;
 namespace DigitalTwin.Tests;
 
 /// <summary>#75 slice 3a (ADR-050): step 1 resolves Azure resources from platform rules instead of guessing from names; ChangeDelivered.</summary>
-public sealed class Slice3aTranslationTests
+public sealed class Slice3ATranslationTests
 {
     private static readonly DateTimeOffset T0 = DateTimeOffset.Parse("2026-11-29T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
     private static readonly SystemRouter Router = new(new SystemRegistry([PlatformDefinition.Cmdemo1()]));
@@ -214,5 +214,97 @@ public sealed class Slice3aTranslationTests
             asOf: T0.AddMinutes(20), provenance: [new ReleaseProvenance("contoso", "storefront", "2.0.1", "c0ffee1")]);
         var delivered = Assert.Single(result.Events, e => e.Type == DomainEventTypes.ChangeDelivered);
         Assert.Equal(("Storefront", "prod"), (delivered.Deployable, delivered.Stage));
+    }
+
+    [Fact]
+    public void ARedeployOfADeliveredVersionIsNotASecondDelivery()
+    {
+        var result = Translate(T0.AddHours(2), [UiProvenance], Deploy("Prod", T0), Deploy("Prod", T0.AddHours(1), id: "Deployments-72"));
+
+        Assert.Single(result.Events, e => e.Type == DomainEventTypes.ChangeDelivered);
+        Assert.Equal(2, result.Events.Count(e => e.Type == DomainEventTypes.RolledOut && e.Stage == "prod"));
+    }
+
+    [Fact]
+    public void ARollbackToAnOlderVersionIsNotADelivery()
+    {
+        var older = new ReleaseProvenance("cmdemo1", "app-ui", "1.0.179", "0ld0000");
+        var result = Translate(T0.AddHours(2), [UiProvenance, older],
+            Deploy("Prod", T0), Deploy("Prod", T0.AddHours(1), version: "1.0.179", id: "Deployments-72"));
+
+        var delivered = Assert.Single(result.Events, e => e.Type == DomainEventTypes.ChangeDelivered);
+        Assert.Equal("1.0.180", delivered.Version);
+    }
+
+    [Theory]
+    [InlineData("merge12")]
+    [InlineData("MERGE1234")]
+    public void AShortCommitMatchesTheMergeByPrefix(string commit)
+    {
+        var merged = TranslationFixtures.PullRequest("closed", 2194, merged: true, T0.AddHours(-2));
+        var delivered = Assert.Single(Translate(T0.AddMinutes(20), [UiProvenance with { Commit = commit }], merged, Deploy("Prod", T0)).Events,
+            e => e.Type == DomainEventTypes.ChangeDelivered);
+        Assert.Equal(2194, delivered.PullRequest);
+    }
+
+    [Fact]
+    public void ARuleThatLeavesAListOutHasItEmpty()
+    {
+        var json = File.ReadAllText(PlatformDefinitionTests.ContosoPath()).Replace(
+            "{ \"pipelineId\": \"api\", \"nameTokens\": [\"api\"], \"nameContains\": [], \"resourceGroups\": [] }",
+            "{ \"pipelineId\": \"api\", \"nameTokens\": [\"api\"] }",
+            StringComparison.Ordinal);
+        var contoso = PlatformDefinition.FromJson(json);
+        Assert.Equal("api", contoso.ResolveAzureResource("ca-contoso-api-dev", "rg-contoso-dev").PipelineId);
+        Assert.Equal("system", contoso.ResolveAzureResource("kv-contoso-dev", "rg-contoso-dev").PipelineId);
+    }
+
+    [Theory]
+    [InlineData("{ \"pipelineId\": \"api\" }", "needs nameTokens, nameContains or resourceGroups")]
+    [InlineData("{ \"pipelineId\": \"api\", \"nameContains\": [\"\"] }", "has a blank value")]
+    [InlineData("{ \"pipelineId\": \"api\", \"nameTokens\": [\" \"] }", "has a blank value")]
+    public void ARuleThatWouldMatchNothingOrEverythingFailsAtStartup(string rule, string message)
+    {
+        var json = File.ReadAllText(PlatformDefinitionTests.ContosoPath()).Replace(
+            "{ \"pipelineId\": \"api\", \"nameTokens\": [\"api\"], \"nameContains\": [], \"resourceGroups\": [] }", rule, StringComparison.Ordinal);
+        var error = Assert.Throws<InvalidOperationException>(() => PlatformDefinition.FromJson(json));
+        Assert.Contains(message, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARevisionFactIsResolvedWithItsResourceGroup()
+    {
+        var json = File.ReadAllText(PlatformDefinitionTests.ContosoPath()).Replace(
+            "{ \"pipelineId\": \"api\", \"nameTokens\": [\"api\"], \"nameContains\": [], \"resourceGroups\": [] }",
+            "{ \"pipelineId\": \"api\", \"resourceGroups\": [\"rg-contoso-orders\"] }",
+            StringComparison.Ordinal);
+        var contoso = PlatformDefinition.FromJson(json);
+        var router = new SystemRouter(new SystemRegistry([contoso]));
+        var fact = TranslationFixtures.Fact(EventSourceKind.Azure, "twin.azure.revision.changed", "ca-contoso-orders-prod/ca-contoso-orders-prod--r2", T0,
+            stage: "prod", subjectType: "containerAppRevision",
+            payload: JsonSerializer.Serialize(new { ResourceGroup = "rg-contoso-orders", ResourceName = "ca-contoso-orders-prod" }));
+
+        Assert.Equal("rg-contoso-orders", ObservedFactKeys.Extract(fact).ResourceGroup);
+        var result = DomainTranslator.Translate([new TranslationInput(fact, FactRoute.ForSystem("contoso", null, null, "contoso"), ObservedFactKeys.Extract(fact))], router.Registry, asOf: T0);
+        Assert.All(result.Events, e => Assert.Equal("api", e.PipelineId));
+        Assert.NotEmpty(result.Events);
+    }
+
+    [Theory]
+    [InlineData("ca-cmdemo1-twin-ui", "twin-observer")]
+    [InlineData("CA-CMDEMO1-PROD-UI", "app-ui")]
+    [InlineData("KVCMDEMO1TWINABCDE", "twin-observer")]
+    public void TheTwinRuleComesFirstAndMatchingIgnoresCase(string name, string pipeline)
+        => Assert.Equal(pipeline, PlatformDefinition.Cmdemo1().ResolveAzureResource(name, "rg-cmdemo1-nonprod").PipelineId);
+
+    [Fact]
+    public void AResourceGroupAloneWithoutANameUsesTheGroupRules()
+    {
+        var json = File.ReadAllText(PlatformDefinitionTests.ContosoPath()).Replace(
+            "{ \"pipelineId\": \"api\", \"nameTokens\": [\"api\"], \"nameContains\": [], \"resourceGroups\": [] }",
+            "{ \"pipelineId\": \"api\", \"resourceGroups\": [\"rg-contoso-orders\"] }",
+            StringComparison.Ordinal);
+        Assert.Equal("api", PlatformDefinition.FromJson(json).ResolveAzureResource(null, "rg-contoso-orders").PipelineId);
+        Assert.Equal("api", PlatformDefinition.FromJson(json).ResolveAzureResource(" ", "RG-CONTOSO-ORDERS").PipelineId);
     }
 }

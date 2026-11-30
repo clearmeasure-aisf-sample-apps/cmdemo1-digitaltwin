@@ -709,7 +709,7 @@ public static partial class DomainTranslator
             }
             if (fact.SubjectType == "containerAppRevision" && fact.SubjectId.Split('/')[0] is { Length: > 0 } app)
             {
-                return system.ResolveAzureResource(app, null) with { Stage = fact.StageName };
+                return system.ResolveAzureResource(app, input.Keys.ResourceGroup) with { Stage = fact.StageName };
             }
             return new AzureResourceOwner(fact.PipelineId ?? string.Empty, fact.DeployableName, fact.StageName);
         }
