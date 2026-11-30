@@ -10,8 +10,9 @@ public sealed record AzureWebhookParseResult(
 
 public static class AzureEventNormalizer
 {
-    public static AzureWebhookParseResult NormalizeEventGridWebhook(string rawJson, DateTimeOffset receivedAt)
+    public static AzureWebhookParseResult NormalizeEventGridWebhook(string rawJson, DateTimeOffset receivedAt, PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(rawJson) ? "[]" : rawJson);
         var root = doc.RootElement;
 
@@ -43,7 +44,7 @@ public static class AzureEventNormalizer
 
             var rg = ExtractResourceGroup(resourceUri);
             var resourceName = ExtractResourceName(resourceUri);
-            var stage = PlatformCatalog.InferStageFromAzureResourceName(resourceName, rg);
+            var stage = platform.InferStageFromAzureResourceName(resourceName, rg);
             var outcome = eventType switch
             {
                 var t when t.EndsWith("Success", StringComparison.OrdinalIgnoreCase) => EventOutcome.Success,
@@ -95,11 +96,13 @@ public static class AzureEventNormalizer
         string? changedBy,
         DateTimeOffset occurredAt,
         DateTimeOffset ingestedAt,
-        string rawJson)
+        string rawJson,
+        PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         var rg = ExtractResourceGroup(targetResourceId);
         var resourceName = ExtractResourceName(targetResourceId);
-        var stage = PlatformCatalog.InferStageFromAzureResourceName(resourceName, rg);
+        var stage = platform.InferStageFromAzureResourceName(resourceName, rg);
         var deployable = resourceName.Contains("-ui", StringComparison.OrdinalIgnoreCase) ? "ui"
             : resourceName.Contains("-dashboard", StringComparison.OrdinalIgnoreCase) ? "dashboard"
             : null;

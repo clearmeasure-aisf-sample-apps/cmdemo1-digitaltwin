@@ -21,7 +21,7 @@ public sealed record GitHubFetchResult(
 public sealed class GitHubApiClient(
     IHttpClientFactory httpClientFactory,
     IOptions<GitHubOptions> options,
-    TimeProvider timeProvider) : IGitHubRateLimitProvider
+    TimeProvider timeProvider, PlatformDefinition platform) : IGitHubRateLimitProvider
 {
     private const int HourlyRestBudgetTarget = 1500;
     private const int BackoffThreshold = 1000;
@@ -189,7 +189,7 @@ public sealed class GitHubApiClient(
         var cacheKey = $"raw:{url}";
 
         using var client = httpClientFactory.CreateClient("github-raw");
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"{PlatformCatalog.TwinServiceName}/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"{platform.TwinServiceName}/1.0");
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
 
         if (_etagCache.TryGetValue(cacheKey, out var cached) && !string.IsNullOrWhiteSpace(cached.ETag))
@@ -271,7 +271,7 @@ public sealed class GitHubApiClient(
     {
         var client = httpClientFactory.CreateClient("github");
         client.BaseAddress = new Uri("https://api.github.com/");
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"{PlatformCatalog.TwinServiceName}/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"{platform.TwinServiceName}/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
         if (!string.IsNullOrWhiteSpace(options.Value.Token))

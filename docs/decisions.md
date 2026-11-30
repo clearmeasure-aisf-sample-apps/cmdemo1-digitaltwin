@@ -313,7 +313,7 @@ Following the domain research in the prompt's prior-art references:
   - stages, hosting boundaries, Azure stage rules, GitOps status feeds and automation users.
 
   It is loaded from JSON (`Twin:Platform:Json` or `Twin:Platform:File`) and validated, and the twin refuses to start on an invalid definition. Without one, the twin observes cmdemo1; `docs/platforms/cmdemo1.platform.json` is that default, and a test keeps them identical.
-- **Static, chosen once**: normalizers, the chain builder and drift rules are static, pure functions. They read the definition through `PlatformCatalog`, which the composition root sets before the host starts, rather than through DI. Tests that switch platforms run in a non-parallel collection and restore the default afterwards.
+- **Static, chosen once**: normalizers, the chain builder and drift rules are static, pure functions. They read the definition through `PlatformCatalog`, which the composition root sets before the host starts, rather than through DI. Tests that switch platforms run in a non-parallel collection and restore the default afterwards. *Superseded by ADR-045: the system is now passed explicitly and `PlatformCatalog` is gone.*
 - **Stages**: a change chain keeps three delivery slots (first, optional middle, production), mapped from the platform's two or three active stages in order. The API keeps the slot names `Tdd`, `Uat` and `Prod` as stable identifiers; the dashboard shows the platform's own stage names. Production is the last stage, which is where DORA metrics are measured.
 - **Infrastructure**: Bicep names every twin resource from `systemSlug`. The default `cmdemo1` gives exactly today's names and unique suffix, so the live twin is unchanged. The workflow, deploy scripts, hook registration and Octopus Terraform take the same settings from repository variables or Octopus project variables.
 
@@ -369,7 +369,7 @@ Following the domain research in the prompt's prior-art references:
   - **Derived, not stored:** facts are never rewritten, and no column is added. History recorded before the registry routes to cmdemo1 on read, so there is no data migration while the database is at its size cap. A persisted, indexed system id comes with connector-tagged facts (#78, #77).
   - **Surfaces:** REST `GET /api/systems`, `/api/systems/{id}/events`, `/api/platform/events`, `/api/platform/unrecognized`; MCP `list_systems`, `get_system_events`, `get_unrecognized_events`.
 - **Trade-off**: per-system queries scan the journal with a bounded over-fetch (at most 5,000 rows) and filter after routing, so a very quiet system next to a very busy one can return fewer rows than asked for in a long window. Answers say so with `scanLimitReached`. The persisted system id removes that limit.
-- **Next**: `PlatformCatalog` (the process-wide single system) is replaced by per-system context passed explicitly once the normalizers become per-instance connectors (#78). The dashboard then gets its platform and per-system views.
+- **Next**: done in ADR-045. `PlatformCatalog` (the process-wide single system) is replaced by a system passed explicitly. The dashboard's platform and per-system views follow (#79 slice 3).
 
 ## ADR-038: Event Sources Are Connector Instances Run by One Host
 
@@ -452,4 +452,15 @@ Following the domain research in the prompt's prior-art references:
   - The Octopus project moves to the shared `cmdemo1-lifecycle` (tdd automatic, uat and prod manual). It deploys and verifies in every environment, and registers hooks only in prod. `octopus-release.sh` promotes each manual phase once the previous one succeeds.
   - tdd and uat must pass `replay-check.sh` (durable intake, then rebuild twice with identical results) before the release moves on.
 - **Trade-off**: about $10–15 a month more (two Basic databases plus Container App time while a release is being proven). A release takes longer (three deploys instead of one). The non-prod instances see synthetic webhooks only, so they prove the release mechanics and replay determinism, not behavior on live data.
+
+## ADR-045: The System Is Passed Explicitly; There Is No Process-Wide Platform
+- **Context**: before this change, `PlatformCatalog` was a mutable static the composition root set once (ADR-032). One process could observe only one system. Every normalizer, the chain builder, drift rules and each poller read it implicitly, so a second system in the same process would silently take on the first one's repositories, Octopus space and stages (#79).
+- **Decision**: `PlatformCatalog` is deleted. Every rule that depends on a system takes that system as a value.
+  - **Pure Core functions** take an optional `PlatformDefinition` argument. These are the GitHub, Octopus and Azure normalizers, the Octopus task-details parser, the intake normalizer, the drift evaluator and the change-chain signals. `ChangeChainSources.Platform` carries the system for the chain builder, and `DeliveryStageSlots` takes the system on every call.
+    - Without an argument they use `PlatformDefinition.Default`. That is an immutable cmdemo1 value, not ambient state; it keeps tests short.
+    - Production code always passes the system.
+  - **Services** take `PlatformDefinition` through their constructor. These are the pollers, reconcilers, connectors, the query, drift and intake services, and the rebuild preflight. The composition root registers the registry's primary system. Messaging and MCP take the twin's service name from the same value.
+  - **An architecture test** fails if any twin assembly declares a type named `PlatformCatalog`, or holds a static `PlatformDefinition` other than the read-only `Default`.
+- **Not yet**: each running connector still observes the primary system. When connector instances get per-instance configuration (#78 slice 2), each one is built with its own system from the registry, and intake normalization picks the system from the router's locator. Neither step needs another signature change.
+- **Trade-off**: the optional argument could let a new production caller forget the system and get cmdemo1. Two things guard against that: review, and the architecture test against ambient state. The contoso end-to-end test also fails if a path on the request flow falls back to the default.
 

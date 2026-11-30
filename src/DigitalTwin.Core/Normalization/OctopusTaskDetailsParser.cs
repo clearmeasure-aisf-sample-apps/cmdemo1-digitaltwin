@@ -31,9 +31,10 @@ public static partial class OctopusTaskDetailsParser
 
     private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
 
-    public static IReadOnlyList<ObservedEvent> Parse(string detailsJson, OctopusDeploymentContext context, IngestionChannel channel, DateTimeOffset ingestedAt)
+    public static IReadOnlyList<ObservedEvent> Parse(string detailsJson, OctopusDeploymentContext context, IngestionChannel channel, DateTimeOffset ingestedAt, PlatformDefinition? system = null)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var platform = system ?? PlatformDefinition.Default;
         if (string.IsNullOrWhiteSpace(detailsJson))
         {
             return [];
@@ -118,9 +119,9 @@ public static partial class OctopusTaskDetailsParser
                     Channel = channel,
                     CorrelationId = context.DeploymentId,
                     ChainId = context.ReleaseId ?? context.DeploymentId,
-                    PipelineId = PlatformCatalog.ResolvePipelineIdFromOctopusProject(context.ProjectSlug),
+                    PipelineId = platform.ResolvePipelineIdFromOctopusProject(context.ProjectSlug),
                     StageName = context.StageName,
-                    DeployableName = PlatformCatalog.ResolveDeployableFromOctopusProject(context.ProjectSlug),
+                    DeployableName = platform.ResolveDeployableFromOctopusProject(context.ProjectSlug),
                     Outcome = outcome.Value,
                     Summary = $"Step '{name}' {verb} in Deploy {context.ProjectSlug} release {context.Version ?? "?"} to {context.StageName}",
                     SourceUrl = $"{context.ServerUri.TrimEnd('/')}/app#/{context.SpaceId}/tasks/{context.TaskId}",

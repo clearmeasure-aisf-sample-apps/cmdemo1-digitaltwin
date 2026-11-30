@@ -24,11 +24,11 @@ public sealed partial class AzureSyncService(
     ObservedEventIntake intake,
     IOptions<AzureOptions> options,
     TimeProvider timeProvider,
-    ILogger<AzureSyncService> logger) : IAzureSyncService
+    ILogger<AzureSyncService> logger, PlatformDefinition platform) : IAzureSyncService
 {
-    private static IReadOnlyList<string> ArmResourceGroups => PlatformCatalog.ResourceGroups;
+    private IReadOnlyList<string> ArmResourceGroups => platform.Azure.ResourceGroups;
 
-    private static string ResourceGroupList => string.Join(", ", PlatformCatalog.ResourceGroups.Select(rg => $"\"{rg}\""));
+    private string ResourceGroupList => string.Join(", ", platform.Azure.ResourceGroups.Select(rg => $"\"{rg}\""));
 
     private static readonly string[] EventGridIncludedEventTypes =
     [
@@ -142,7 +142,7 @@ public sealed partial class AzureSyncService(
                 }
                 else if (res.Type.Equals("microsoft.web/staticsites", StringComparison.OrdinalIgnoreCase))
                 {
-                    var stage = res.StageName ?? PlatformCatalog.FirstStage;
+                    var stage = res.StageName ?? platform.FirstStage;
                     var deployable = res.DeployableName ?? "dashboard";
                     pinned.TryGetValue(stage, out var stagePins);
                     string? pinnedVer = null;
@@ -176,7 +176,7 @@ public sealed partial class AzureSyncService(
                 .ToDictionary(s => s.StageName, StringComparer.OrdinalIgnoreCase);
 
             var stageUpdates = new List<EnvironmentInstanceSnapshot>();
-            foreach (var stageDef in PlatformCatalog.Stages)
+            foreach (var stageDef in platform.Stages)
             {
                 existingStages.TryGetValue(stageDef.Name, out var inst);
                 inst ??= new EnvironmentInstanceSnapshot
@@ -278,7 +278,7 @@ public sealed partial class AzureSyncService(
                     {
                         Id = "azure:eventgrid",
                         Source = "azure",
-                        Target = string.Join(",", PlatformCatalog.ResourceGroups),
+                        Target = string.Join(",", platform.Azure.ResourceGroups),
                         EndpointUrl = endpointUrl,
                         IsActive = false,
                         Detail = msg,
@@ -430,7 +430,7 @@ public sealed partial class AzureSyncService(
         }
     }
 
-    private static async Task<List<AzureResourceSnapshot>> QueryResourcesAsync(
+    private async Task<List<AzureResourceSnapshot>> QueryResourcesAsync(
         HttpClient arm,
         string subId,
         Dictionary<string, (string Status, string? Summary)> healthById,
@@ -496,7 +496,7 @@ public sealed partial class AzureSyncService(
 
             var stage = !string.IsNullOrWhiteSpace(tagEnv)
                 ? tagEnv
-                : PlatformCatalog.InferStageFromAzureResourceName(name, rg);
+                : platform.InferStageFromAzureResourceName(name, rg);
 
             var address = !string.IsNullOrWhiteSpace(fqdn) ? $"https://{fqdn}"
                 : !string.IsNullOrWhiteSpace(defaultHost) ? $"https://{defaultHost}"
@@ -527,7 +527,7 @@ public sealed partial class AzureSyncService(
         return list;
     }
 
-    private static async Task<Dictionary<string, (string Name, string ProvisioningState)>> FetchStacksAsync(
+    private async Task<Dictionary<string, (string Name, string ProvisioningState)>> FetchStacksAsync(
         HttpClient arm,
         string subId,
         CancellationToken ct)
@@ -558,7 +558,7 @@ public sealed partial class AzureSyncService(
         return map;
     }
 
-    private static async Task<WorkloadRevisionSnapshot?> FetchContainerAppWorkloadAsync(
+    private async Task<WorkloadRevisionSnapshot?> FetchContainerAppWorkloadAsync(
         HttpClient arm,
         AzureResourceSnapshot res,
         IReadOnlyDictionary<string, Dictionary<string, string>> pinned,
@@ -620,7 +620,7 @@ public sealed partial class AzureSyncService(
             }
         }
 
-        var stage = res.StageName ?? PlatformCatalog.FirstStage;
+        var stage = res.StageName ?? platform.FirstStage;
         var deployable = res.DeployableName ?? "ui";
         string? pinnedVer = null;
         if (pinned.TryGetValue(stage, out var stagePins))
@@ -659,7 +659,7 @@ public sealed partial class AzureSyncService(
         };
     }
 
-    private static async Task<List<ObservedEvent>> QueryResourceChangesAsync(
+    private async Task<List<ObservedEvent>> QueryResourceChangesAsync(
         HttpClient arm,
         string subId,
         int take,
@@ -722,7 +722,8 @@ public sealed partial class AzureSyncService(
                 changedBy,
                 ts,
                 now,
-                row.GetRawText()));
+                row.GetRawText(),
+                platform));
         }
 
         return list;
@@ -738,7 +739,7 @@ public sealed partial class AzureSyncService(
                 {
                     Id = "azure:eventgrid",
                     Source = "azure",
-                    Target = string.Join(",", PlatformCatalog.ResourceGroups),
+                    Target = string.Join(",", platform.Azure.ResourceGroups),
                     EndpointUrl = "/hooks/azure",
                     IsActive = false,
                     Detail = $"Microsoft.EventGrid provider is {providerState}; Resource Graph & ARM reconciliation pollers active",
@@ -795,12 +796,12 @@ public sealed partial class AzureSyncService(
         try
         {
             using var acr = httpClientFactory.CreateClient("acr");
-            acr.BaseAddress = new Uri($"https://{PlatformCatalog.AcrLoginServer}");
+            acr.BaseAddress = new Uri($"https://{platform.Azure.AcrLoginServer}");
 
             var exchangeContent = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "access_token",
-                ["service"] = PlatformCatalog.AcrLoginServer,
+                ["service"] = platform.Azure.AcrLoginServer,
                 ["tenant"] = options.Value.TenantId,
                 ["access_token"] = armToken
             });
@@ -813,7 +814,7 @@ public sealed partial class AzureSyncService(
             var tokenContent = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "refresh_token",
-                ["service"] = PlatformCatalog.AcrLoginServer,
+                ["service"] = platform.Azure.AcrLoginServer,
                 ["scope"] = "repository:cmdemo1/ui:metadata_read",
                 ["refresh_token"] = refreshToken
             });
@@ -838,7 +839,7 @@ public sealed partial class AzureSyncService(
                         Kind = "ContainerImage",
                         Name = "cmdemo1/ui",
                         Version = tag,
-                        RegistryOrFeed = PlatformCatalog.AcrLoginServer,
+                        RegistryOrFeed = platform.Azure.AcrLoginServer,
                         PipelineId = "app-ui",
                         PublishedAt = created
                     });

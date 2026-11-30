@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using System.Net;
 using System.Text;
 using DigitalTwin.GitHub;
@@ -44,7 +45,7 @@ public sealed class GitHubRateBudgetTests
 
         var clientFactory = new StubHttpClientFactory(handler);
         var opts = Microsoft.Extensions.Options.Options.Create(new GitHubOptions { Token = "test-token" });
-        var gh = new GitHubApiClient(clientFactory, opts, TimeProvider.System);
+        var gh = new GitHubApiClient(clientFactory, opts, TimeProvider.System, PlatformDefinition.Default);
 
         // 1. First request -> 200 OK, caches ETag
         var first = await gh.GetApiAsync("repos/org/r1/actions/runs", bypassPause: false, CancellationToken.None);
@@ -106,7 +107,7 @@ public sealed class GitHubRateBudgetTests
             return coreResp;
         });
 
-        var gh = new GitHubApiClient(new StubHttpClientFactory(handler), Microsoft.Extensions.Options.Options.Create(new GitHubOptions { Token = "test" }), clock);
+        var gh = new GitHubApiClient(new StubHttpClientFactory(handler), Microsoft.Extensions.Options.Options.Create(new GitHubOptions { Token = "test" }), clock, PlatformDefinition.Default);
 
         var gql = await gh.PostGraphQlAsync("query { viewer { login } }", null, CancellationToken.None);
         Assert.True(gql.RateLimited);

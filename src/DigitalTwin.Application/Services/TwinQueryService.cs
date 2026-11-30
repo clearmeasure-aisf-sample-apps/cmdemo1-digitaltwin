@@ -17,9 +17,9 @@ public sealed class TwinQueryService(
     ITwinStore store,
     TwinTimeTravel timeTravel,
     IGitHubRateLimitProvider rateLimitProvider,
-    IIntakeQueueMonitor intakeMonitor)
+    IIntakeQueueMonitor intakeMonitor, PlatformDefinition platform)
 {
-    private static IReadOnlyList<string> ActiveStageNames => PlatformCatalog.DeliveryStages;
+    private IReadOnlyList<string> ActiveStageNames => platform.DeliveryStageNames;
     private const int DashboardChainCount = 6;
     private const int MaxDashboardPullRequestChains = 2;
     private static readonly string[] BoardWipColumns = ["Todo", "In Progress", "Review", "Merged", "TDD", "UAT"];
@@ -47,7 +47,7 @@ public sealed class TwinQueryService(
         var webhooks = await model.GetWebhookStatusesAsync(ct);
         var intakeQueue = await intakeMonitor.GetStatusAsync(ct);
 
-        var pipelines = PlatformCatalog.Pipelines.Select(def =>
+        var pipelines = platform.Pipelines.Select(def =>
         {
             var repo = repos.FirstOrDefault(r => r.Name.Equals(def.Repository, StringComparison.OrdinalIgnoreCase));
             var stageVersions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -84,7 +84,7 @@ public sealed class TwinQueryService(
             return new PipelineSummaryDto(def, stageVersions, latestRun, openPrCount, activeDeployments, repo);
         }).ToList();
 
-        var stageSummaries = PlatformCatalog.Stages.Select(stageDef =>
+        var stageSummaries = platform.Stages.Select(stageDef =>
         {
             var inst = stages.FirstOrDefault(s => s.StageName.Equals(stageDef.Name, StringComparison.OrdinalIgnoreCase));
             var stageWorkloads = workloads.Where(w => w.StageName.Equals(stageDef.Name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -95,15 +95,15 @@ public sealed class TwinQueryService(
         }).ToList();
 
         var workSummary = ComputeWorkSummary(workItems);
-        var dora7 = DoraMetricsCalculator.Calculate(platformDeliveries, workSummary.ReworkRate, now, 7, PlatformCatalog.ProductionStage);
-        var dora28 = DoraMetricsCalculator.Calculate(platformDeliveries, workSummary.ReworkRate, now, 28, PlatformCatalog.ProductionStage);
+        var dora7 = DoraMetricsCalculator.Calculate(platformDeliveries, workSummary.ReworkRate, now, 7, platform.ProductionStage);
+        var dora28 = DoraMetricsCalculator.Calculate(platformDeliveries, workSummary.ReworkRate, now, 28, platform.ProductionStage);
 
         var (costMtd, costYesterday) = ParseSystemCost(desired?.CostJson);
 
         return new TwinSummaryDto(
-            PlatformName: PlatformCatalog.PlatformName,
-            SystemSlug: PlatformCatalog.SystemSlug,
-            SystemName: PlatformCatalog.SystemName,
+            PlatformName: platform.PlatformName,
+            SystemSlug: platform.SystemSlug,
+            SystemName: platform.SystemName,
             GeneratedAt: now,
             Pipelines: pipelines,
             Stages: stageSummaries,
@@ -119,8 +119,8 @@ public sealed class TwinQueryService(
             CostMonthToDateUsd: costMtd,
             CostYesterdayUsd: costYesterday,
             AsOf: scope.AsOf,
-            WorkItemsProjectNumber: PlatformCatalog.WorkItemsProjectNumber,
-            WorkItemRepository: PlatformCatalog.Current.GitHub.DefaultWorkItemRepository);
+            WorkItemsProjectNumber: platform.GitHub.WorkItemsProjectNumber,
+            WorkItemRepository: platform.GitHub.DefaultWorkItemRepository);
     }
 
     public Task<IntakeQueueStatus> GetIntakeQueueAsync(CancellationToken ct) => intakeMonitor.GetStatusAsync(ct);
@@ -133,11 +133,11 @@ public sealed class TwinQueryService(
         var nodes = new List<GraphNodeDto>();
         var edges = new List<GraphEdgeDto>();
 
-        nodes.Add(new GraphNodeDto("platform:cm", "Platform", PlatformCatalog.PlatformName, "One level above observed systems", "healthy",
+        nodes.Add(new GraphNodeDto("platform:cm", "Platform", platform.PlatformName, "One level above observed systems", "healthy",
             new Dictionary<string, string?> { ["role"] = "Platform" }));
-        nodes.Add(new GraphNodeDto("system:cmdemo1", "System", PlatformCatalog.SystemSlug, PlatformCatalog.SystemName,
+        nodes.Add(new GraphNodeDto("system:cmdemo1", "System", platform.SystemSlug, platform.SystemName,
             summary.CriticalDriftCount > 0 ? "degraded" : "healthy",
-            new Dictionary<string, string?> { ["octopusSpace"] = PlatformCatalog.OctopusSpaceId, ["gitopsRepo"] = PlatformCatalog.SystemRepository }));
+            new Dictionary<string, string?> { ["octopusSpace"] = platform.Octopus.SpaceId, ["gitopsRepo"] = platform.GitHub.SystemRepository }));
         edges.Add(new GraphEdgeDto("platform:cm", "system:cmdemo1", "OBSERVES"));
 
         foreach (var p in summary.Pipelines)
@@ -151,7 +151,7 @@ public sealed class TwinQueryService(
                 p.Definition.IsTwinObserver ? "HOSTS_OBSERVER" : "HAS_PIPELINE"));
         }
 
-        foreach (var hb in PlatformCatalog.HostingBoundaries)
+        foreach (var hb in platform.HostingBoundaries)
         {
             var hbId = $"boundary:{hb.Name}";
             nodes.Add(new GraphNodeDto(hbId, "HostingBoundary", hb.Name, $"{hb.Kind} ({hb.Location})", "healthy",
@@ -184,7 +184,7 @@ public sealed class TwinQueryService(
             }
         }
 
-        return new TwinGraphDto(PlatformCatalog.PlatformName, PlatformCatalog.SystemSlug, nodes, edges);
+        return new TwinGraphDto(platform.PlatformName, platform.SystemSlug, nodes, edges);
     }
 
     public async Task<DashboardStateDto> GetDashboardStateAsync(DateTimeOffset? asOf, CancellationToken ct)
@@ -258,7 +258,7 @@ public sealed class TwinQueryService(
         }
         var ids = chains.SelectMany(c => c.CorrelationIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var events = await store.GetEventsByChainAsync(ids, scope.AsOf, 2000, ChangeChainSignals.EventTypes, ct);
-        return ChangeChainSignals.Attach(chains, events);
+        return ChangeChainSignals.Attach(chains, events, platform);
     }
 
     private static readonly string[] ProdFailureEventTypes = ["twin.octopus.interruption.guidedFailure", "twin.octopus.deployment.failed"];
@@ -272,7 +272,7 @@ public sealed class TwinQueryService(
             return chains;
         }
         var events = await store.GetEventsByChainAsync(releaseIds, scope.AsOf, 2000, ProdFailureEventTypes, ct);
-        return ChangeChainSignals.Attach(chains, events);
+        return ChangeChainSignals.Attach(chains, events, platform);
     }
 
     public static readonly IReadOnlyList<string> ConfigChangeEventTypes =
@@ -311,7 +311,7 @@ public sealed class TwinQueryService(
             .ToList();
     }
 
-    private static async Task<IReadOnlyList<ChangeChain>> BuildChainsAsync(TwinReadScope scope, CancellationToken ct)
+    private async Task<IReadOnlyList<ChangeChain>> BuildChainsAsync(TwinReadScope scope, CancellationToken ct)
     {
         var model = scope.Model;
         var sources = new ChangeChainSources(
@@ -320,7 +320,7 @@ public sealed class TwinQueryService(
             await model.GetPipelineRunsAsync(1000, ct),
             await model.GetArtifactsAsync(ct),
             await model.GetReleasesAsync(500, ct),
-            await model.GetDeliveriesAsync(1000, ct));
+            await model.GetDeliveriesAsync(1000, ct)) { Platform = platform };
         return ChangeChainBuilder.Build(sources, scope.Now);
     }
 
@@ -442,9 +442,9 @@ public sealed class TwinQueryService(
     }
 
     /// <summary>The twin's own deployments (observer pipeline) go through the same Octopus environments but are not platform changes.</summary>
-    private static List<DeliveryExecutionSnapshot> PlatformDeliveries(IEnumerable<DeliveryExecutionSnapshot> deliveries)
+    private List<DeliveryExecutionSnapshot> PlatformDeliveries(IEnumerable<DeliveryExecutionSnapshot> deliveries)
     {
-        var observers = PlatformCatalog.Pipelines.Where(p => p.IsTwinObserver).Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var observers = platform.Pipelines.Where(p => p.IsTwinObserver).Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return deliveries.Where(d => !observers.Contains(d.PipelineId)).ToList();
     }
 

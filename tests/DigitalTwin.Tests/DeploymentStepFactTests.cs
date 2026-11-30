@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -314,7 +315,7 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
             new ObservedEventIntake(capture, _store, clock),
             Options.Create(new OctopusOptions { ApiKey = "test-key", StepDetailsMaxTasksPerPoll = maxTasks }),
             clock,
-            NullLogger<OctopusSyncService>.Instance);
+            NullLogger<OctopusSyncService>.Instance, PlatformDefinition.Default);
     }
 
     private sealed class Factory : IDbContextFactory<TwinDbContext>, IHttpClientFactory

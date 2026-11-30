@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 
 namespace DigitalTwin.Core.ChangeChains;
@@ -22,8 +23,9 @@ public static class ChangeChainSignals
         "twin.octopus.deployment.failed"
     ];
 
-    public static IReadOnlyList<ChangeChain> Attach(IReadOnlyList<ChangeChain> chains, IReadOnlyList<ObservedEvent> events)
+    public static IReadOnlyList<ChangeChain> Attach(IReadOnlyList<ChangeChain> chains, IReadOnlyList<ObservedEvent> events, PlatformDefinition? platform = null)
     {
+        var system = platform ?? PlatformDefinition.Default;
         var byChainId = events.Where(e => e.ChainId is not null && EventTypes.Contains(e.EventType))
             .GroupBy(e => e.ChainId!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
@@ -33,7 +35,7 @@ public static class ChangeChainSignals
             var signals = chain.CorrelationIds
                 .SelectMany(id => byChainId.GetValueOrDefault(id) ?? [])
                 .DistinctBy(e => e.IdempotencyKey)
-                .Select(ToSignal)
+                .Select(e => ToSignal(e, system))
                 .Where(s => s is not null)
                 .Select(s => s!)
                 .OrderBy(s => s.At)
@@ -43,11 +45,11 @@ public static class ChangeChainSignals
         }).ToList();
     }
 
-    private static ChainSignal? ToSignal(ObservedEvent e)
+    private static ChainSignal? ToSignal(ObservedEvent e, PlatformDefinition platform)
     {
         ChainSignal Signal(ChainStageKind stage, string kind) => new(stage, kind, e.Summary, e.OccurredAt, e.Outcome.ToString(), e.Actor, e.SourceUrl);
 
-        var deliveryStage = DeliveryStageSlots.KindOf(e.StageName) ?? ChainStageKind.OctopusRelease;
+        var deliveryStage = DeliveryStageSlots.KindOf(platform, e.StageName) ?? ChainStageKind.OctopusRelease;
         return e.EventType switch
         {
             "dev.cdevents.change.reviewed" => Signal(ChainStageKind.PullRequest, "review"),
