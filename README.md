@@ -238,6 +238,7 @@ Switching in either direction is safe. Raw events still unprocessed 10 minutes a
 Everything specific to cmdemo1 comes from one platform definition, [`docs/platforms/cmdemo1.platform.json`](docs/platforms/cmdemo1.platform.json): the GitHub organization and repositories, Octopus space and projects, Azure subscription and resource groups, pipelines, stages and stage inference rules. A test keeps it identical to the built-in default. To point a twin at another client's platform:
 - Write a definition (example: [`docs/platforms/contoso.platform.json`](docs/platforms/contoso.platform.json)).
 - Set `Twin:Platform:File` or `Twin:Platform:Json`.
+- To mirror several systems at once, set `Twin:Systems:File` or `Twin:Systems:Json` to a JSON array of definitions instead (ADR-037). `GET /api/systems` and the MCP tool `list_systems` show what the twin mirrors, and `GET /api/platform/unrecognized` lists events no system claims.
 - Set the repository variables `TWIN_SYSTEM_SLUG`, `TWIN_RESOURCE_GROUP`, `TWIN_ACR_NAME`, `TWIN_PLATFORM_FILE`, `TWIN_GITHUB_ORG` and `TWIN_OCTOPUS_SPACE`. They name the twin's resources and drive hook registration.
 
 The setup guide is [docs/setup/README.md](docs/setup/README.md). [docs/teaching/README.md](docs/teaching/README.md) is a teaching guide to the twin's concepts, with hands-on exercises that run locally.

@@ -356,3 +356,17 @@ Following the domain research in the prompt's prior-art references:
   - **Budget guard:** `POST /api/admin/rebuild` refuses with 409 when the projected peak exceeds `Twin:Storage:RebuildPeakBudgetMb` (1,500 MB). The projection is the live database plus a copy of every rebuilt table. `force=true` overrides. Deploys refuse the same way: the health gate in tdd, uat and prod and the GitHub deploy job check `/api/storage` `rebuild.withinBudget`. `TWIN_ALLOW_OVER_BUDGET=true` overrides it, for example to ship the fix that frees space.
 - **Trade-off**: a lifecycle event that arrived after its day was archived, and that the next retention run has not merged yet, is dropped from SQL by a rebuild's compaction. It is still in the raw archive, which a rebuild replays.
 
+
+## ADR-037: Many Systems, One Registry; Routing Is Derived on Read
+
+- **Context**: the twin is a platform-level system that mirrors any number of systems (#76), each with any number of repositories and pipelines, on any cloud. Until now it observed exactly one `PlatformDefinition`.
+- **Decision**:
+  - **Registry:** `Twin:Systems:Json` or `Twin:Systems:File` holds a JSON array of platform definitions, one per mirrored system. Without it, the single `Twin:Platform:*` definition (default cmdemo1) is the only system. Ownership is exclusive and checked at startup: a GitHub repository, an Octopus instance + space and an Azure subscription + resource group each belong to at most one system.
+  - **Router:** every fact routes to one of three scopes, matched on the GitHub repository or project board, the Octopus instance and space, or the Azure subscription and resource group. Facts that name none of these route by a pipeline id that only one system declares.
+    - `System`: the fact belongs to a registered system, with its repository and pipeline attached.
+    - `Platform`: the fact is about the twin itself (its repository, pipeline or resources; ADR-002).
+    - `Unrecognized`: a locator no system claims. These facts are kept and listed, never dropped.
+  - **Derived, not stored:** facts are never rewritten, and no column is added. History recorded before the registry routes to cmdemo1 on read, so there is no data migration while the database is at its size cap. A persisted, indexed system id comes with connector-tagged facts (#78, #77).
+  - **Surfaces:** REST `GET /api/systems`, `/api/systems/{id}/events`, `/api/platform/events`, `/api/platform/unrecognized`; MCP `list_systems`, `get_system_events`, `get_unrecognized_events`.
+- **Trade-off**: per-system queries scan the journal with a bounded over-fetch (at most 5,000 rows) and filter after routing, so a very quiet system next to a very busy one can return fewer rows than asked for in a long window. The persisted system id removes that limit.
+- **Next**: `PlatformCatalog` (the process-wide single system) is replaced by per-system context passed explicitly once the normalizers become per-instance connectors (#78). The dashboard then gets its platform and per-system views.
