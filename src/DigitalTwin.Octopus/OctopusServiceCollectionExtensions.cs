@@ -17,6 +17,7 @@ public static class OctopusServiceCollectionExtensions
         });
         services.AddSingleton<IOctopusSyncService, OctopusSyncService>();
         services.AddSingleton<ISourceReconciler, OctopusReconciler>();
+        services.AddSingleton<IPipelineShapeSource, OctopusPipelineShapeSource>();
         return services;
     }
 

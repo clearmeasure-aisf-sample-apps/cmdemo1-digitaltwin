@@ -394,3 +394,18 @@ Following the domain research in the prompt's prior-art references:
   - **Visible:** `/api/storage` reports `rawIndex` (present, last action, free percent, MB freed).
 - **Trade-off**: while shed, day discovery and paging scan the narrow pending index instead of seeking. That costs seconds on the Basic tier, not the payload scans the earlier retention fixes removed.
 - **Verified by** `IndexSheddingTests` (decisions, hysteresis, idempotence, quota backoff) and `RetentionArchiveTests.WithTheReceivedIndexShedRetentionStillPrunesAndTheShedderRestoresIt` (SQL Server).
+
+## ADR-041: Pipeline Shape Is Discovered from the Real Tools and Compared with an Approved Baseline
+
+- **Context**: the twin assumed one pipeline shape (build, then TDD, UAT, Prod). Mirroring many systems (#76) means each system's build steps, environments, promotion order, gates and deployment steps must come from its own tools, and any change from the agreed pipeline (a removed sign-off, a skipped environment) must be visible (#80).
+- **Decision**:
+  - **Discovery (read-only):** `IPipelineShapeSource` per tool. GitHub gives each active workflow file and the jobs of its latest completed default-branch run (matrix shards collapsed; the workflow running integration builds, else tests, is the integration build). Octopus gives each of the system's projects: lifecycle phases (environments in promotion order, automatic or by hand), and deployment process steps with kind (sign-off gate, restore point, migration, deploy, health check, acceptance or smoke tests, rollback), environment scope and disabled state. Dynamic workflows (Copilot, Dependabot), the twin's own projects and retired ones are excluded.
+  - **Shape:** canonically ordered with a 16-hex SHA-256 fingerprint, so the same infrastructure always has the same fingerprint.
+  - **When:** 3 minutes after start, every 6 hours, and within 5 minutes after a connector reports `ShapeMayHaveChanged` (ADR-038). `POST /api/admin/pipeline-shapes/discover` runs it on demand. Queries never call vendors.
+  - **Incomplete sources:** a source that cannot read everything keeps its previous part of the shape instead of making it look removed, and adds a note. A first discovery only becomes the provisional baseline when every source was complete.
+  - **Baseline:** `Twin:PipelineBaselines:File` or `:Json` (a JSON array as returned by `/api/pipeline-shapes/{system}/baseline-candidate`). Committing it by pull request is the approval; fingerprints are recomputed on load, and an unknown system id stops start-up. Without one, the first complete discovery is a provisional baseline, labelled as such.
+  - **Drift:** `PipelineShapeComparer` reports, most severe first: sign-off gate removed and environment skipped in promotion order (High); phase now automatic, project or build missing, deployment step removed, disabled or rescoped, build step removed, integration build changed (Medium); additions (Info).
+  - **Memory only:** the current shape and the last 20 shape changes per system are kept in memory. Nothing is written to the database while it is at its size cap; a restart rediscovers.
+  - **Surfaces:** `GET /api/pipeline-shapes`, `GET /api/pipeline-shapes/{system}`, `GET /api/pipeline-shapes/{system}/baseline-candidate`, MCP `get_pipeline_shape` and `get_pipeline_drift`.
+- **Next**: slice 2 adds Azure per environment, dashboard stages from the shape, a persisted drift store and alerts on High drift. Slice 3 moves the baseline into the GitOps config with #77.
+- **Verified by** `PipelineShapeTests` (recorded cmdemo1 Octopus and GitHub responses, comparer cases, service history, baseline round-trip, MCP) and `PipelineShapeApiTests` (SQL Server).

@@ -1,0 +1,231 @@
+{
+ "Id": "deploymentprocess-Projects-981",
+ "ProjectId": "Projects-981",
+ "Steps": [
+  {
+   "Name": "Sign-off",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Sign-off",
+     "ActionType": "Octopus.Manual",
+     "Environments": [],
+     "ExcludedEnvironments": [
+      "Environments-621"
+     ],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Record restore point",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Record restore point",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [
+      "Environments-621",
+      "Environments-622"
+     ],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Pin version",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Pin version",
+     "ActionType": "Octopus.Script",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Migrate database",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Migrate database",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Prepare test runner",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Prepare test runner",
+     "ActionType": "Octopus.Script",
+     "Environments": [
+      "Environments-621"
+     ],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Seed demo employees",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Seed demo employees",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [
+      "Environments-621"
+     ],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Record database schema",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Record database schema",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Update deployable",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Update deployable",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Verify deployable",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Verify deployable",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Open test database",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Open test database",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [
+      "Environments-621"
+     ],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Acceptance tests",
+   "Condition": "Success",
+   "Actions": [
+    {
+     "Name": "Acceptance tests",
+     "ActionType": "Octopus.Script",
+     "Environments": [
+      "Environments-621"
+     ],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Close test database",
+   "Condition": "Variable",
+   "Actions": [
+    {
+     "Name": "Close test database",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [
+      "Environments-621"
+     ],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Revert deployable",
+   "Condition": "Failure",
+   "Actions": [
+    {
+     "Name": "Revert deployable",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Verify revert",
+   "Condition": "Failure",
+   "Actions": [
+    {
+     "Name": "Verify revert",
+     "ActionType": "Octopus.AzurePowerShell",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  },
+  {
+   "Name": "Revert pin",
+   "Condition": "Failure",
+   "Actions": [
+    {
+     "Name": "Revert pin",
+     "ActionType": "Octopus.Script",
+     "Environments": [],
+     "ExcludedEnvironments": [],
+     "IsDisabled": false,
+     "IsRequired": false
+    }
+   ]
+  }
+ ]
+}

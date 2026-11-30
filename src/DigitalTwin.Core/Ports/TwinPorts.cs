@@ -215,3 +215,14 @@ public interface IHealthProbeService
 {
     Task ProbeAllAsync(CancellationToken ct);
 }
+
+/// <summary>
+/// Reads one part of a system's delivery pipeline (builds, or release lifecycle and deployment process) from the real tool.
+/// Read-only; never throws for an unreachable or unconfigured source (returns <see cref="Pipelines.PipelineShapeFragment.Unavailable"/>).
+/// </summary>
+public interface IPipelineShapeSource
+{
+    string Name { get; }
+
+    Task<Pipelines.PipelineShapeFragment> DiscoverAsync(Hierarchy.PlatformDefinition system, CancellationToken ct);
+}

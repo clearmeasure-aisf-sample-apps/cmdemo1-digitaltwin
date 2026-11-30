@@ -8,6 +8,7 @@ using DigitalTwin.Archive;
 using DigitalTwin.Notifications;
 using DigitalTwin.Api.Realtime;
 using DigitalTwin.Application;
+using DigitalTwin.Application.Pipelines;
 using DigitalTwin.Azure;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Ports;
@@ -25,6 +26,7 @@ var systems = SystemsConfiguration.Load(builder.Configuration);
 PlatformCatalog.Use(systems.Primary);
 builder.Services.AddSingleton(systems);
 builder.Services.AddSingleton<SystemRouter>();
+builder.Services.AddSingleton(new PipelineBaselineCatalog(PipelineBaselinesConfiguration.Load(builder.Configuration, systems)));
 
 builder.Services.ConfigureHttpJsonOptions(opts =>
 {
@@ -71,7 +73,8 @@ builder.Services.AddMcpServer(opts =>
 .WithHttpTransport(httpOpts => httpOpts.Stateless = true)
 .WithTools<TwinMcpTools>()
 .WithTools<SystemMcpTools>()
-.WithTools<ConnectorMcpTools>();
+.WithTools<ConnectorMcpTools>()
+.WithTools<PipelineShapeMcpTools>();
 
 var app = builder.Build();
 

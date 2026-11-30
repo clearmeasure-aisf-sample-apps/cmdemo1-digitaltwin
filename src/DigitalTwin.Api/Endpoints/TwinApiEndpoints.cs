@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Pipelines;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -100,6 +101,23 @@ public static class TwinApiEndpoints
 
         protectedApi.MapGet("/platform/unrecognized", async (DateTimeOffset? since, int? limit, SystemQueryService systems, CancellationToken ct)
             => Results.Ok(await systems.GetUnrecognizedEventsAsync(since, limit ?? 100, ct)));
+
+        // Discovered pipeline shapes and pipeline drift (#80).
+        protectedApi.MapGet("/pipeline-shapes", (PipelineShapeService shapes) => Results.Ok(shapes.List()));
+
+        protectedApi.MapGet("/pipeline-shapes/{systemId}", (string systemId, PipelineShapeService shapes)
+            => shapes.Get(systemId) is { } view ? Results.Ok(view) : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
+
+        protectedApi.MapGet("/pipeline-shapes/{systemId}/baseline-candidate", (string systemId, PipelineShapeService shapes)
+            => shapes.BaselineCandidate(systemId) is { } candidate
+                ? Results.Ok(candidate)
+                : Results.NotFound(new { error = $"No discovered shape for '{systemId}' yet." }));
+
+        protectedApi.MapPost("/admin/pipeline-shapes/discover", async (string? system, PipelineShapeService shapes, CancellationToken ct) =>
+        {
+            await shapes.DiscoverAsync(system, ct);
+            return Results.Ok(shapes.List());
+        });
 
         // Connector instances and their health (#78).
         protectedApi.MapGet("/connectors", (ConnectorHost connectors) => Results.Ok(connectors.GetHealth()));
@@ -321,6 +339,10 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes — Every system's discovered pipeline shape: environments in order, builds, release projects, pipeline drift counts [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes/{systemId} — One system's shape, approved baseline, pipeline drift (e.g. "Prod sign-off gate removed") and recent shape changes [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes/{systemId}/baseline-candidate — The current shape as baseline JSON to commit (Twin:PipelineBaselines); committing it is the approval [X-Twin-Key]
+            - POST {{baseUrl}}/api/admin/pipeline-shapes/discover?system= — Rediscover now (read-only calls to GitHub and Octopus) [X-Twin-Key]
             - GET {{baseUrl}}/api/connectors — Every connector instance (GitHub, Octopus, Azure, probes) with its system, scope and health [X-Twin-Key]
             - GET {{baseUrl}}/api/pipelines — Pipeline definitions, stage versions, latest CI runs, open PRs [X-Twin-Key]
             - GET {{baseUrl}}/api/environments/{env} — Stage details (tdd|uat|prod|pool), workloads, revisions, probes, drift [X-Twin-Key]
@@ -356,7 +378,7 @@ public static class TwinApiEndpoints
 
             ## MCP Server (Streamable HTTP)
             Endpoint: {{baseUrl}}/mcp (requires `X-Twin-Key` header)
-            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`)
+            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, get_pipeline_shape, get_pipeline_drift
             """);
     }
 }

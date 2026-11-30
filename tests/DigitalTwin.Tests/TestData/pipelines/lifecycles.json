@@ -1,0 +1,37 @@
+{
+ "Items": [
+  {
+   "Id": "Lifecycles-675",
+   "Name": "cmdemo1-lifecycle",
+   "Phases": [
+    {
+     "Name": "tdd",
+     "AutomaticDeploymentTargets": [
+      "Environments-621"
+     ],
+     "OptionalDeploymentTargets": [],
+     "IsOptionalPhase": false,
+     "MinimumEnvironmentsBeforePromotion": 0
+    },
+    {
+     "Name": "uat",
+     "AutomaticDeploymentTargets": [],
+     "OptionalDeploymentTargets": [
+      "Environments-622"
+     ],
+     "IsOptionalPhase": false,
+     "MinimumEnvironmentsBeforePromotion": 0
+    },
+    {
+     "Name": "prod",
+     "AutomaticDeploymentTargets": [],
+     "OptionalDeploymentTargets": [
+      "Environments-623"
+     ],
+     "IsOptionalPhase": false,
+     "MinimumEnvironmentsBeforePromotion": 0
+    }
+   ]
+  }
+ ]
+}

@@ -19,6 +19,7 @@ public static class GitHubServiceCollectionExtensions
         services.AddSingleton<IGitHubRateLimitProvider>(sp => sp.GetRequiredService<GitHubApiClient>());
         services.AddSingleton<IGitHubSyncService, GitHubSyncService>();
         services.AddSingleton<ISourceReconciler, GitHubReconciler>();
+        services.AddSingleton<IPipelineShapeSource, GitHubPipelineShapeSource>();
         return services;
     }
 
