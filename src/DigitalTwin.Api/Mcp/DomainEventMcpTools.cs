@@ -23,7 +23,7 @@ public sealed class DomainEventMcpTools(DomainEventQueryService domain, TimeProv
         [Description("Look back this many hours (default 24)")] int sinceHours = 24,
         [Description("Only this delivery stage (e.g. tdd, uat, prod)")] string? stage = null,
         [Description("Only this deployable: its name (e.g. Work Orders UI) or pipeline id (e.g. app-ui)")] string? deployable = null,
-        [Description("Only this domain event type (e.g. BuildFailed, ReleasePromoted, UnrecognizedInfrastructureChange)")] string? type = null,
+        [Description("Only this domain event type (e.g. BuildFailed, ReleasePromoted, RolledOut, StageUnhealthy, WorkItemClosed, UnrecognizedInfrastructureChange)")] string? type = null,
         [Description("Maximum events, 1-500, default 50")] int limit = 50,
         CancellationToken ct = default)
         => JsonSerializer.Serialize(await domain.QueryAsync(Since(sinceHours), system, deployable, stage, type, limit, ct), JsonOptions);

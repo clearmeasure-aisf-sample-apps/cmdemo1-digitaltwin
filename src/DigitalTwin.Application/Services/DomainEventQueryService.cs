@@ -124,7 +124,7 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
         }
         var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
         var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
-        var value = (DomainTranslator.Translate(inputs, router.Registry), facts, facts.Count >= MaxScan);
+        var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now), facts, facts.Count >= MaxScan);
         _cache = new CachedTranslation(from, now, value);
         return value;
     }

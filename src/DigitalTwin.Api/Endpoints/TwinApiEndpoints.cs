@@ -353,7 +353,7 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
-            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (BuildFailed, DeploymentSucceeded, ReleasePromoted, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (WorkItemOpened, BuildFailed, DeploymentSucceeded, ReleasePromoted, RolledOut with confidence, StageUnhealthy/StageRecovered, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
             - GET {{baseUrl}}/api/domain-events/{id}?since= — One domain event with its evidence facts [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/unrecognized?since=&system=&limit= — Infrastructure changes no translation rule explains (kept, never dropped) [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/rules — Active translation rule set, its version and the domain event catalog [X-Twin-Key]
