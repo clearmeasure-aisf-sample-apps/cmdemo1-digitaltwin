@@ -13,9 +13,14 @@ public sealed class IntakeSystemResolver(SystemRegistry registry, ConnectorInsta
     /// <summary>Raw intake header naming the extra connector instance that received a webhook. Written by the twin only.</summary>
     public const string ConnectorHeader = "X-Twin-Connector";
 
+    /// <summary>Raw intake header naming that instance's system at receipt, so replays survive the instance being removed.</summary>
+    public const string SystemHeader = "X-Twin-System";
+
     public PlatformDefinition For(RawIntakeEvent raw)
     {
         ArgumentNullException.ThrowIfNull(raw);
-        return catalog.Find(raw.Header(ConnectorHeader)) is { } instance ? registry.Find(instance.SystemId) ?? registry.Primary : registry.Primary;
+        return registry.Find(raw.Header(SystemHeader))
+            ?? (catalog.Find(raw.Header(ConnectorHeader)) is { } instance ? registry.Find(instance.SystemId) : null)
+            ?? registry.Primary;
     }
 }

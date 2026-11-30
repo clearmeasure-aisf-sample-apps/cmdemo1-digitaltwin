@@ -120,6 +120,15 @@ public sealed class ConnectorInstanceTests
     }
 
     [Fact]
+    public void AReplayAfterTheInstanceWasRemovedStillUsesTheSystemRecordedAtReceipt()
+    {
+        var resolver = new IntakeSystemResolver(SystemFixtures.TwoSystems(), Catalog());
+        var raw = RawIntakeEvent.ForWebhook(EventSourceKind.Octopus, IntakeKind.OctopusWebhook, "{}",
+            [new(IntakeSystemResolver.ConnectorHeader, "octopus:contoso"), new(IntakeSystemResolver.SystemHeader, "contoso")], At);
+        Assert.Equal("contoso", resolver.For(raw).SystemSlug);
+    }
+
+    [Fact]
     public void AnUnknownConnectorHeaderFallsBackToThePrimarySystem()
     {
         var resolver = new IntakeSystemResolver(SystemFixtures.TwoSystems(), Catalog());

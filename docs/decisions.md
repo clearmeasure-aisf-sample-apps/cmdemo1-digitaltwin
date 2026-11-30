@@ -495,7 +495,7 @@ Following the domain research in the prompt's prior-art references:
     - It does not evaluate drift, which covers the primary system, and it never manages Octopus subscriptions.
   - **Per-instance webhooks:** `POST /hooks/{instanceId}` (for example `/hooks/octopus:contoso`). GitHub instances verify with HMAC and Octopus instances with a shared secret, each using its own secret. Default instances keep the twin's secret.
     - A refused webhook is recorded against the target connector (`webhookRejections`, last time and reason in `/api/connectors`). The legacy `/hooks/github` and `/hooks/octopus` routes also record refusals against their default connectors.
-    - A delivery on an extra instance's route is captured with an `X-Twin-Connector` header that the twin sets itself and strips from senders. `IntakeSystemResolver` uses it to pick the system whose rules normalize the record. The header also scopes the raw dedupe key and the fact keys.
+    - A delivery on an extra instance's route is captured with `X-Twin-Connector` and `X-Twin-System` headers. The twin sets both itself and strips them from senders. `IntakeSystemResolver` normalizes with the system recorded at receipt, so a replay still works after the instance is removed. An extra instance whose secret value is missing refuses every delivery. The header also scopes the raw dedupe key and the fact keys.
 - **Trade-offs**:
   - Extra instances add facts, which feed per-system questions and domain events, but no read models yet. Change chains and DORA for a second system wait for system-keyed read models.
   - Nothing in the live twin configures an extra instance, and no credential was created for one.

@@ -28,7 +28,8 @@ public sealed record RawIntakeEvent
         "Content-Type",
         "User-Agent",
         // Set by the twin itself for webhooks received on an extra connector instance's route (#78); never taken from the sender.
-        IntakeSystemResolver.ConnectorHeader
+        IntakeSystemResolver.ConnectorHeader,
+        IntakeSystemResolver.SystemHeader
     ];
 
     public required Guid Id { get; init; }
