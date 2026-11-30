@@ -85,6 +85,21 @@ public static class TwinApiEndpoints
         var protectedApi = app.MapGroup("/api")
             .AddEndpointFilter(TwinKeyAuth.RequireTwinKey());
 
+        // Multi-system (#79): the platform view and per-system questions.
+        protectedApi.MapGet("/systems", async (SystemQueryService systems, CancellationToken ct)
+            => Results.Ok(await systems.ListSystemsAsync(ct)));
+
+        protectedApi.MapGet("/systems/{systemId}/events", async (string systemId, DateTimeOffset? since, string? stage, int? limit, SystemQueryService systems, CancellationToken ct)
+            => await systems.GetSystemEventsAsync(systemId, since, stage, limit ?? 100, ct) is { } events
+                ? Results.Ok(events)
+                : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
+
+        protectedApi.MapGet("/platform/events", async (DateTimeOffset? since, string? stage, int? limit, SystemQueryService systems, CancellationToken ct)
+            => Results.Ok(await systems.GetPlatformEventsAsync(since, stage, limit ?? 50, ct)));
+
+        protectedApi.MapGet("/platform/unrecognized", async (DateTimeOffset? since, int? limit, SystemQueryService systems, CancellationToken ct)
+            => Results.Ok(await systems.GetUnrecognizedEventsAsync(since, limit ?? 100, ct)));
+
         protectedApi.MapGet("/events", async (
             DateTimeOffset? since,
             DateTimeOffset? until,
@@ -298,6 +313,10 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/twin/summary — System summary, pipelines, stages, DORA metrics, active drift, ingestion cursors
             - GET {{baseUrl}}/api/twin/graph — Typed entity & relationship graph (Platform -> System -> Pipelines -> Stages -> Workloads)
             - GET {{baseUrl}}/api/events?since=&until=&source=&pipeline=&stage=&limit= — Append-only normalized CloudEvents/CDEvents journal [X-Twin-Key]
+            - GET {{baseUrl}}/api/systems — Every mirrored system: repositories, pipelines, Octopus space, Azure scope, production versions [X-Twin-Key]
+            - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
+            - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
+            - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
             - GET {{baseUrl}}/api/pipelines — Pipeline definitions, stage versions, latest CI runs, open PRs [X-Twin-Key]
             - GET {{baseUrl}}/api/environments/{env} — Stage details (tdd|uat|prod|pool), workloads, revisions, probes, drift [X-Twin-Key]
             - GET {{baseUrl}}/api/drift?includeResolved=false — Desired vs observed drift findings [X-Twin-Key]
