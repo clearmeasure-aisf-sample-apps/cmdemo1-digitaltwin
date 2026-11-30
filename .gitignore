@@ -18,6 +18,9 @@ artifacts/
 *.tfstate
 *.tfstate.*
 *.tfvars
+build-metrics/
+__pycache__/
+*.pyc
 
 # .NET SDK the Qodana bootstrap installs (qodana.yaml)
 .dotnet/

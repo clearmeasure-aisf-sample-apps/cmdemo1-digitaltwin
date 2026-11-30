@@ -217,7 +217,16 @@ public sealed class EventMappingTests
         {
             payload["action"] = row.Action;
         }
-        if (row.Condition is not null)
+        if (row.TwinEventType == GitHubEventNormalizer.BuildMetricsEventType)
+        {
+            payload["check_run"] = new JsonObject
+            {
+                ["id"] = 1, ["name"] = "metrics / unit-tests", ["status"] = "completed", ["conclusion"] = "success",
+                ["output"] = new JsonObject { ["summary"] = BuildMetricsConvention.Marker + "\n```json\n" +
+                    """{"schema":"twin-build-metrics/v1","step":"unit-tests","kind":"tests","suite":"unit","runId":7,"tests":{"passed":1,"failed":0}}""" + "\n```" }
+            };
+        }
+        else if (row.Condition is not null)
         {
             var parts = row.Condition.Split(" = ");
             var path = parts[0].Split('.');

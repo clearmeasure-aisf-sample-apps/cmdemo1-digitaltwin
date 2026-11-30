@@ -49,6 +49,9 @@ jobs:
     needs: ci
     if: always()
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write # build step metrics (docs/build-step-metrics.md): named "metrics / <step>" check runs
     steps:
       - name: The pipeline standard passed
         env:
@@ -59,6 +62,26 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
 
+      # Reports, never gates (#83): the numbers the twin shows for this build's steps, read from std-ci's test results
+      # (trx and Cobertura). Compile warnings need no report: G1 builds with warnings as errors, so a green ci has none.
+      # Each report may fail without failing the job (no continue-on-error in a workflow that calls std-ci).
+      - name: Download std-ci's test results
+        if: always() && needs.ci.result != 'skipped'
+        uses: actions/download-artifact@v8
+        with:
+          name: test-results
+          path: TestResults
+
+      - name: Build step metrics (twin-build-metrics/v1)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/build_metrics.py tests --step unit-and-integration-tests --suite integration --trx 'TestResults/**/*.trx' || echo "::warning::test metrics not published"
+          python3 scripts/ci/build_metrics.py architecture --step architecture --trx 'TestResults/**/*.trx' --class-contains ArchitectureTests || echo "::warning::architecture metrics not published"
+          python3 scripts/ci/build_metrics.py coverage --step coverage --cobertura 'TestResults/**/coverage.cobertura.xml' --baseline coverage-baseline.json || echo "::warning::coverage metrics not published"
+
       - name: Validate Bicep templates
         run: |
           az bicep build --file infra/main.bicep
@@ -66,7 +89,9 @@ jobs:
           az bicep build --file infra/servicebus.bicep
 
       - name: Validate deploy scripts
-        run: for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
+        run: |
+          for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
+          python3 scripts/ci/test_build_metrics.py
 
       - uses: hashicorp/setup-terraform@v4
         with:
@@ -78,6 +103,27 @@ jobs:
           terraform fmt -check -recursive
           terraform init -backend=false -input=false
           terraform validate
+
+  # TEMP (removed before merge): writes today's Qodana findings as the committed baseline, as cmdemo1-dashboard did (#2828).
+  qodana-baseline-bootstrap:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: JetBrains/qodana-action@v2026.3
+        with:
+          args: --linter,jetbrains/qodana-cdnet:latest,--solution,cmdemo1-digitaltwin.sln
+          results-dir: ${{ runner.temp }}/qodana/results
+          upload-result: false
+          use-caches: false
+          pr-mode: false
+          post-pr-comment: false
+          use-annotations: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qodana-baseline
+          path: ${{ runner.temp }}/qodana/results/qodana.sarif.json
+          if-no-files-found: error
 
   release-candidate:
     needs: build-and-test
