@@ -63,7 +63,7 @@ public static class BuildMetricsConvention
         }
         var step = Str(root, "step")?.Trim();
         var kind = Str(root, "kind");
-        if (string.IsNullOrEmpty(step) || step.Length > MaxStepChars || step.Any(char.IsControl) || kind is null || !BuildMetricKinds.All.Contains(kind))
+        if (!IsStepName(step) || kind is null || !BuildMetricKinds.All.Contains(kind))
         {
             return null;
         }
@@ -156,6 +156,11 @@ public static class BuildMetricsConvention
             Findings = new FindingCounts(category, tool, severities[0], severities[1], severities[2], severities[3])
         };
     }
+
+    /// <summary>Letters, digits, space and <c>. _ ( ) / -</c>, starting with a letter or digit: the step is part of a fact's subject key.</summary>
+    public static bool IsStepName([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? step)
+        => !string.IsNullOrEmpty(step) && step.Length <= MaxStepChars && char.IsAsciiLetterOrDigit(step[0])
+            && step.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '_' or '(' or ')' or '/' or '-');
 
     private static bool Section(JsonElement root, string name, out JsonElement section)
         => root.TryGetProperty(name, out section) && section.ValueKind == JsonValueKind.Object;

@@ -24,7 +24,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -57,7 +56,7 @@ def architecture_metrics(args):
     trx = files(args.trx)
     if not trx:
         return None
-    rules = violations = 0
+    rules = violations = 0  # rules: architecture rule checks (test cases) that ran
     for f in trx:
         root = ET.parse(f).getroot()
         classes = {}
@@ -118,6 +117,8 @@ def severity(rule, result):
             s = float(score)
         except ValueError:
             s = -1
+        if 0 <= s < 0.1:
+            return None  # CVSS 0: no severity, not a finding
         if s >= 9:
             return "critical"
         if s >= 7:
@@ -148,7 +149,9 @@ def findings_metrics(args):
                 # Baseline-matched (unchanged) and suppressed findings are not new findings.
                 if result.get("baselineState") in ("unchanged", "absent") or result.get("suppressions"):
                     continue
-                counts[severity(rules.get(result.get("ruleId")), result)] += 1
+                level = severity(rules.get(result.get("ruleId")), result)
+                if level:
+                    counts[level] += 1
     ok = counts["critical"] + counts["high"] == 0
     return {"findings": {"category": args.category, "tool": args.tool, **counts}}, ok
 
@@ -167,8 +170,11 @@ def publish(args, kind, members, ok):
     conclusion = "success" if ok else "failure"
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
-        with open(step_summary, "a", encoding="utf-8") as s:
-            s.write(f"### {name}: {conclusion}\n\n{summary}\n")
+        try:
+            with open(step_summary, "a", encoding="utf-8") as s:
+                s.write(f"### {name}: {conclusion}\n\n{summary}\n")
+        except OSError as e:
+            print(f"::warning::{name}: job summary not written ({e})")
     body = {
         "name": name,
         "head_sha": os.environ.get("HEAD_SHA") or os.environ.get("GITHUB_SHA"),
@@ -184,14 +190,14 @@ def publish(args, kind, members, ok):
         print(f"::notice::{name}: no GITHUB_TOKEN, GITHUB_REPOSITORY or head sha; check not written")
         return
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-    request = urllib.request.Request(
-        f"{api}/repos/{repo}/check-runs", data=json.dumps(body).encode(), method="POST",
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                 "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
     try:
+        request = urllib.request.Request(
+            f"{api}/repos/{repo}/check-runs", data=json.dumps(body).encode(), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=30) as response:
             print(f"{name}: {conclusion} (check {json.load(response).get('id')})")
-    except (urllib.error.URLError, TimeoutError) as e:
+    except Exception as e:  # noqa: BLE001 - reports, never gates: no failure here may fail the build
         # A fork PR's token is read-only (403); the metrics are still in the job summary.
         print(f"::warning::{name}: check not written ({e})")
 

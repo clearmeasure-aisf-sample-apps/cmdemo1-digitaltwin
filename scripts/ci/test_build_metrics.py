@@ -30,9 +30,10 @@ SARIF = {"runs": [{"tool": {"driver": {"name": "CodeQL", "rules": [
     {"id": "cs/sql-injection", "properties": {"security-severity": "8.8"}},
     {"id": "cs/weak-crypto", "properties": {"security-severity": "9.1"}},
     {"id": "cs/log-forging", "properties": {"security-severity": "4.3"}},
-    {"id": "style", "defaultConfiguration": {"level": "note"}}]}},
+    {"id": "style", "defaultConfiguration": {"level": "note"}},
+    {"id": "cs/info", "properties": {"security-severity": "0.0"}}]}},
     "results": [{"ruleId": "cs/sql-injection"}, {"ruleId": "cs/weak-crypto"}, {"ruleId": "cs/log-forging"},
-                {"ruleId": "style"}, {"ruleId": "cs/sql-injection", "baselineState": "unchanged"},
+                {"ruleId": "style"}, {"ruleId": "cs/info"}, {"ruleId": "cs/sql-injection", "baselineState": "unchanged"},
                 {"ruleId": "cs/sql-injection", "suppressions": [{"kind": "inSource"}]}]}]}
 
 
@@ -112,6 +113,17 @@ class BuildMetricsTests(unittest.TestCase):
         body, text = self.run_check("tests", "--step", "unit-tests", "--suite", "unit", "--trx", broken)
         self.assertIsNone(body)
         self.assertIn("inputs unreadable", text)
+
+    def test_an_unreachable_api_or_unwritable_summary_never_fails(self):
+        trx = self.write("a.trx", TRX)
+        os.environ.update({"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": "abc",
+                           "GITHUB_API_URL": "not-a-url", "GITHUB_STEP_SUMMARY": self.dir.name})
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "HEAD_SHA", "GITHUB_API_URL", "GITHUB_STEP_SUMMARY")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, build_metrics.main(["tests", "--step", "unit-tests", "--suite", "unit", "--trx", trx]))
+        self.assertIn("check not written", out.getvalue())
+        self.assertIn("job summary not written", out.getvalue())
 
     def test_step_names_are_restricted(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

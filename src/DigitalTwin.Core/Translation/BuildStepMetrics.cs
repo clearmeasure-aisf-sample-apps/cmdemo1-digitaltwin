@@ -46,7 +46,7 @@ public sealed record BuildStepMetrics
             : I($"{c.LinePercent:0.0}% line coverage (no baseline)"),
         BuildMetricKinds.Warnings when Warnings is { } w => I($"{w.Count:N0} {Plural(w.Count, "warning")}{(w.WarningsAsErrors ? " (warnings are errors)" : "")}"),
         BuildMetricKinds.Architecture when Architecture is { } a => a.Rules is { } r
-            ? I($"{a.Violations:N0} architecture rule {Plural(a.Violations, "violation")} across {r:N0} rules")
+            ? I($"{a.Violations:N0} architecture rule {Plural(a.Violations, "violation")} across {r:N0} rule {Plural(r, "check")}")
             : I($"{a.Violations:N0} architecture rule {Plural(a.Violations, "violation")}"),
         BuildMetricKinds.Findings when Findings is { } f =>
             I($"{(f.Tool is null ? "" : f.Tool + ": ")}{f.Critical:N0} critical, {f.High:N0} high, {f.Medium:N0} medium, {f.Low:N0} low"),

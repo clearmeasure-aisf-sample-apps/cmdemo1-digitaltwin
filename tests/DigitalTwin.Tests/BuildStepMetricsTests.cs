@@ -67,7 +67,7 @@ public sealed class BuildStepMetricsTests
         var architecture = Assert.Single(result.Events, e => e.StepName == "architecture");
         Assert.Equal(StepKinds.ArchitectureRules, architecture.StepKind);
         Assert.Equal(new ArchitectureRuleCounts(0, 42), architecture.Metrics!.Architecture);
-        Assert.EndsWith("0 architecture rule violations across 42 rules", architecture.Title, StringComparison.Ordinal);
+        Assert.EndsWith("0 architecture rule violations across 42 rule checks", architecture.Title, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -117,6 +117,18 @@ public sealed class BuildStepMetricsTests
         var step = Assert.Single(result.Events);
         Assert.Equal(2, step.EvidenceEventIds.Count);
         Assert.Contains(result.Dispositions, d => d.Outcome == TranslationOutcome.Correlated);
+    }
+
+    [Fact]
+    public void ACompletedCheckWithoutAConclusionIsIgnoredWithAReason()
+    {
+        var result = TranslationFixtures.Translate(
+            Check(9014, "unit-tests", "stale", Report("unit-tests", "tests", 64, """ "suite":"unit","tests":{"passed":1,"failed":0} """), T0));
+
+        Assert.Empty(result.Events);
+        var disposition = Assert.Single(result.Dispositions);
+        Assert.Equal(TranslationOutcome.Ignored, disposition.Outcome);
+        Assert.StartsWith("Metrics check without a conclusion", disposition.Reason, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -195,6 +207,8 @@ public sealed class BuildStepMetricsTests
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"\",\"kind\":\"warnings\",\"warnings\":{\"count\":0}}\n```")]
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"a\\nb\",\"kind\":\"warnings\",\"warnings\":{\"count\":0}}\n```")]
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"s\",\"kind\":\"vibes\"}\n```")]
+    [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"check_run:5\",\"kind\":\"warnings\",\"warnings\":{\"count\":0}}\n```")]
+    [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"-flag\",\"kind\":\"warnings\",\"warnings\":{\"count\":0}}\n```")]
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"s\",\"kind\":\"warnings\",\"warnings\":{\"count\":-1}}\n```")]
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"s\",\"kind\":\"warnings\",\"warnings\":{\"count\":1.5}}\n```")]
     [InlineData(BuildMetricsConvention.Marker + "\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"s\",\"kind\":\"tests\",\"suite\":\"smoke\",\"tests\":{\"passed\":1,\"failed\":0}}\n```")]

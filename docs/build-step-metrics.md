@@ -28,7 +28,7 @@ Common members:
 | Member | Required | Meaning |
 |---|---|---|
 | `schema` | yes | `twin-build-metrics/v1` |
-| `step` | yes | step name, at most 100 characters, with no control characters |
+| `step` | yes | step name, at most 100 characters: letters, digits, space and `. _ ( ) / -`, starting with a letter or digit |
 | `kind` | yes | `tests`, `coverage`, `warnings`, `architecture` or `findings` |
 | `runId`, `runAttempt` | recommended | the GitHub Actions run (`github.run_id`, `github.run_attempt`). They link the step to its build. Without them the step has no build |
 
@@ -39,7 +39,7 @@ Members by kind (numbers are whole and non-negative unless noted):
 | `tests` | `suite`: `unit`, `integration` or `acceptance`; `tests: {passed, failed, skipped?}` | unitTests, integrationTests, acceptanceTests |
 | `coverage` | `coverage: {linePercent, baselinePercent?}`, each a percentage from 0 to 100; `null` or no baseline means report only | coverageRatchet |
 | `warnings` | `warnings: {count, warningsAsErrors?}` (distinct compiler and analyzer diagnostics) | compile |
-| `architecture` | `architecture: {violations, rules?}` | architectureRules |
+| `architecture` | `architecture: {violations, rules?}`: failed and total architecture rule checks (the reference publisher counts the test cases in the architecture test classes) | architectureRules |
 | `findings` | `findings: {category: security or static-analysis, tool?, critical, high, medium, low}`, counting new findings only | securityScan or staticAnalysis |
 
 The whole block is at most 16 KB. A block that breaks any rule is not a report: the check stays an ordinary, ignored check run.

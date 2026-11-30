@@ -173,6 +173,7 @@ public static partial class DomainTranslator
         private static string IgnoreReason(ObservedEvent fact, TranslationRule rule) => rule.Id switch
         {
             TranslationRules.BuildFinished => $"Workflow run finished without a deciding conclusion ({fact.Outcome})",
+            TranslationRules.BuildStepMetrics => $"Metrics check without a conclusion or a readable report ({fact.Outcome})",
             TranslationRules.DeploymentCanceled => "A canceled task that is not a deployment",
             _ => $"Rule {rule.Id} found no domain meaning in this fact"
         };
@@ -302,8 +303,12 @@ public static partial class DomainTranslator
                 EventOutcome.Failure or EventOutcome.Error => StepOutcomes.Failed,
                 EventOutcome.Canceled => StepOutcomes.Canceled,
                 EventOutcome.Skipped => StepOutcomes.Skipped,
-                _ => StepOutcomes.Running
+                _ => null
             };
+            if (outcome is null)
+            {
+                return null;
+            }
             var deployable = GitHubDeployable(input, system);
             var buildId = keys.RunId is { } run ? $"{repo}:run:{run}:{keys.RunAttempt ?? 1}" : null;
             var logical = $"metrics:{fact.SubjectId}";
