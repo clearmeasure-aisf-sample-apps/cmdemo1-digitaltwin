@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Pushes one release candidate package to the space's built-in feed, creates the release, then follows it while the
-# twin's lifecycle deploys it to each environment in turn. Fails as soon as one deployment does not succeed.
-# Never deploys or promotes by itself: the lifecycle (automatic phases) does.
+# Pushes one release candidate package to the space's built-in feed, creates the release, then follows it through
+# tdd -> uat -> prod on the cmdemo1 lifecycle (#77). tdd is an automatic phase; uat and prod are manual phases, so once
+# the previous environment's deployment has succeeded this script deploys the release to the next one (the way the
+# other cmdemo1 projects are promoted from GitHub). Fails, and promotes no further, as soon as one deployment does not
+# succeed. PROMOTE=false only follows deployments the lifecycle or a person starts.
 set -euo pipefail
 : "${OCTOPUS_URL:?}" "${OCTOPUS_API_KEY:?}" "${VERSION:?}" "${PACKAGE_FILE:?}"
 SPACE="${SPACE:-Spaces-355}"
 PROJECT="${PROJECT:-cmdemo1-digitaltwin}"
 ENVIRONMENTS="${ENVIRONMENTS:-tdd uat prod}"
+PROMOTE="${PROMOTE:-true}"
 B="${OCTOPUS_URL%/}"
 H="X-Octopus-ApiKey: ${OCTOPUS_API_KEY}"
 # Octopus Cloud answers 503 now and then; every call retries with backoff and shows the response body if it still fails.
@@ -38,7 +41,17 @@ for ENV in $ENVIRONMENTS; do
   ENV_ID=$(echo "$ENVS_JSON" | jq -r --arg n "$ENV" '.[] | select(.Name == $n) | .Id')
   echo "== Waiting for ${ENV} (${ENV_ID})"
   TASK_ID=""
+  FIRST="true"; [ "$ENV" = "${ENVIRONMENTS%% *}" ] || FIRST="false"
+  if [ "$PROMOTE" = "true" ] && [ "$FIRST" = "false" ]; then
+    TASK_ID=$(api "${B}/api/${SPACE}/releases/${RELEASE_ID}/deployments?take=20" | jq -r --arg e "$ENV_ID" '[.Items[] | select(.EnvironmentId == $e)][0].TaskId // empty')
+    if [ -z "$TASK_ID" ]; then
+      TASK_ID=$(jq -n --arg r "$RELEASE_ID" --arg e "$ENV_ID" '{ReleaseId: $r, EnvironmentId: $e, Comments: "Promoted by ci-deploy after the previous environment succeeded"}' \
+        | api -X POST -H "Content-Type: application/json" -d @- "${B}/api/${SPACE}/deployments" | jq -r .TaskId)
+      echo "Promoted ${VERSION} to ${ENV}: ${TASK_ID}"
+    fi
+  fi
   for i in $(seq 1 60); do
+    [ -n "$TASK_ID" ] && break
     TASK_ID=$(api "${B}/api/${SPACE}/releases/${RELEASE_ID}/deployments?take=20" | jq -r --arg e "$ENV_ID" '[.Items[] | select(.EnvironmentId == $e)][0].TaskId // empty')
     [ -n "$TASK_ID" ] && break
     sleep 10

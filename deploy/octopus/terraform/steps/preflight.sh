@@ -1,5 +1,5 @@
-# Octopus bootstrap for the gate environments: the release candidate's image exists, a Bicep what-if deletes nothing,
-# and the live twin is healthy. Nothing is deployed here; the rollout environment deploys.
+# Octopus bootstrap, every environment: the release candidate's image exists and a Bicep what-if of this environment's
+# twin (tdd, uat or prod, #77) deletes nothing. Nothing is deployed here; the Deploy twin step deploys.
 set -euo pipefail
 command -v jq >/dev/null || { curl -fsSL -o /tmp/jq https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 && chmod +x /tmp/jq && export PATH="/tmp:$PATH"; }
 PKG=$(get_octopusvariable "Octopus.Action.Package[twin].ExtractedPath")
@@ -14,6 +14,7 @@ export WEBHOOK_SECRET=$(get_octopusvariable "Twin.WebhookSecret")
 export TWIN_API_KEY=$(get_octopusvariable "Twin.ApiKey")
 export TWIN_RESOURCE_GROUP=$(get_octopusvariable "Twin.ResourceGroup")
 export TWIN_APP_NAME=$(get_octopusvariable "Twin.AppName")
+export TWIN_ENVIRONMENT=$(get_octopusvariable "Octopus.Environment.Name")
 export ACR_NAME=$(get_octopusvariable "Twin.AcrName")
 export IMAGE=$(get_octopusvariable "Twin.Image")
 export VERSION=$(get_octopusvariable "Octopus.Release.Number")
