@@ -135,15 +135,15 @@ public static partial class OctopusTaskDetailsParser
         }
     }
 
-    /// <summary>Octopus activity status to a fact outcome; null while the step is still running or pending.</summary>
+    /// <summary>Octopus activity status to a fact outcome; null while the step is still running or pending, or its status is unknown.</summary>
     public static EventOutcome? Outcome(string status) => status switch
     {
         "Success" or "SuccessWithWarning" => EventOutcome.Success,
         "Failed" => EventOutcome.Failure,
         "Skipped" => EventOutcome.Skipped,
         "Canceled" => EventOutcome.Canceled,
-        "Running" or "Pending" => null,
-        _ => EventOutcome.None
+        // Running, pending or a status this parser does not know: not a finished step, so no fact (never shown as running).
+        _ => null
     };
 
     private static string? Str(JsonElement el, string name)

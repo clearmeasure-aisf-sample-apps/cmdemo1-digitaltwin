@@ -98,7 +98,7 @@ public sealed class OctopusTaskDetailsParserTests
         }
 
         Assert.Equal(EventOutcome.Canceled, OctopusTaskDetailsParser.Outcome("Canceled"));
-        Assert.Equal(EventOutcome.None, OctopusTaskDetailsParser.Outcome("Weird"));
+        Assert.Null(OctopusTaskDetailsParser.Outcome("Weird"));
         Assert.Null(OctopusTaskDetailsParser.Outcome("Running"));
 
         var running = TaskDetailsFixtures.WithStatus("details-ui-prod-success.json", "Verify deployable", "Running");
