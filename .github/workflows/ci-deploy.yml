@@ -225,8 +225,8 @@ jobs:
         env:
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: bash deploy/scripts/azure-login.sh
 
       - name: Deploy the release candidate (rebuild deferral, Bicep, revision ready)
@@ -237,9 +237,9 @@ jobs:
           VERSION: ${{ needs.release-candidate.outputs.version }}
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          OCTOPUS_URL: ${{ secrets.OCTOPUS_URL }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
           OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
           GH_PAT: ${{ secrets.GH_PAT }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
@@ -261,7 +261,7 @@ jobs:
         env:
           TWIN_URL: ${{ steps.bicep.outputs.twin_url }}
           GH_PAT: ${{ secrets.GH_PAT }}
-          OCTOPUS_URL: ${{ secrets.OCTOPUS_URL }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
           OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           ENABLE_EVENT_GRID_DEPLOY: ${{ vars.ENABLE_EVENT_GRID_DEPLOY || 'true' }}

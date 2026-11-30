@@ -35,13 +35,13 @@ jobs:
       TF_VAR_resource_group: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
       # The state's group is its own variable (#74): an in-place move keeps the same storage account, and CI inits fresh each run.
       TWIN_STATE_RESOURCE_GROUP: ${{ vars.TWIN_STATE_RESOURCE_GROUP || vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
-      TF_VAR_octopus_url: ${{ secrets.OCTOPUS_URL }}
+      TF_VAR_octopus_url: ${{ vars.OCTOPUS_URL }}
       TF_VAR_octopus_api_key: ${{ secrets.OCTOPUS_API_KEY }}
       TF_VAR_twin_octopus_api_key: ${{ secrets.OCTOPUS_API_KEY }}
       TF_VAR_azure_client_id: ${{ secrets.AZURE_CLIENT_ID }}
       TF_VAR_azure_client_secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-      TF_VAR_azure_tenant_id: ${{ secrets.AZURE_TENANT_ID }}
-      TF_VAR_azure_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+      TF_VAR_azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_VAR_github_pat: ${{ secrets.GH_PAT }}
       TF_VAR_webhook_secret: ${{ secrets.WEBHOOK_SECRET }}
       TF_VAR_twin_api_key: ${{ secrets.TWIN_API_KEY }}
@@ -52,8 +52,8 @@ jobs:
         env:
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: bash ../../scripts/azure-login.sh
 
       - name: State container in the twin's storage account
