@@ -381,3 +381,16 @@ Following the domain research in the prompt's prior-art references:
     - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
     - A failing poll is now recorded as connector health as well as logged.
 - **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
+
+## ADR-039: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
+
+- **Context**: on Nov 29 the Basic-tier database reached 2,046.5 of 2,048 MB (raw intake 1,219 MB, journal 767 MB). At the quota even deletes fail (row versions and ghost records need pages), so retention could not prune, webhook capture returned 503, and every startup recreated `ix_raw_intake_received` if it was missing.
+- **Decision**:
+  - **Shed:** `RawIntakeIndexShedder` drops `ix_raw_intake_received` when less than `Twin:IndexShedding:ShedBelowFreePercent` (5%) of the cap is free. Its pages give retention the room to start deleting.
+  - **Before the host starts:** the first decision runs in `Program` right after the schema checks. At the quota, Wolverine's startup migration failed, so the new revision never became ready (Nov 29, 1.0.145). The shed has to come first.
+  - **Read without it:** retention's received_at lookups use the covering `ix_raw_intake_pending` index while it is shed (a narrow scan, no payload reads). No reader requires the shed index.
+  - **Prune in small batches:** 100-row deletes, and a delete that hits the quota (40544, 1105) waits 15 s to 2 min for cleanup and retries instead of abandoning the run. While shed, retention runs every `ReliefInterval` (15 min) instead of daily.
+  - **Restore:** the index is recreated (online where the edition allows) only once at least `RestoreAtFreePercent` (25%) is free. Startup no longer recreates it on an existing table. The gap between 5% and 25% keeps it from flapping.
+  - **Visible:** `/api/storage` reports `rawIndex` (present, last action, free percent, MB freed).
+- **Trade-off**: while shed, day discovery and paging scan the narrow pending index instead of seeking. That costs seconds on the Basic tier, not the payload scans the earlier retention fixes removed.
+- **Verified by** `IndexSheddingTests` (decisions, hysteresis, idempotence, quota backoff) and `RetentionArchiveTests.WithTheReceivedIndexShedRetentionStillPrunesAndTheShedderRestoresIt` (SQL Server).
