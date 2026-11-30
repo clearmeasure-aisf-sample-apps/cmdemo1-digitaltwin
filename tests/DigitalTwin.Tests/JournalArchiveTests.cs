@@ -253,7 +253,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             ["Twin:Archive:Provider"] = "FileSystem",
             ["Twin:Archive:Path"] = _archiveRoot,
             ["Twin:JournalRetention:MaxJournalMb"] = "0"
-        }, s => s.AddSingleton<TimeProvider>(clock));
+        }, s => s.AddSingleton<TimeProvider>(clock).Configure<JournalRetentionOptions>(o => (o.MaxDaysPerRun, o.MaxLateDaysPerRun) = (1, 2)));
         var store = app.Services.GetRequiredService<ITwinStore>();
         var archive = app.Services.GetRequiredService<IJournalArchive>();
         var retention = app.Services.GetRequiredService<JournalRetentionService>();
@@ -322,7 +322,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             ["Twin:Archive:Provider"] = "FileSystem",
             ["Twin:Archive:Path"] = _archiveRoot,
             ["Twin:JournalRetention:MaxJournalMb"] = "0"
-        }, s => s.AddSingleton<TimeProvider>(clock));
+        }, s => s.AddSingleton<TimeProvider>(clock).Configure<JournalRetentionOptions>(o => (o.MaxDaysPerRun, o.MaxLateDaysPerRun) = (1, 2)));
         var store = app.Services.GetRequiredService<ITwinStore>();
         var archive = app.Services.GetRequiredService<IJournalArchive>();
         var retention = app.Services.GetRequiredService<JournalRetentionService>();
@@ -356,11 +356,10 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
         {
             ["Twin:Archive:Provider"] = "FileSystem",
-            ["Twin:Archive:Path"] = _archiveRoot,
-            ["Twin:JournalRetention:StatisticsRefreshThreshold"] = "0"
+            ["Twin:Archive:Path"] = _archiveRoot
         }, s =>
         {
-            s.AddSingleton<TimeProvider>(clock);
+            s.AddSingleton<TimeProvider>(clock).Configure<JournalRetentionOptions>(o => o.StatisticsRefreshThreshold = 0);
             // The refresh times out (as it did on S0) after the day is archived and compacted.
             s.AddSingleton<ITwinStore>(sp => StatisticsTimeoutStore.Over(ActivatorUtilities.CreateInstance<EfTwinStore>(sp)));
         });
@@ -445,13 +444,23 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
 /// <summary>The real store, except that the statistics refresh times out.</summary>
 public class StatisticsTimeoutStore : System.Reflection.DispatchProxy
 {
-    private ITwinStore _inner = null!;
+    // DispatchProxy calls the parameterless constructor inside Create: hand it the inner store on this thread.
+    [ThreadStatic]
+    private static ITwinStore? _next;
+
+    private readonly ITwinStore _inner = _next ?? throw new InvalidOperationException("Use StatisticsTimeoutStore.Over.");
 
     public static ITwinStore Over(ITwinStore inner)
     {
-        var proxy = Create<ITwinStore, StatisticsTimeoutStore>();
-        ((StatisticsTimeoutStore)(object)proxy)._inner = inner;
-        return proxy;
+        _next = inner;
+        try
+        {
+            return Create<ITwinStore, StatisticsTimeoutStore>();
+        }
+        finally
+        {
+            _next = null;
+        }
     }
 
     protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)

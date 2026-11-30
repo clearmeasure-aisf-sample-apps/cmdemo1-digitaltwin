@@ -93,7 +93,7 @@ public static partial class PersistenceServiceCollectionExtensions
     /// auto-update after a large compaction (STATMAN over the journal) held a storage read and IO at 100% for minutes
     /// and pushed live intake past its 30-second command timeout (Nov 30). Best effort: the twin runs either way.
     /// </summary>
-    public static async Task EnableAsyncStatisticsAsync(TwinDbContext db, ILogger logger, CancellationToken ct)
+    private static async Task EnableAsyncStatisticsAsync(TwinDbContext db, ILogger logger, CancellationToken ct)
     {
         try
         {
@@ -122,10 +122,10 @@ public static partial class PersistenceServiceCollectionExtensions
         }
     }
 
-    public const string AsyncStatisticsQuery = "SELECT is_auto_update_stats_async_on AS [Value] FROM sys.databases WHERE database_id = DB_ID()";
+    private const string AsyncStatisticsQuery = "SELECT is_auto_update_stats_async_on AS [Value] FROM sys.databases WHERE database_id = DB_ID()";
 
     /// <summary>No row where the option does not exist (before SQL Server 2022): then nothing is set.</summary>
-    public const string LowPriorityQuery =
+    private const string LowPriorityQuery =
         "SELECT CAST(value AS int) AS [Value] FROM sys.database_scoped_configurations WHERE name = 'ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY'";
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not turn on asynchronous statistics updates; queries keep waiting on stale statistics")]

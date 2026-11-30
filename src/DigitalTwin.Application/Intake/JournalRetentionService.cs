@@ -136,57 +136,22 @@ public sealed class JournalRetentionService(
 
         var meta = await archive.ReadMetaAsync(ct) ?? new JournalArchiveMeta(await store.GetStateHistoryStartAsync(ct));
         var results = new List<JournalRetentionDay>();
-        var capped = olderThanDays is null;
-        var maxDays = capped ? Math.Max(1, options.Value.MaxDaysPerRun) : int.MaxValue;
-        var maxLateDays = capped ? Math.Max(0, options.Value.MaxLateDaysPerRun) : int.MaxValue;
         var backlog = false;
-        string? statisticsError = null;
+        string? statisticsError;
         try
         {
             var archived = (await archive.ListDaysAsync(ct)).ToHashSet();
             var through = meta.ArchivedThrough ?? (archived.Count > 0 ? JournalArchiveFormat.StartOf(archived.Max().AddDays(1)) : DateTimeOffset.MinValue);
+            var (target, reason) = await TargetAsync(startedAt, olderThanDays, ct);
+            var run = new RunState(results, archived, olderThanDays is null);
 
-            // Age keeps whole days; over the size budget everything but the last hour goes (the day it ends in is merged
-            // again by the next run), so a single busy day cannot hold the database above budget until midnight.
-            var target = JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(startedAt.AddDays(-(olderThanDays ?? options.Value.Days))));
-            var reason = "age";
-            if (olderThanDays is not null)
-            {
-                target = startedAt.AddDays(-olderThanDays.Value);
-            }
-            else if (await JournalMbAsync(ct) > options.Value.MaxJournalMb)
-            {
-                target = startedAt - RecentKeptWhole;
-                reason = "size";
-            }
-
-            // Rows that arrived after their day was archived (backfilled lifecycle events with old timestamps). The day the
-            // mark falls in is left to the main pass when it runs: it merges that day again anyway (one pass, not two).
-            Progress = "looking for rows that arrived after their day was archived";
-            var mainStartsAt = target > through && through != DateTimeOffset.MinValue ? JournalArchiveFormat.DayOf(through) : (DateOnly?)null;
-            foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Where(d => d != mainStartsAt).Take(maxLateDays))
-            {
-                results.Add(await ArchiveAsync(day, through, archived.Contains(day), "late", ct));
-                archived.Add(day);
-            }
-
+            // The day the mark falls in is left to the main pass when it runs: it merges that day again anyway (one pass, not two).
+            DateOnly? mainStartsAt = target > through && through != DateTimeOffset.MinValue ? JournalArchiveFormat.DayOf(through) : null;
+            await ArchiveLateDaysAsync(run, through, mainStartsAt, ct);
             if (target > through)
             {
-                var from = through == DateTimeOffset.MinValue ? through : JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(through));
-                var days = await store.GetJournalDaysAsync(from, target, ct);
-                foreach (var day in days.Take(maxDays))
-                {
-                    results.Add(await ArchiveAsync(day, target, archived.Contains(day), reason, ct));
-                    archived.Add(day);
-                }
-                var reached = target;
-                if (days.Count > maxDays)
-                {
-                    // Capped: archived up to the first day left over (never past the target); the next run resumes there.
-                    backlog = true;
-                    var next = JournalArchiveFormat.StartOf(days[maxDays]);
-                    reached = next < target ? next : target;
-                }
+                var reached = await ArchiveBacklogAsync(run, through, target, reason, ct);
+                backlog = reached < target;
                 meta = meta with { ArchivedThrough = reached };
             }
             if (meta.HistoryStart is not null || meta.ArchivedThrough is not null)
@@ -201,6 +166,61 @@ public sealed class JournalRetentionService(
             timeTravel.InvalidateArchive();
         }
         return Done(null, results, await JournalMbAsync(ct), backlog, statisticsError);
+    }
+
+    /// <summary>One run's results and archived days; <paramref name="Capped"/> for scheduled runs (no explicit age).</summary>
+    private sealed record RunState(List<JournalRetentionDay> Results, HashSet<DateOnly> Archived, bool Capped);
+
+    /// <summary>
+    /// Age keeps whole days; over the size budget everything but the last hour goes (the day it ends in is merged again by
+    /// the next run), so a single busy day cannot hold the database above budget until midnight.
+    /// </summary>
+    private async Task<(DateTimeOffset Target, string Reason)> TargetAsync(DateTimeOffset startedAt, double? olderThanDays, CancellationToken ct)
+    {
+        if (olderThanDays is not null)
+        {
+            return (startedAt.AddDays(-olderThanDays.Value), "age");
+        }
+        if (await JournalMbAsync(ct) > options.Value.MaxJournalMb)
+        {
+            return (startedAt - RecentKeptWhole, "size");
+        }
+        return (JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(startedAt.AddDays(-options.Value.Days))), "age");
+    }
+
+    /// <summary>Rows that arrived after their day was archived (backfilled lifecycle events with old timestamps).</summary>
+    private async Task ArchiveLateDaysAsync(RunState run, DateTimeOffset through, DateOnly? leftToMainPass, CancellationToken ct)
+    {
+        Progress = "looking for rows that arrived after their day was archived";
+        var max = run.Capped ? Math.Max(0, options.Value.MaxLateDaysPerRun) : int.MaxValue;
+        foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Where(d => d != leftToMainPass).Take(max))
+        {
+            run.Results.Add(await ArchiveAsync(day, through, run.Archived.Contains(day), "late", ct));
+            run.Archived.Add(day);
+        }
+    }
+
+    /// <summary>
+    /// Archives the days in [the day of <paramref name="through"/>, <paramref name="target"/>), at most
+    /// <see cref="JournalRetentionOptions.MaxDaysPerRun"/> on a scheduled run. Returns how far it got: the target, or the
+    /// start of the first day left over (the next run resumes there).
+    /// </summary>
+    private async Task<DateTimeOffset> ArchiveBacklogAsync(RunState run, DateTimeOffset through, DateTimeOffset target, string reason, CancellationToken ct)
+    {
+        var from = through == DateTimeOffset.MinValue ? through : JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(through));
+        var days = await store.GetJournalDaysAsync(from, target, ct);
+        var max = run.Capped ? Math.Max(1, options.Value.MaxDaysPerRun) : int.MaxValue;
+        foreach (var day in days.Take(max))
+        {
+            run.Results.Add(await ArchiveAsync(day, target, run.Archived.Contains(day), reason, ct));
+            run.Archived.Add(day);
+        }
+        if (days.Count <= max)
+        {
+            return target;
+        }
+        var next = JournalArchiveFormat.StartOf(days[max]);
+        return next < target ? next : target;
     }
 
     /// <summary>

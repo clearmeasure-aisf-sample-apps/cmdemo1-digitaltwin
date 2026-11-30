@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Intake;
 using DigitalTwin.Application.Workers;
 using Xunit;
 
@@ -6,7 +7,7 @@ namespace DigitalTwin.Tests;
 public sealed class RetentionCadenceTests
 {
     private static readonly TimeSpan Relief = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan Backlog = TimeSpan.FromHours(3);
+    private static readonly TimeSpan Backlog = new JournalRetentionOptions { BacklogInterval = TimeSpan.FromHours(3) }.BacklogInterval;
     private static readonly TimeSpan Daily = TimeSpan.FromHours(24);
 
     [Theory]

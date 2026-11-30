@@ -18,8 +18,8 @@ public sealed partial class EfTwinStore
     /// <summary>Index statistics refreshed after large compactions (all narrow; none is the clustered index).</summary>
     public static readonly string[] JournalStatistics =
         [TwinDbContext.OccurredAtIndexName, TwinDbContext.TypeTimeIndexName, TwinDbContext.RecentJournalIndexName, TwinDbContext.StateAsOfIndexName];
-    public const int StatisticsSamplePercent = 10;
-    public static readonly TimeSpan StatisticsTimeout = TimeSpan.FromSeconds(60);
+    private const int StatisticsSamplePercent = 10;
+    private static readonly TimeSpan StatisticsTimeout = TimeSpan.FromSeconds(60);
 
     public async Task<IReadOnlyList<DateOnly>> GetJournalDaysAsync(DateTimeOffset from, DateTimeOffset before, CancellationToken ct)
     {
