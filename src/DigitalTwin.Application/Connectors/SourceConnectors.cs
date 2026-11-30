@@ -80,9 +80,18 @@ public sealed class GitHubConnector(
     }
 }
 
-public sealed class OctopusConnector(IOctopusSyncService octopus, IDriftReconciliation drift, IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
+/// <remarks>The default instance observes the primary system; an extra instance (#78) observes its own system's Octopus and skips the
+/// drift evaluation, which covers the primary system only.</remarks>
+public sealed class OctopusConnector(
+    IOctopusSyncService octopus,
+    IDriftReconciliation drift,
+    IOptions<PollingOptions> options,
+    PlatformDefinition platform,
+    ConnectorInstanceDefinition? instance = null) : ITwinConnector
 {
-    public ConnectorDescriptor Descriptor { get; } = new($"octopus:{platform.SystemSlug}", ConnectorKind.Octopus, platform.SystemSlug,
+    private readonly bool _evaluatesDrift = instance is null || instance.IsDefault;
+
+    public ConnectorDescriptor Descriptor { get; } = new(instance?.Id ?? $"octopus:{platform.SystemSlug}", ConnectorKind.Octopus, platform.SystemSlug,
         $"{platform.Octopus.Url.TrimEnd('/')}/{platform.Octopus.SpaceId}");
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("poll", SourceConnectorSchedules.Seconds(options.Value.OctopusPollSeconds, 20))];
@@ -90,7 +99,10 @@ public sealed class OctopusConnector(IOctopusSyncService octopus, IDriftReconcil
     public async Task<ConnectorPollResult> PollAsync(string scheduleName, CancellationToken ct)
     {
         await octopus.SyncAsync(fullBackfill: false, ct);
-        await drift.EvaluateAsync(ct);
+        if (_evaluatesDrift)
+        {
+            await drift.EvaluateAsync(ct);
+        }
         return ConnectorPollResult.Done;
     }
 

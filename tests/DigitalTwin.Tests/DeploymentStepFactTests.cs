@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Hierarchy;
 using System.Net;
 using System.Text;
@@ -305,7 +306,33 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
         Assert.Equal(0, octopus.DetailReads);
     }
 
-    private OctopusSyncService Sync(StubOctopus octopus, CapturingPublisher capture, int maxTasks = 10)
+    [Fact]
+    public async Task AnExtraInstanceScopesItsFactKeysAndWritesNoReadModels()
+    {
+        var capture = new CapturingPublisher();
+        await Sync(new StubOctopus(), capture, scope: new OctopusInstanceScope("octopus:contoso")).SyncAsync(false, default);
+
+        var facts = capture.All();
+        Assert.NotEmpty(facts);
+        Assert.All(facts, f => Assert.StartsWith("octopus:contoso|", f.IdempotencyKey, StringComparison.Ordinal));
+        Assert.DoesNotContain(facts, StateObservations.IsStateEvent);
+
+        var defaults = new CapturingPublisher();
+        await Sync(new StubOctopus(), defaults).SyncAsync(false, default);
+        Assert.Contains(defaults.All(), StateObservations.IsStateEvent);
+        Assert.DoesNotContain(defaults.All(), f => f.IdempotencyKey.Contains('|', StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnExtraInstanceWithoutItsCredentialFailsWithTheReason()
+    {
+        var sync = Sync(new StubOctopus(), new CapturingPublisher(), scope: new OctopusInstanceScope("octopus:contoso"), apiKey: "");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => sync.SyncAsync(false, default));
+        Assert.Contains("octopus:contoso", error.Message, StringComparison.Ordinal);
+        Assert.Contains("credential", error.Message, StringComparison.Ordinal);
+    }
+
+    private OctopusSyncService Sync(StubOctopus octopus, CapturingPublisher capture, int maxTasks = 10, OctopusInstanceScope? scope = null, string apiKey = "test-key")
     {
         var clock = new ManualClock(TaskDetailsFixtures.At);
         return new OctopusSyncService(
@@ -313,9 +340,9 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
             _store,
             new StateObservationPublisher(capture, _store, clock),
             new ObservedEventIntake(capture, _store, clock),
-            Options.Create(new OctopusOptions { ApiKey = "test-key", StepDetailsMaxTasksPerPoll = maxTasks }),
+            Options.Create(new OctopusOptions { ApiKey = apiKey, StepDetailsMaxTasksPerPoll = maxTasks }),
             clock,
-            NullLogger<OctopusSyncService>.Instance, PlatformDefinition.Default);
+            NullLogger<OctopusSyncService>.Instance, PlatformDefinition.Default, scope);
     }
 
     private sealed class Factory : IDbContextFactory<TwinDbContext>, IHttpClientFactory
@@ -341,6 +368,10 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
             _raw.Add(rawEvent);
             return Task.FromResult(new IntakeReceipt(rawEvent.Id, rawEvent.Body.Length));
         }
+
+        public List<ObservedEvent> All()
+            => [.. _raw.Where(r => r.Kind == IntakeKind.ObservedBatch)
+                .SelectMany(r => JsonSerializer.Deserialize<List<ObservedEvent>>(r.Body, IntakeJson.Options) ?? [])];
 
         public List<ObservedEvent> Steps()
             => [.. _raw.Where(r => r.Kind == IntakeKind.ObservedBatch)

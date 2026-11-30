@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Hierarchy;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -21,7 +22,7 @@ public static class IntakeJson
 public static class IntakeNormalizer
 {
     public static IReadOnlyList<ObservedEvent> Normalize(RawIntakeEvent raw, PlatformDefinition? system = null)
-        => NormalizeUnbounded(raw, system ?? PlatformDefinition.Default).Select(JournalPayload.Bound).ToList();
+        => ConnectorFactScope.Apply(NormalizeUnbounded(raw, system ?? PlatformDefinition.Default), raw.Header(IntakeSystemResolver.ConnectorHeader)).Select(JournalPayload.Bound).ToList();
 
     private static IReadOnlyList<ObservedEvent> NormalizeUnbounded(RawIntakeEvent raw, PlatformDefinition platform)
     {

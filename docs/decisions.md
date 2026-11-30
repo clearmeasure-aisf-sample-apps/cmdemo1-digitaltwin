@@ -380,7 +380,7 @@ Following the domain research in the prompt's prior-art references:
   - **Slice 1 keeps behaviour identical:** the four cmdemo1 instances (`github:cmdemo1`, `octopus:cmdemo1`, `azure:cmdemo1`, `probes:cmdemo1`) wrap the existing sync services unchanged. Facts, idempotency keys, intervals and floors, GitHub backoff and the deferred full backfill, drift after every poll, and the backfill report and its notes all stay the same. Two small differences:
     - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
     - A failing poll is now recorded as connector health as well as logged.
-- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
+- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible. *Done in ADR-047.*
 
 ## ADR-039: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
 
@@ -490,4 +490,22 @@ Following the domain research in the prompt's prior-art references:
   - Their shapes leave out addresses and subscription ids, which stay on the keyed `/api/systems`. The event fields are the ones the dashboard's event ticker already shows publicly.
   - The strip is always live: time travel does not apply to it. Event links open only for `http(s)` URLs.
 - **Trade-off**: the per-system list reads the same bounded journal scan as the keyed query. A quiet system beside a busy one can show fewer than 25 events, and the strip says "partial count" when the scan limit is reached.
+
+## ADR-047: Connector Instances Come from Configuration; Each Verifies Its Own Webhooks
+- **Context**: each system can have its own Octopus instance and space (#78). Before this change the twin ran exactly four instances, all for the primary system, and every webhook used one shared secret.
+- **Decision**:
+  - **Catalog:** `ConnectorInstanceCatalog` (Core) holds the four default instances (`github:`, `octopus:`, `azure:` and `probes:` plus the primary system), which behave exactly as before.
+    - Extra instances come from `Twin:Connectors:Instances`, a JSON array of `{id, kind, system, credentialSecret, webhookSecret}`.
+    - Secrets are named, never inlined. Their values come from `Twin:ConnectorSecrets:{name}`, for example a Container App secret backed by Key Vault.
+    - Startup fails on a duplicate or malformed id, an unknown system, a missing secret name, or a kind that cannot run as an extra yet. Only Octopus can, today. GitHub and Azure follow when their pollers take per-instance settings.
+  - **Extra Octopus pollers:** each extra Octopus instance polls its own system's Octopus URL and space with its own API key, and runs isolated in the connector host. A missing key shows as an unhealthy connector with that reason.
+    - Its facts get idempotency keys scoped by instance (`octopus:contoso|octopus:Events-9`), because Octopus ids repeat across instances. Default keys are unchanged, so the journal does not fork.
+    - It writes no read models (releases, deliveries, runbooks, packages, freezes, webhook status). Those are keyed by Octopus ids, and adding a system key to them is a schema change, held while the database is at its size quota.
+    - It does not evaluate drift, which covers the primary system, and it never manages Octopus subscriptions.
+  - **Per-instance webhooks:** `POST /hooks/{instanceId}` (for example `/hooks/octopus:contoso`). GitHub instances verify with HMAC and Octopus instances with a shared secret, each using its own secret. Default instances keep the twin's secret.
+    - A refused webhook is recorded against the target connector (`webhookRejections`, last time and reason in `/api/connectors`). The legacy `/hooks/github` and `/hooks/octopus` routes also record refusals against their default connectors.
+    - A delivery on an extra instance's route is captured with `X-Twin-Connector` and `X-Twin-System` headers. The twin sets both itself and strips them from senders. `IntakeSystemResolver` normalizes with the system recorded at receipt, so a replay still works after the instance is removed. An extra instance whose secret value is missing refuses every delivery. The header also scopes the raw dedupe key and the fact keys.
+- **Trade-offs**:
+  - Extra instances add facts, which feed per-system questions and domain events, but no read models yet. Change chains and DORA for a second system wait for system-keyed read models.
+  - Nothing in the live twin configures an extra instance, and no credential was created for one.
 

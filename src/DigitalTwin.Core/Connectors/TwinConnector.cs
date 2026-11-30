@@ -62,4 +62,7 @@ public sealed record ConnectorHealth(
     string? LastError,
     long Runs,
     DateTimeOffset? LastShapeSignalAt,
-    string? LastShapeSignal);
+    string? LastShapeSignal,
+    long WebhookRejections = 0,
+    DateTimeOffset? LastWebhookRejectionAt = null,
+    string? LastWebhookRejection = null);

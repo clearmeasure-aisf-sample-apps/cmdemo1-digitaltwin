@@ -60,6 +60,7 @@ builder.Services
     .AddTwinArchive(builder.Configuration)
     .AddTwinNotifications(builder.Configuration)
     .AddTwinHealthProbes();
+builder.Services.AddExtraConnectorInstances(ConnectorInstancesConfiguration.Load(builder.Configuration, systems), systems, builder.Configuration);
 builder.AddTwinMessaging(systems.Primary);
 
 builder.Services.AddMcpServer(opts =>

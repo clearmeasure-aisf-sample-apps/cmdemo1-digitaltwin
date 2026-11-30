@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Connectors;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -22,8 +23,12 @@ public sealed partial class OctopusSyncService(
     ObservedEventIntake intake,
     IOptions<OctopusOptions> options,
     TimeProvider timeProvider,
-    ILogger<OctopusSyncService> logger, PlatformDefinition platform) : IOctopusSyncService
+    ILogger<OctopusSyncService> logger, PlatformDefinition platform,
+    OctopusInstanceScope? instanceScope = null) : IOctopusSyncService
 {
+    /// <summary>Read models are keyed by Octopus ids, which repeat across instances, so only the default instance writes them (#78).</summary>
+    private bool WritesReadModels => instanceScope is null;
+
     private string TwinSubscriptionName => platform.TwinServiceName;
 
     /// <summary>Tasks whose step details were already read by this process (bounded; the journal dedupes after a restart).</summary>
@@ -49,13 +54,18 @@ public sealed partial class OctopusSyncService(
         var now = timeProvider.GetUtcNow();
         var cursor = new IngestionCursor
         {
-            SourceKey = "octopus",
+            SourceKey = instanceScope?.InstanceId ?? "octopus",
             LastAttemptAt = now,
             Status = "running"
         };
 
         try
         {
+            if (string.IsNullOrWhiteSpace(options.Value.ApiKey) && instanceScope is not null)
+            {
+                // An extra instance without its credential is a broken connector, shown as unhealthy with this reason.
+                throw new InvalidOperationException($"{instanceScope.InstanceId}: its credential secret is not configured.");
+            }
             if (string.IsNullOrWhiteSpace(options.Value.ApiKey))
             {
                 cursor.Status = "skipped";
@@ -151,7 +161,7 @@ public sealed partial class OctopusSyncService(
                     };
                 }
             }
-            await state.PublishAsync(StateKinds.Release, releaseMap.Values.ToList(), EventSourceKind.Octopus, ct);
+            if (WritesReadModels) await state.PublishAsync(StateKinds.Release, releaseMap.Values.ToList(), EventSourceKind.Octopus, ct);
 
             // Tasks (Deploy + RunbookRun) + Interruptions
             var taskById = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -289,7 +299,7 @@ public sealed partial class OctopusSyncService(
                     });
                 }
             }
-            await state.PublishAsync(StateKinds.Delivery, deliverySnapshots, EventSourceKind.Octopus, ct);
+            if (WritesReadModels) await state.PublishAsync(StateKinds.Delivery, deliverySnapshots, EventSourceKind.Octopus, ct);
 
             // Runbooks
             if (!string.IsNullOrWhiteSpace(runbooksJson) && !string.IsNullOrWhiteSpace(runbookRunsJson))
@@ -329,7 +339,7 @@ public sealed partial class OctopusSyncService(
                         TaskUrl = $"{baseUri}/app#/{space}/tasks/{taskId}"
                     });
                 }
-                await state.PublishAsync(StateKinds.Runbook, runbookSnapshots, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishAsync(StateKinds.Runbook, runbookSnapshots, EventSourceKind.Octopus, ct);
             }
 
             // Packages
@@ -353,7 +363,7 @@ public sealed partial class OctopusSyncService(
                         PublishedAt = pub
                     });
                 }
-                await state.PublishAsync(StateKinds.Artifact, pkgs, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishAsync(StateKinds.Artifact, pkgs, EventSourceKind.Octopus, ct);
             }
 
             // Freezes
@@ -395,7 +405,7 @@ public sealed partial class OctopusSyncService(
                         });
                     }
                 }
-                await state.PublishSetAsync(StateKinds.Freeze, "octopus", freezes, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishSetAsync(StateKinds.Freeze, "octopus", freezes, EventSourceKind.Octopus, ct);
             }
 
             // Subscription status
@@ -430,7 +440,7 @@ public sealed partial class OctopusSyncService(
                         CheckedAt = now
                     });
                 }
-                await state.PublishSetAsync(StateKinds.WebhookStatus, "octopus", subStatuses, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishSetAsync(StateKinds.WebhookStatus, "octopus", subStatuses, EventSourceKind.Octopus, ct);
             }
 
             // Audit events -> Normalized Domain Events
@@ -458,7 +468,7 @@ public sealed partial class OctopusSyncService(
                 }
             }
             normalizedEvents.AddRange(await ReadDeploymentStepsAsync(client, space, stepCandidates, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, now, ct));
-            var ingested = await intake.PublishAsync(normalizedEvents, EventSourceKind.Octopus, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
+            var ingested = await intake.PublishAsync(ConnectorFactScope.Apply(normalizedEvents, instanceScope?.InstanceId), EventSourceKind.Octopus, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
 
             cursor.LastSuccessAt = timeProvider.GetUtcNow();
             cursor.Status = "ok";

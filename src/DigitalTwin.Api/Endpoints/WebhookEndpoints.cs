@@ -1,5 +1,9 @@
 using System.Text;
 using DigitalTwin.Api.Auth;
+using DigitalTwin.Api.Platform;
+using DigitalTwin.Application.Connectors;
+using DigitalTwin.Core.Connectors;
+using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Normalization;
 using DigitalTwin.Core.Observation;
@@ -22,12 +26,17 @@ public static partial class WebhookEndpoints
     {
         app.MapPost("/hooks/github", HandleGitHubAsync);
         app.MapPost("/hooks/octopus", HandleOctopusAsync);
+        // One route per connector instance (#78), e.g. /hooks/octopus:contoso. The literal routes above and below win by route
+        // precedence (literal segments outrank parameters); a bare 'github' or 'octopus' never reaches this handler.
+        app.MapPost("/hooks/{instanceId}", HandleInstanceAsync);
         app.MapMethods("/hooks/azure", ["OPTIONS"], HandleAzureOptions);
         app.MapPost("/hooks/azure", HandleAzureAsync);
     }
 
     private static async Task<IResult> HandleGitHubAsync(
         HttpContext context,
+        ConnectorHost host,
+        PlatformDefinition platform,
         IOptions<TwinHostOptions> options,
         IIntakePublisher intake,
         ILoggerFactory loggerFactory,
@@ -38,25 +47,73 @@ public static partial class WebhookEndpoints
         var signature = context.Request.Headers["X-Hub-Signature-256"].FirstOrDefault();
         if (!WebhookSignatureVerifier.VerifyGitHubSignature(rawBytes, signature, options.Value.WebhookSecret))
         {
+            host.RecordWebhookRejection($"github:{platform.SystemSlug}", "webhook signature does not match this connector");
             return Results.Unauthorized();
         }
 
         return await CaptureAsync(context, intake, loggerFactory, EventSourceKind.GitHub, IntakeKind.GitHubWebhook, rawBytes, timeProvider, ct);
     }
 
-    private static async Task<IResult> HandleOctopusAsync(
+    private static async Task<IResult> HandleInstanceAsync(
+        string instanceId,
         HttpContext context,
+        ConnectorInstanceCatalog catalog,
+        ConnectorHost host,
+        IConfiguration configuration,
         IOptions<TwinHostOptions> options,
         IIntakePublisher intake,
         ILoggerFactory loggerFactory,
         TimeProvider timeProvider,
         CancellationToken ct)
     {
-        var provided = context.Request.Headers["X-Webhook-Secret"].FirstOrDefault()
+        var instance = catalog.Find(instanceId);
+        if (instance is null || instance.Kind is not (ConnectorKind.GitHub or ConnectorKind.Octopus))
+        {
+            return Results.NotFound(new { error = $"No connector instance '{instanceId}' receives webhooks here; Azure uses /hooks/azure." });
+        }
+
+        // Default instances keep the twin's webhook secret; an extra instance verifies with its own.
+        var secret = instance.IsDefault ? options.Value.WebhookSecret : ConnectorInstancesConfiguration.Secret(configuration, instance.WebhookSecret) ?? string.Empty;
+        if (string.IsNullOrEmpty(secret))
+        {
+            host.RecordWebhookRejection(instance.Id, "webhook secret is not configured for this connector");
+            return Results.Unauthorized();
+        }
+
+        var rawBytes = await ReadRawBodyAsync(context.Request, ct);
+        var verified = instance.Kind == ConnectorKind.GitHub
+            ? WebhookSignatureVerifier.VerifyGitHubSignature(rawBytes, context.Request.Headers["X-Hub-Signature-256"].FirstOrDefault(), secret)
+            : WebhookSignatureVerifier.VerifySharedSecret(OctopusSecret(context), secret);
+        if (!verified)
+        {
+            host.RecordWebhookRejection(instance.Id, "webhook signature or secret does not match this connector");
+            return Results.Unauthorized();
+        }
+
+        var (source, kind) = instance.Kind == ConnectorKind.GitHub
+            ? (EventSourceKind.GitHub, IntakeKind.GitHubWebhook)
+            : (EventSourceKind.Octopus, IntakeKind.OctopusWebhook);
+        return await CaptureAsync(context, intake, loggerFactory, source, kind, rawBytes, timeProvider, ct, instance.IsDefault ? null : instance);
+    }
+
+    private static string? OctopusSecret(HttpContext context)
+        => context.Request.Headers["X-Webhook-Secret"].FirstOrDefault()
             ?? context.Request.Headers.Authorization.FirstOrDefault()
             ?? context.Request.Query["token"].FirstOrDefault();
-        if (!WebhookSignatureVerifier.VerifySharedSecret(provided, options.Value.WebhookSecret))
+
+    private static async Task<IResult> HandleOctopusAsync(
+        HttpContext context,
+        ConnectorHost host,
+        PlatformDefinition platform,
+        IOptions<TwinHostOptions> options,
+        IIntakePublisher intake,
+        ILoggerFactory loggerFactory,
+        TimeProvider timeProvider,
+        CancellationToken ct)
+    {
+        if (!WebhookSignatureVerifier.VerifySharedSecret(OctopusSecret(context), options.Value.WebhookSecret))
         {
+            host.RecordWebhookRejection($"octopus:{platform.SystemSlug}", "webhook secret does not match this connector");
             return Results.Unauthorized();
         }
 
@@ -111,9 +168,21 @@ public static partial class WebhookEndpoints
         IntakeKind kind,
         byte[] rawBytes,
         TimeProvider timeProvider,
-        CancellationToken ct)
+        CancellationToken ct,
+        ConnectorInstanceDefinition? extraInstance = null)
     {
-        var headers = context.Request.Headers.Select(h => new KeyValuePair<string, string?>(h.Key, h.Value.ToString()));
+        // The connector header is the twin's own: a sender's copy is dropped, and only an extra instance's route sets it.
+        var headers = context.Request.Headers
+            .Where(h => !h.Key.Equals(IntakeSystemResolver.ConnectorHeader, StringComparison.OrdinalIgnoreCase)
+                && !h.Key.Equals(IntakeSystemResolver.SystemHeader, StringComparison.OrdinalIgnoreCase))
+            .Select(h => new KeyValuePair<string, string?>(h.Key, h.Value.ToString()));
+        if (extraInstance is not null)
+        {
+            // The system is recorded at receipt, so a later replay normalizes with it even if the instance is removed from configuration.
+            headers = headers
+                .Append(new KeyValuePair<string, string?>(IntakeSystemResolver.ConnectorHeader, extraInstance.Id))
+                .Append(new KeyValuePair<string, string?>(IntakeSystemResolver.SystemHeader, extraInstance.SystemId));
+        }
         var raw = RawIntakeEvent.ForWebhook(source, kind, Encoding.UTF8.GetString(rawBytes), headers, timeProvider.GetUtcNow());
         try
         {
