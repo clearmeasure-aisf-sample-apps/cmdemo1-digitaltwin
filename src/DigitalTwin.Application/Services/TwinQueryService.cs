@@ -320,7 +320,8 @@ public sealed class TwinQueryService(
             await model.GetPipelineRunsAsync(1000, ct),
             await model.GetArtifactsAsync(ct),
             await model.GetReleasesAsync(500, ct),
-            await model.GetDeliveriesAsync(1000, ct)) { Platform = platform };
+            await model.GetDeliveriesAsync(1000, ct))
+        { Platform = platform };
         return ChangeChainBuilder.Build(sources, scope.Now);
     }
 

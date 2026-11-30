@@ -291,9 +291,28 @@ public sealed class IntakeDurabilityTests(SqlServerFixture sql)
         => events
             .Select(e => JsonSerializer.Serialize(new
             {
-                e.EventId, e.IdempotencyKey, e.Source, e.SourceEventId, e.SpecVersion, e.EventType, e.SubjectType, e.SubjectId, e.Predicate,
-                OccurredAt = e.OccurredAt.ToUniversalTime(), IngestedAt = e.IngestedAt.ToUniversalTime(), e.Channel, e.CorrelationId, e.ChainId,
-                e.PipelineId, e.StageName, e.DeployableName, e.Actor, e.Outcome, e.Summary, e.SourceUrl, e.PayloadJson
+                e.EventId,
+                e.IdempotencyKey,
+                e.Source,
+                e.SourceEventId,
+                e.SpecVersion,
+                e.EventType,
+                e.SubjectType,
+                e.SubjectId,
+                e.Predicate,
+                OccurredAt = e.OccurredAt.ToUniversalTime(),
+                IngestedAt = e.IngestedAt.ToUniversalTime(),
+                e.Channel,
+                e.CorrelationId,
+                e.ChainId,
+                e.PipelineId,
+                e.StageName,
+                e.DeployableName,
+                e.Actor,
+                e.Outcome,
+                e.Summary,
+                e.SourceUrl,
+                e.PayloadJson
             }))
             .Order(StringComparer.Ordinal)
             .ToList();

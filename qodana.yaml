@@ -1,0 +1,7 @@
+# Qodana (std-ci G10). jetbrains/qodana-cdnet ships the .NET 10 SDK only; the twin targets .NET 11, so the bootstrap
+# installs the SDK global.json names into .dotnet/ in the project folder, where global.json "paths" finds it.
+version: "1.0"
+linter: jetbrains/qodana-cdnet:latest
+bootstrap: bash scripts/qodana-bootstrap.sh
+dotnet:
+  solution: cmdemo1-digitaltwin.sln

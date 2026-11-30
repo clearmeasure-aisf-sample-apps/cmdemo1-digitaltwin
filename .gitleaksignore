@@ -1,0 +1,3 @@
+# gitleaks false positive (std-ci G8): a local-only placeholder key ("local-key") in the docs' curl example of an old
+# commit; the docs now use $TWIN_API_KEY. Fingerprint form: <commit>:<file>:<rule>:<line>.
+a6da9288fc55933d6dab96ce70a85cd27145ded4:docs/setup/README.md:curl-auth-header:61

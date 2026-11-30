@@ -31,40 +31,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # cmdemo1 pipeline standard (rollout step 8): std-ci from cmdemo1-system, pinned to std-v1.2, runs every gate (G1 build
+  # warnings-as-errors, G2 format, G3/G4 tests, G5 coverage ratchet, G5b CRAP, G6 CodeQL, G7 vulnerable dependencies,
+  # G8 secrets, G10 Qodana, G12 10-minute integration build) with the settings in pipeline.json.
+  ci:
+    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.2
+    with:
+      std-ref: std-v1.2
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+  # The twin's own checks beyond the standard (infra and deploy definitions). Kept under its old name, which the ruleset
+  # requires next to "ci / Pipeline result"; it fails when std-ci failed.
   build-and-test:
+    needs: ci
+    if: always()
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       checks: write # build step metrics (docs/build-step-metrics.md): named "metrics / <step>" check runs
     steps:
+      - name: The pipeline standard passed
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+        run: |
+          echo "ci: ${CI_RESULT}"
+          test "${CI_RESULT}" = "success"
+
       - uses: actions/checkout@v7.0.1
 
-      - name: Setup .NET 11
-        uses: actions/setup-dotnet@v6
+      # Reports, never gates (#83): the numbers the twin shows for this build's steps, read from std-ci's test results
+      # (trx and Cobertura). Compile warnings need no report: G1 builds with warnings as errors, so a green ci has none.
+      # Each report may fail without failing the job (no continue-on-error in a workflow that calls std-ci).
+      - name: Download std-ci's test results
+        if: always() && needs.ci.result != 'skipped'
+        uses: actions/download-artifact@v8
         with:
-          dotnet-version: '11.0.x'
+          name: test-results
+          path: TestResults
 
-      - name: Restore solution
-        run: dotnet restore cmdemo1-digitaltwin.sln
-
-      - name: Build solution
-        run: dotnet build cmdemo1-digitaltwin.sln --configuration Release --no-restore "-flp:logfile=build-metrics/compile.log;verbosity=minimal"
-
-      - name: Test solution (unit, architecture, Testcontainers SQL Server integration)
-        run: dotnet test cmdemo1-digitaltwin.sln --configuration Release --no-build --verbosity normal --logger trx --results-directory TestResults
-
-      # Reports, never gates (#83): the numbers the twin shows for this build's steps. Coverage and the security scan
-      # arrive with the standard's std-ci (G5, G6).
       - name: Build step metrics (twin-build-metrics/v1)
         if: always()
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/build_metrics.py warnings --step warnings --log build-metrics/compile.log --warnings-as-errors
-          python3 scripts/ci/build_metrics.py tests --step unit-and-integration-tests --suite integration --trx 'TestResults/**/*.trx'
-          python3 scripts/ci/build_metrics.py architecture --step architecture --trx 'TestResults/**/*.trx' --class-contains ArchitectureTests
+          python3 scripts/ci/build_metrics.py tests --step unit-and-integration-tests --suite integration --trx 'TestResults/**/*.trx' || echo "::warning::test metrics not published"
+          python3 scripts/ci/build_metrics.py architecture --step architecture --trx 'TestResults/**/*.trx' --class-contains ArchitectureTests || echo "::warning::architecture metrics not published"
+          python3 scripts/ci/build_metrics.py coverage --step coverage --cobertura 'TestResults/**/coverage.cobertura.xml' --baseline coverage-baseline.json || echo "::warning::coverage metrics not published"
 
       - name: Validate Bicep templates
         run: |
@@ -90,7 +106,7 @@ jobs:
 
   release-candidate:
     needs: build-and-test
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.build-and-test.result == 'success'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.rc.outputs.version }}
