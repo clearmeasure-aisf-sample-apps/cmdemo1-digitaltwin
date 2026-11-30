@@ -20,6 +20,8 @@ env:
   TWIN_SYSTEM_SLUG: ${{ vars.TWIN_SYSTEM_SLUG || 'cmdemo1' }}
   TWIN_RESOURCE_GROUP: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
   ACR_NAME: ${{ vars.TWIN_ACR_NAME || 'acrcmdemo1chu4gq' }}
+  # The registry stays in cmdemo1's group when the twin moves to its own (#74).
+  ACR_RESOURCE_GROUP: ${{ vars.TWIN_ACR_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
   TWIN_PLATFORM_FILE: ${{ vars.TWIN_PLATFORM_FILE || '' }}
   TWIN_GITHUB_ORG: ${{ vars.TWIN_GITHUB_ORG || 'clearmeasure-aisf-sample-apps' }}
   TWIN_OCTOPUS_SPACE: ${{ vars.TWIN_OCTOPUS_SPACE || 'Spaces-355' }}
@@ -87,6 +89,7 @@ jobs:
           az bicep build --file infra/main.bicep
           az bicep build --file infra/eventgrid.bicep
           az bicep build --file infra/servicebus.bicep
+          az bicep build --file infra/twin-rg.bicep
 
       - name: Validate deploy scripts
         run: |
@@ -126,7 +129,7 @@ jobs:
         id: rc
         run: |
           set -euo pipefail
-          ACR_RG="${TWIN_RESOURCE_GROUP}"
+          ACR_RG="${ACR_RESOURCE_GROUP}"
           az acr update --name "$ACR_NAME" --resource-group "$ACR_RG" --admin-enabled true --output none
           ACR_USER=$(az acr credential show --name "$ACR_NAME" --resource-group "$ACR_RG" --query username -o tsv)
           ACR_PASS=$(az acr credential show --name "$ACR_NAME" --resource-group "$ACR_RG" --query 'passwords[0].value' -o tsv)

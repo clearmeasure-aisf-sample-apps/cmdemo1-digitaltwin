@@ -522,3 +522,15 @@ Following the domain research in the prompt's prior-art references:
   - The numbers come from what the repository publishes, so a repository can misreport. This is no worse than its job conclusions, and every metrics event links its check run.
   - Check runs are not polled. A missed webhook loses that step's numbers, but the job's pass or fail still arrives.
   - The twin's own build has one test project for unit and Testcontainers tests. It reports them as one `integration` suite. Coverage and CodeQL for the twin arrive with std-ci (G5, G6).
+
+## ADR-049: The Twin Moves to Its Own Resource Group in Place, Not by Copy (Planned)
+- **Context**: #74 moves the twin's Azure resources out of `rg-cmdemo1-nonprod`. The issue planned a rebuild in `rg-cmdemo1-twin` plus data copies. Meanwhile the prod database is at its 2 GB quota, and tdd and uat twins now share the same environment, SQL server, vault and namespace.
+- **Decision**: move the resources in place with an ARM resource move ([plan](plans/74-twin-resource-group.md)). Names, FQDNs, data and the Terraform state stay as they are, so the move adds no cost and needs no copy. The IaC follows the move through variables:
+  - `infra/twin-rg.bicep` creates the group and its role assignments.
+  - `main.bicep` `nameSuffix` keeps the global names, and `deploy-twin.sh` passes the existing vault's suffix.
+  - The ACR group and the Terraform state group are separate from the twin's group.
+  - `Twin.ResourceGroup` follows `vars.TWIN_RESOURCE_GROUP`.
+  
+  Today every default resolves to `rg-cmdemo1-nonprod`, so nothing changes until the variables do.
+- **Not done**: no group was created and nothing moved. The move waits on Jeffrey's go-ahead, on an Owner applying `twin-rg.bicep`, and on the prod database leaving its quota state.
+- **Trade-off**: ARM locks writes on both groups while the move runs, usually minutes, so cmdemo1 nonprod promotions are held for the window. A read-only runtime identity, which the "read only" acceptance criterion needs, is a new credential and stays a separate decision.
