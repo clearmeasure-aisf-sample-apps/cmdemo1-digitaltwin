@@ -26,6 +26,7 @@ public class TwinDbContext : DbContext
     public const string ChainIndexName = "IX_ObservedEvents_ChainId";
     public const string RecentJournalIndexName = "IX_ObservedEvents_Recent";
     public const string TypeTimeIndexName = "IX_ObservedEvents_TypeTime";
+    public const string OccurredAtIndexName = "IX_ObservedEvents_OccurredAt";
 
     /// <summary>
     /// "Newest journal events that are not state observations" (dashboard, /api/events) reads this small filtered index
@@ -67,7 +68,7 @@ public class TwinDbContext : DbContext
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
-            e.HasIndex(x => x.OccurredAt);
+            e.HasIndex(x => x.OccurredAt).HasDatabaseName(OccurredAtIndexName);
             e.HasIndex(x => new { x.Source, x.OccurredAt });
             e.HasIndex(x => new { x.EventType, x.SubjectType, x.SubjectId, x.OccurredAt }).HasDatabaseName(StateAsOfIndexName);
             e.HasIndex(x => x.ChainId).HasDatabaseName(ChainIndexName);

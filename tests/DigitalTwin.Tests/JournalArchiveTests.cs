@@ -7,6 +7,7 @@ using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.Projections;
 using DigitalTwin.Core.ReliabilityAndDrift;
 using DigitalTwin.Core.Work;
+using DigitalTwin.Persistence;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -241,6 +242,114 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         Assert.Equal(Day1.AddHours(11).AddMinutes(30), (await app.Services.GetRequiredService<IJournalArchive>().ReadMetaAsync(default))!.ArchivedThrough);
         // 10:00 is superseded by 11:00 before the boundary; 11:00 stays (newest before it) and 12:00 is in the kept hour.
         Assert.Equal(2, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE SubjectType = 'work-item'"));
+    }
+
+    [Fact]
+    public async Task ScheduledRunsArchiveOneDayAtATimeAndResumeWhereTheyStopped()
+    {
+        var clock = new ManualClock(Day3.AddHours(12).AddMinutes(30));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:MaxJournalMb"] = "0"
+        }, s => s.AddSingleton<TimeProvider>(clock));
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var archive = app.Services.GetRequiredService<IJournalArchive>();
+        var retention = app.Services.GetRequiredService<JournalRetentionService>();
+        DateOnly D(DateTimeOffset at) => DateOnly.FromDateTime(at.UtcDateTime);
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d3", "twin.test.unlisted", Day3.AddHours(1), null, EventOutcome.Success)
+        ], default);
+
+        // A three-day backlog on the size budget: one day per scheduled run, each resuming where the last one stopped.
+        var first = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal(D(Day1), Assert.Single(first.Days).Day);
+        Assert.True(first.Backlog);
+        Assert.Equal(Day2, (await archive.ReadMetaAsync(default))!.ArchivedThrough);
+        Assert.Equal(2, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+
+        var second = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal(D(Day2), Assert.Single(second.Days).Day);
+        Assert.True(second.Backlog);
+        Assert.Equal(Day3, (await archive.ReadMetaAsync(default))!.ArchivedThrough);
+
+        var third = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal(D(Day3), Assert.Single(third.Days).Day);
+        Assert.False(third.Backlog);
+        Assert.Equal(Day3.AddHours(11).AddMinutes(30), (await archive.ReadMetaAsync(default))!.ArchivedThrough);
+        Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+        Assert.Equal([D(Day1), D(Day2), D(Day3)], await archive.ListDaysAsync(default));
+
+        // Late rows on two archived days count against the same cap; the archived-through mark does not move for them.
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("late-1", "twin.test.unlisted", Day1.AddHours(5), null, EventOutcome.Success),
+            Lifecycle("late-2", "twin.test.unlisted", Day2.AddHours(5), null, EventOutcome.Success)
+        ], default);
+        var late = await retention.RunAsync(olderThanDays: null, default);
+        var lateDay = Assert.Single(late.Days);
+        Assert.Equal(D(Day1), lateDay.Day);
+        Assert.Equal("late", lateDay.Reason);
+        Assert.True(late.Backlog);
+        Assert.Equal(Day3.AddHours(11).AddMinutes(30), (await archive.ReadMetaAsync(default))!.ArchivedThrough);
+        var rest = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal(D(Day2), Assert.Single(rest.Days).Day);
+        Assert.False(rest.Backlog);
+        Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+    }
+
+    [Fact]
+    public async Task AFailedStatisticsRefreshIsReportedAndTheRunStillSucceeds()
+    {
+        var clock = new ManualClock(Day2.AddHours(12));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:StatisticsRefreshThreshold"] = "0"
+        }, s => s.AddSingleton<TimeProvider>(clock));
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        await store.AppendEventsIfNewAsync([Lifecycle("plain", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success)], default);
+        // One of the refreshed statistics is gone, so the refresh fails after the day is archived and compacted.
+        await app.ScalarAsync($"DROP INDEX [{TwinDbContext.RecentJournalIndexName}] ON dbo.ObservedEvents");
+        var retention = app.Services.GetRequiredService<JournalRetentionService>();
+
+        var report = await retention.RunAsync(olderThanDays: 0.5, default);
+
+        Assert.Null(report.Skipped);
+        Assert.Equal("age", Assert.Single(report.Days).Reason);
+        Assert.NotNull(report.StatisticsError);
+        Assert.Equal(Day2, (await app.Services.GetRequiredService<IJournalArchive>().ReadMetaAsync(default))!.ArchivedThrough);
+        Assert.Null(retention.LastError);
+        Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey = 'test:plain'"));
+    }
+
+    [Fact]
+    public async Task StatisticsRefreshTouchesOnlyTheNarrowIndexes()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        await store.AppendEventsIfNewAsync([Lifecycle("a", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success), Lifecycle("b", "twin.test.unlisted", Day2.AddHours(1), "c", EventOutcome.Failure)], default);
+        const string refreshed = "SELECT COUNT(*) FROM sys.stats s WHERE s.object_id = OBJECT_ID('dbo.ObservedEvents') AND STATS_DATE(s.object_id, s.stats_id) IS NOT NULL AND s.name ";
+        var narrow = string.Join(", ", EfTwinStore.JournalStatistics.Select(n => $"'{n}'"));
+
+        await store.RefreshJournalStatisticsAsync(default);
+
+        Assert.Equal(EfTwinStore.JournalStatistics.Length, await app.ScalarAsync(refreshed + $"IN ({narrow})"));
+        Assert.Equal(0, await app.ScalarAsync(refreshed + "= 'PK_ObservedEvents'"));
+    }
+
+    [Fact]
+    public async Task StartupTurnsOnAsynchronousStatisticsUpdates()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
+        _ = app.Services.GetRequiredService<ITwinStore>();
+
+        Assert.Equal(1, await app.ScalarAsync("SELECT CAST(is_auto_update_stats_async_on AS int) FROM sys.databases WHERE database_id = DB_ID()"));
     }
 
     private static async Task<string> AnswerAsync(TwinQueryService queries, TwinTimeTravel timeTravel, DateTimeOffset at)

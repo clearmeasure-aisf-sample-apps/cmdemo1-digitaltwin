@@ -111,7 +111,10 @@ public interface ITwinStore : ITwinReadModel
     /// </summary>
     Task<JournalCompaction> CompactJournalAsync(DateTimeOffset from, DateTimeOffset until, JournalKeepRule keep, CancellationToken ct);
 
-    /// <summary>Refreshes the journal's optimizer statistics (after large compactions, so plans do not turn into scans).</summary>
+    /// <summary>
+    /// Refreshes the journal's narrow index statistics, sampled and on a short timeout (after large compactions, so plans
+    /// do not turn into scans). Never the clustered index: that read is what saturated S0.
+    /// </summary>
     Task RefreshJournalStatisticsAsync(CancellationToken ct);
 
     /// <summary>Days before <paramref name="before"/> still holding rows a compaction would remove (rows that arrived after their day was archived).</summary>

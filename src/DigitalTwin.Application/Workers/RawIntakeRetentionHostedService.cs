@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 namespace DigitalTwin.Application.Workers;
 
 /// <summary>
-/// Runs raw intake retention, then journal retention, once a day (first run shortly after start). Around each run the
+/// Runs raw intake retention, then journal retention, once a day (first run shortly after start; every few hours while
+/// journal retention has capped days left over). Around each run the
 /// index shedder checks the database's free space: at the size quota it sheds the optional raw intake index and
 /// retention runs on the short relief cadence until the index can be restored.
 /// </summary>
@@ -31,6 +32,9 @@ public sealed partial class RawIntakeRetentionHostedService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention failed; next attempt at the next interval")]
     private partial void LogJournalFailed(Exception ex);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention: index statistics refresh failed (not fatal; auto-update statistics catches up): {Error}")]
+    private partial void LogJournalStatisticsFailed(string error);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Raw intake retention failed; next attempt at the next interval")]
     private partial void LogFailed(Exception ex);
 
@@ -51,6 +55,7 @@ public sealed partial class RawIntakeRetentionHostedService(
         await Task.Delay(shedder.UnderPressure ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
         while (true)
         {
+            var backlog = false;
             try
             {
                 var report = await retention.StartOrJoin(null).WaitAsync(stoppingToken);
@@ -71,6 +76,11 @@ public sealed partial class RawIntakeRetentionHostedService(
                     var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
                     var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
                     LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped);
+                    if (journal.StatisticsError is not null)
+                    {
+                        LogJournalStatisticsFailed(journal.StatisticsError);
+                    }
+                    backlog = journal.Backlog;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
@@ -79,8 +89,23 @@ public sealed partial class RawIntakeRetentionHostedService(
             }
 
             await ShedOrRestoreAsync(stoppingToken);
-            await Task.Delay(shedder.UnderPressure ? sheddingOptions.Value.ReliefInterval : retentionOptions.Value.Interval, timeProvider, stoppingToken);
+            await Task.Delay(NextDelay(shedder.UnderPressure, backlog, sheddingOptions.Value.ReliefInterval, journalOptions.Value.BacklogInterval, retentionOptions.Value.Interval), timeProvider, stoppingToken);
         }
+    }
+
+    /// <summary>The shortest cadence that applies: relief while the database is full, backlog while journal days are left over, else daily.</summary>
+    public static TimeSpan NextDelay(bool underPressure, bool journalBacklog, TimeSpan relief, TimeSpan backlog, TimeSpan interval)
+    {
+        var delay = interval;
+        if (journalBacklog && backlog < delay)
+        {
+            delay = backlog;
+        }
+        if (underPressure && relief < delay)
+        {
+            delay = relief;
+        }
+        return delay;
     }
 
     private async Task ShedOrRestoreAsync(CancellationToken ct)

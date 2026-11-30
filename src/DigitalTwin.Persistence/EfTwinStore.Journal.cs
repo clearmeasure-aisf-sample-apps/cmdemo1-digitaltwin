@@ -15,6 +15,11 @@ public sealed partial class EfTwinStore
     private const int StreamChunk = 500;
     private static readonly TimeSpan CompactionPause = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>Index statistics refreshed after large compactions (all narrow; none is the clustered index).</summary>
+    public static readonly string[] JournalStatistics = [TwinDbContext.OccurredAtIndexName, TwinDbContext.TypeTimeIndexName, TwinDbContext.RecentJournalIndexName];
+    public const int StatisticsSamplePercent = 10;
+    public static readonly TimeSpan StatisticsTimeout = TimeSpan.FromSeconds(60);
+
     public async Task<IReadOnlyList<DateOnly>> GetJournalDaysAsync(DateTimeOffset from, DateTimeOffset before, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -226,8 +231,11 @@ public sealed partial class EfTwinStore
         {
             return;
         }
-        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
-        var sql = "UPDATE STATISTICS " + JournalTable(db);
+        // Only the narrow index statistics the day, retention and recent-events queries plan with, sampled: a full
+        // UPDATE STATISTICS reads the 900 MB clustered index (payloads) and outlived the 5-minute timeout on S0 (Nov 30).
+        db.Database.SetCommandTimeout(StatisticsTimeout);
+        var sql = "UPDATE STATISTICS " + JournalTable(db) + " (" + string.Join(", ", JournalStatistics.Select(s => "[" + s + "]")) +
+            ") WITH SAMPLE " + StatisticsSamplePercent + " PERCENT";
         await db.Database.ExecuteSqlRawAsync(sql, ct);
     }
 
