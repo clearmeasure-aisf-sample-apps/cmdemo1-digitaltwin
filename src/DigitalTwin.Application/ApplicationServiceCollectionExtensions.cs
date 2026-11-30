@@ -1,3 +1,5 @@
+using DigitalTwin.Application.Connectors;
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Application.Workers;
@@ -21,6 +23,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<ProjectionGate>();
         services.AddSingleton<ProjectionBaselineSeeder>();
         services.AddSingleton<DriftReconciliationService>();
+        services.AddSingleton<IDriftReconciliation>(sp => sp.GetRequiredService<DriftReconciliationService>());
         services.AddSingleton<TwinTimeTravel>();
         services.Configure<ReconciliationOptions>(configuration.GetSection("Twin:Reconciliation"));
         services.AddSingleton<ReconciliationService>();
@@ -47,6 +50,12 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<FollowUpRefreshScheduler>();
         services.AddHostedService(sp => sp.GetRequiredService<FollowUpRefreshScheduler>());
 
+        // Connector instances (#78): today's sources for the observed system; per-instance configuration follows.
+        services.AddSingleton<ITwinConnector, GitHubConnector>();
+        services.AddSingleton<ITwinConnector, OctopusConnector>();
+        services.AddSingleton<ITwinConnector, AzureConnector>();
+        services.AddSingleton<ITwinConnector, ProbeConnector>();
+        services.AddSingleton<ConnectorHost>();
         services.AddSingleton<IBackfillCoordinator, BackfillCoordinator>();
         services.AddHostedService<TwinPollingHostedService>();
         return services;

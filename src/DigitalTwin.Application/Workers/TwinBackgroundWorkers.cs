@@ -1,3 +1,5 @@
+using DigitalTwin.Application.Connectors;
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Application.Services;
@@ -23,19 +25,12 @@ public sealed record BackfillReport(
     IReadOnlyList<string> Notes);
 
 public sealed partial class BackfillCoordinator(
-    IGitHubSyncService gitHub,
-    IOctopusSyncService octopus,
-    IAzureSyncService azure,
-    IHealthProbeService probes,
-    DriftReconciliationService drift,
+    ConnectorHost connectors,
+    IDriftReconciliation drift,
     IRealtimeEventPublisher realtime,
-    TimeProvider timeProvider,
-    ILogger<BackfillCoordinator> logger) : IBackfillCoordinator, IDisposable
+    TimeProvider timeProvider) : IBackfillCoordinator, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Backfill step {Step} failed")]
-    private partial void LogBackfillStepFailed(Exception ex, string step);
 
     public async Task<BackfillReport> RebuildAllAsync(string reason, CancellationToken ct)
     {
@@ -44,71 +39,20 @@ public sealed partial class BackfillCoordinator(
         {
             var startedAt = timeProvider.GetUtcNow();
             var notes = new List<string> { $"Trigger: {reason}" };
-            var ghOk = false;
-            var octoOk = false;
-            var azOk = false;
-            var probeOk = false;
 
-            var ghTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await gitHub.SyncAsync(fullBackfill: true, ct);
-                    ghOk = true;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    lock (notes) { notes.Add($"GitHub: {ex.Message}"); }
-                    LogBackfillStepFailed(ex, "GitHub");
-                }
-            }, ct);
-
-            var octoTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await octopus.SyncAsync(fullBackfill: true, ct);
-                    octoOk = true;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    lock (notes) { notes.Add($"Octopus: {ex.Message}"); }
-                    LogBackfillStepFailed(ex, "Octopus");
-                }
-            }, ct);
-
-            var azTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await azure.SyncAsync(fullBackfill: true, ct);
-                    azOk = true;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    lock (notes) { notes.Add($"Azure: {ex.Message}"); }
-                    LogBackfillStepFailed(ex, "Azure");
-                }
-            }, ct);
-
-            await Task.WhenAll(ghTask, octoTask, azTask);
-
-            try
-            {
-                await probes.ProbeAllAsync(ct);
-                probeOk = true;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                notes.Add($"Probes: {ex.Message}");
-                LogBackfillStepFailed(ex, "Probes");
-            }
+            // Sources first, in parallel; probes after them, as always (they enrich what the sources just observed).
+            var results = (await connectors.BackfillAllAsync(c => c.Descriptor.Kind != ConnectorKind.Probe, ct)).ToList();
+            results.AddRange(await connectors.BackfillAllAsync(c => c.Descriptor.Kind == ConnectorKind.Probe, ct));
+            notes.AddRange(results.Where(r => !r.Succeeded).Select(r => $"{Label(r.Connector.Kind)}: {r.Error}"));
 
             var drifts = await drift.EvaluateAsync(ct);
             var finishedAt = timeProvider.GetUtcNow();
             await realtime.PublishStateRefreshedAsync("backfill-completed", finishedAt, ct);
 
-            return new BackfillReport(startedAt, finishedAt, ghOk, octoOk, azOk, probeOk, drifts.Count, notes);
+            return new BackfillReport(startedAt, finishedAt, Ok(ConnectorKind.GitHub), Ok(ConnectorKind.Octopus), Ok(ConnectorKind.Azure),
+                Ok(ConnectorKind.Probe), drifts.Count, notes);
+
+            bool Ok(ConnectorKind kind) => results.Any(r => r.Connector.Kind == kind) && results.Where(r => r.Connector.Kind == kind).All(r => r.Succeeded);
         }
         finally
         {
@@ -116,17 +60,21 @@ public sealed partial class BackfillCoordinator(
         }
     }
 
+    /// <summary>The note prefix each source has always had in backfill reports.</summary>
+    internal static string Label(ConnectorKind kind) => kind switch
+    {
+        ConnectorKind.Probe => "Probes",
+        ConnectorKind.Aws => "AWS",
+        _ => kind.ToString()
+    };
+
     public void Dispose() => _gate.Dispose();
 }
 
+/// <summary>Seeds the baseline, runs the startup backfill, then hands every connector's polls to the <see cref="ConnectorHost"/>.</summary>
 public sealed partial class TwinPollingHostedService(
     IBackfillCoordinator backfill,
-    IGitHubSyncService gitHub,
-    IGitHubRateLimitProvider ghClient,
-    IOctopusSyncService octopus,
-    IAzureSyncService azure,
-    IHealthProbeService probes,
-    DriftReconciliationService drift,
+    ConnectorHost connectors,
     ProjectionBaselineSeeder baseline,
     IOptions<PollingOptions> options,
     ILogger<TwinPollingHostedService> logger) : BackgroundService
@@ -141,9 +89,6 @@ public sealed partial class TwinPollingHostedService(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Initial backfill failed; reconciliation timers will retry")]
     private partial void LogBackfillError(Exception ex);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Periodic {Worker} reconciliation tick failed")]
-    private partial void LogReconciliationFailed(Exception ex, string worker);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -168,69 +113,6 @@ public sealed partial class TwinPollingHostedService(
             LogBackfillError(ex);
         }
 
-        using var ghTimer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(180, options.Value.GitHubPollSeconds)));
-        using var ghBoardTimer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(180, options.Value.GitHubBoardPollSeconds)));
-        using var octoTimer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(20, options.Value.OctopusPollSeconds)));
-        using var azTimer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(30, options.Value.AzurePollSeconds)));
-        using var probeTimer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(20, options.Value.ProbeIntervalSeconds)));
-
-        var ghBackoffCounter = 0;
-        var needsGitHubBackfill = ghClient.IsRestPaused(out _);
-
-        await Task.WhenAll(
-            RunLoopAsync(ghTimer, "GitHub", async ct =>
-            {
-                // Stretch reconciliation 3x when in backoff mode (<1,000 remaining)
-                if (!needsGitHubBackfill && ghClient.IsRestBackoff() && (++ghBackoffCounter % 3) != 0)
-                {
-                    return;
-                }
-                if (needsGitHubBackfill && ghClient.IsRestPaused(out _))
-                {
-                    return;
-                }
-
-                var runFullBackfill = needsGitHubBackfill;
-                await gitHub.SyncAsync(fullBackfill: runFullBackfill, ct);
-                if (runFullBackfill && !ghClient.IsRestPaused(out _))
-                {
-                    needsGitHubBackfill = false;
-                }
-                await drift.EvaluateAsync(ct);
-            }, stoppingToken),
-            RunLoopAsync(ghBoardTimer, "GitHubBoard", async ct =>
-            {
-                await gitHub.SyncBoardOnlyAsync(ct);
-            }, stoppingToken),
-            RunLoopAsync(octoTimer, "Octopus", async ct =>
-            {
-                await octopus.SyncAsync(fullBackfill: false, ct);
-                await drift.EvaluateAsync(ct);
-            }, stoppingToken),
-            RunLoopAsync(azTimer, "Azure", async ct =>
-            {
-                await azure.SyncAsync(fullBackfill: false, ct);
-                await drift.EvaluateAsync(ct);
-            }, stoppingToken),
-            RunLoopAsync(probeTimer, "HealthProbes", async ct =>
-            {
-                await probes.ProbeAllAsync(ct);
-                await drift.EvaluateAsync(ct);
-            }, stoppingToken));
-    }
-
-    private async Task RunLoopAsync(PeriodicTimer timer, string name, Func<CancellationToken, Task> action, CancellationToken ct)
-    {
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            try
-            {
-                await action(ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                LogReconciliationFailed(ex, name);
-            }
-        }
+        await connectors.RunAsync(stoppingToken);
     }
 }

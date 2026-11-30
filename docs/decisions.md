@@ -356,3 +356,14 @@ Following the domain research in the prompt's prior-art references:
   - **Budget guard:** `POST /api/admin/rebuild` refuses with 409 when the projected peak exceeds `Twin:Storage:RebuildPeakBudgetMb` (1,500 MB). The projection is the live database plus a copy of every rebuilt table. `force=true` overrides. Deploys refuse the same way: the health gate in tdd, uat and prod and the GitHub deploy job check `/api/storage` `rebuild.withinBudget`. `TWIN_ALLOW_OVER_BUDGET=true` overrides it, for example to ship the fix that frees space.
 - **Trade-off**: a lifecycle event that arrived after its day was archived, and that the next retention run has not merged yet, is dropped from SQL by a rebuild's compaction. It is still in the raw archive, which a rebuild replays.
 
+
+## ADR-038: Event Sources Are Connector Instances Run by One Host
+
+- **Context**: each event source (GitHub, Octopus, Azure, health probes) was a hand-wired single instance polled by private loops in `TwinPollingHostedService`. Mirroring many systems (#76) means many instances of each kind (for example, one Octopus connector per instance + space), and one broken instance must never stop the others (#78).
+- **Decision**:
+  - **Contract (Core, BCL only):** `ITwinConnector` has a `ConnectorDescriptor` (instance id, kind, system, scope; never a secret), named `Schedules`, `PollAsync` and `BackfillAsync`. A poll returns `ConnectorPollResult`, whose `ShapeMayHaveChanged` flag feeds pipeline-shape discovery (#80). `ConnectorKind.Aws` is reserved; #81 is parked.
+  - **Host:** `ConnectorHost` runs every schedule on its own timer, isolates each run, and keeps health per instance: Pending, Healthy or Unhealthy, with last attempt, last success, lag, consecutive failures, last error and last shape signal. Health is shown by `GET /api/connectors` and MCP `get_connector_health`. Backfill runs every connector in parallel through the same isolation. Probes run after the sources, as before.
+  - **Slice 1 keeps behaviour identical:** the four cmdemo1 instances (`github:cmdemo1`, `octopus:cmdemo1`, `azure:cmdemo1`, `probes:cmdemo1`) wrap the existing sync services unchanged. Facts, idempotency keys, intervals and floors, GitHub backoff and the deferred full backfill, drift after every poll, and the backfill report and its notes all stay the same. Two small differences:
+    - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
+    - A failing poll is now recorded as connector health as well as logged.
+- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
