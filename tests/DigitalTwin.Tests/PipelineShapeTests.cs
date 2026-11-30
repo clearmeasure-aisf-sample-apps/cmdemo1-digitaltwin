@@ -565,7 +565,7 @@ public sealed class PipelineShapeApiTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/pipeline-shapes")).StatusCode);
 
         using var client = app.CreateAuthedClient();
-        var system = PlatformCatalog.Current.SystemSlug;
+        var system = PlatformDefinition.Default.SystemSlug;
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/pipeline-shapes/{system}/baseline-candidate")).StatusCode);
 
         var discovered = await (await client.PostAsync("/api/admin/pipeline-shapes/discover", null)).Content.ReadFromJsonAsync<JsonElement>(Json);

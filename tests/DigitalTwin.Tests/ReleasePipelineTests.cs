@@ -19,8 +19,8 @@ public sealed partial class ReleasePipelineTests
     [Fact]
     public void DeploymentsOfTheTwinsOwnOctopusProjectAreAttributedToTheObserverNotTheSystem()
     {
-        Assert.Equal("twin-observer", PlatformCatalog.ResolvePipelineIdFromOctopusProject("cmdemo1-digitaltwin"));
-        Assert.Null(PlatformCatalog.ResolveDeployableFromOctopusProject("cmdemo1-digitaltwin"));
+        Assert.Equal("twin-observer", PlatformDefinition.Cmdemo1().ResolvePipelineIdFromOctopusProject("cmdemo1-digitaltwin"));
+        Assert.Null(PlatformDefinition.Cmdemo1().ResolveDeployableFromOctopusProject("cmdemo1-digitaltwin"));
     }
 
     [Fact]

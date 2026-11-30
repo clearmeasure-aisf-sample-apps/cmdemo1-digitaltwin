@@ -23,9 +23,9 @@ public sealed partial class GitHubSyncService(
     ObservedEventIntake intake,
     IOptions<GitHubOptions> options,
     TimeProvider timeProvider,
-    ILogger<GitHubSyncService> logger) : IGitHubSyncService
+    ILogger<GitHubSyncService> logger, PlatformDefinition platform) : IGitHubSyncService
 {
-    private static IReadOnlyList<string> ActiveStages => PlatformCatalog.DeliveryStages;
+    private IReadOnlyList<string> ActiveStages => platform.DeliveryStageNames;
     private static readonly string[] AllWebhookEvents = ["*"];
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastRepoRefresh = new(StringComparer.OrdinalIgnoreCase);
@@ -65,7 +65,7 @@ public sealed partial class GitHubSyncService(
             }
 
             // 2. Single batched GraphQL call for repo metadata, default commits, recent PRs, and releases across all cmdemo1-* repos
-            var targetRepos = fullBackfill ? PlatformCatalog.ObservedRepositories : PlatformCatalog.Current.GitHub.PolledRepositories;
+            var targetRepos = fullBackfill ? platform.GitHub.ObservedRepositories : platform.GitHub.PolledRepositories;
             var repoSnapshots = new List<RepositorySnapshot>();
             var prSnapshots = new List<SourceChangeSnapshot>();
             var artifactSnapshots = new List<ArtifactPackageSnapshot>();
@@ -188,7 +188,7 @@ public sealed partial class GitHubSyncService(
         }
         _lastRepoRefresh[repositoryName] = now;
 
-        if (repositoryName.Equals(PlatformCatalog.SystemRepository, StringComparison.OrdinalIgnoreCase))
+        if (repositoryName.Equals(platform.GitHub.SystemRepository, StringComparison.OrdinalIgnoreCase))
         {
             await SyncGitOpsDesiredStateAsync(now, ct);
         }
@@ -234,12 +234,12 @@ public sealed partial class GitHubSyncService(
         }
 
         var now = timeProvider.GetUtcNow();
-        foreach (var repo in PlatformCatalog.ObservedRepositories)
+        foreach (var repo in platform.GitHub.ObservedRepositories)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var meta = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repo}", bypassPause: false, ct);
+                var meta = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repo}", bypassPause: false, ct);
                 if (meta.RateLimited) break;
                 if (meta.Success && !string.IsNullOrWhiteSpace(meta.Body))
                 {
@@ -250,7 +250,7 @@ public sealed partial class GitHubSyncService(
                     }
                 }
 
-                var hooksRes = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repo}/hooks", bypassPause: false, ct);
+                var hooksRes = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repo}/hooks", bypassPause: false, ct);
                 if (hooksRes.RateLimited) break;
 
                 long? existingId = null;
@@ -264,7 +264,7 @@ public sealed partial class GitHubSyncService(
                         var active = hook.TryGetProperty("active", out var act) && act.ValueKind == JsonValueKind.True;
                         if (!string.IsNullOrWhiteSpace(url) &&
                             (url.Equals(targetUrl, StringComparison.OrdinalIgnoreCase) ||
-                             (url.EndsWith("/hooks/github", StringComparison.OrdinalIgnoreCase) && url.Contains(PlatformCatalog.Current.GitHub.TwinHookUrlMarker, StringComparison.OrdinalIgnoreCase))))
+                             (url.EndsWith("/hooks/github", StringComparison.OrdinalIgnoreCase) && url.Contains(platform.GitHub.TwinHookUrlMarker, StringComparison.OrdinalIgnoreCase))))
                         {
                             existingId = hook.GetProperty("id").GetInt64();
                             alreadyActiveAndMatching = active && url.Equals(targetUrl, StringComparison.OrdinalIgnoreCase);
@@ -304,8 +304,8 @@ public sealed partial class GitHubSyncService(
                 };
 
                 using var response = existingId is null
-                    ? await gh.SendMutationAsync(HttpMethod.Post, $"repos/{PlatformCatalog.GitHubOrg}/{repo}/hooks", payload, ct)
-                    : await gh.SendMutationAsync(HttpMethod.Patch, $"repos/{PlatformCatalog.GitHubOrg}/{repo}/hooks/{existingId.Value}", payload, ct);
+                    ? await gh.SendMutationAsync(HttpMethod.Post, $"repos/{platform.GitHub.Org}/{repo}/hooks", payload, ct)
+                    : await gh.SendMutationAsync(HttpMethod.Patch, $"repos/{platform.GitHub.Org}/{repo}/hooks/{existingId.Value}", payload, ct);
 
                 var respBody = await response.Content.ReadAsStringAsync(ct);
                 long? hookId = existingId;
@@ -343,10 +343,10 @@ public sealed partial class GitHubSyncService(
         return results;
     }
 
-    private static GitOpsStatusFeeds Feeds => PlatformCatalog.Current.GitHub.StatusFeeds;
+    private GitOpsStatusFeeds Feeds => platform.GitHub.StatusFeeds;
 
     private Task<string?> FeedAsync(string branch, string path, CancellationToken ct)
-        => string.IsNullOrWhiteSpace(path) ? Task.FromResult<string?>(null) : gh.GetRawPublicAsync(PlatformCatalog.GitHubOrg, PlatformCatalog.SystemRepository, branch, path, ct);
+        => string.IsNullOrWhiteSpace(path) ? Task.FromResult<string?>(null) : gh.GetRawPublicAsync(platform.GitHub.Org, platform.GitHub.SystemRepository, branch, path, ct);
 
     private async Task SyncGitOpsDesiredStateAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -372,8 +372,8 @@ public sealed partial class GitHubSyncService(
 
         await state.PublishAsync(StateKinds.DesiredConfig, [new DesiredSystemConfigSnapshot
         {
-            Id = PlatformCatalog.SystemSlug,
-            SystemName = PlatformCatalog.SystemName,
+            Id = platform.SystemSlug,
+            SystemName = platform.SystemName,
             SystemJson = systemJson,
             PinnedVersionsJson = JsonSerializer.Serialize(pinned),
             NodesJson = StableJson.Without(containersJson, "generated"),
@@ -390,7 +390,7 @@ public sealed partial class GitHubSyncService(
             if (costDoc.RootElement.TryGetProperty("environments", out var envCosts) && envCosts.ValueKind == JsonValueKind.Array)
             {
                 var updated = new List<EnvironmentInstanceSnapshot>();
-                foreach (var stageDef in PlatformCatalog.Stages)
+                foreach (var stageDef in platform.Stages)
                 {
                     existingStages.TryGetValue(stageDef.Name, out var inst);
                     inst ??= new EnvironmentInstanceSnapshot
@@ -438,7 +438,7 @@ public sealed partial class GitHubSyncService(
         var commitsCount = fullBackfill ? 6 : 2;
         var prsCount = fullBackfill ? 15 : 6;
         var aliases = string.Join("\n  ", repos.Select((r, i) =>
-            $"r{i}: repository(owner: \"{PlatformCatalog.GitHubOrg}\", name: \"{r}\") {{ ...RepoFields }}"));
+            $"r{i}: repository(owner: \"{platform.GitHub.Org}\", name: \"{r}\") {{ ...RepoFields }}"));
 
         var query = $$"""
         query {
@@ -522,10 +522,10 @@ public sealed partial class GitHubSyncService(
             _archivedRepos[repoName] = isArchived;
             var openIssues = repoEl.TryGetProperty("issues", out var iss) && iss.TryGetProperty("totalCount", out var ic) ? ic.GetInt32() : 0;
 
-            var pipelineId = PlatformCatalog.ResolvePipelineIdFromRepository(repoName);
-            var deployable = PlatformCatalog.ResolveDeployableFromRepository(repoName);
-            var isTwin = repoName.Equals(PlatformCatalog.TwinRepository, StringComparison.OrdinalIgnoreCase);
-            var isRetired = isArchived || PlatformCatalog.Current.GitHub.RetiredRepositories.Contains(repoName, StringComparer.OrdinalIgnoreCase);
+            var pipelineId = platform.ResolvePipelineIdFromRepository(repoName);
+            var deployable = platform.ResolveDeployableFromRepository(repoName);
+            var isTwin = repoName.Equals(platform.GitHub.TwinRepository, StringComparison.OrdinalIgnoreCase);
+            var isRetired = isArchived || platform.GitHub.RetiredRepositories.Contains(repoName, StringComparer.OrdinalIgnoreCase);
 
             var defaultBranch = "main";
             string? latestSha = null;
@@ -669,7 +669,7 @@ public sealed partial class GitHubSyncService(
             repoSnapshots.Add(new RepositorySnapshot
             {
                 Name = repoName,
-                FullName = $"{PlatformCatalog.GitHubOrg}/{repoName}",
+                FullName = $"{platform.GitHub.Org}/{repoName}",
                 Url = htmlUrl,
                 DefaultBranch = defaultBranch,
                 IsPrivate = isPrivate,
@@ -702,7 +702,7 @@ public sealed partial class GitHubSyncService(
         CancellationToken ct)
     {
         var runsCount = fullBackfill ? 15 : 8;
-        var res = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repoName}/actions/runs?per_page={runsCount}", bypassPause: false, ct);
+        var res = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repoName}/actions/runs?per_page={runsCount}", bypassPause: false, ct);
         if (!res.Success || string.IsNullOrWhiteSpace(res.Body))
         {
             return;
@@ -714,8 +714,8 @@ public sealed partial class GitHubSyncService(
             return;
         }
 
-        var pipelineId = PlatformCatalog.ResolvePipelineIdFromRepository(repoName);
-        var deployable = PlatformCatalog.ResolveDeployableFromRepository(repoName);
+        var pipelineId = platform.ResolvePipelineIdFromRepository(repoName);
+        var deployable = platform.ResolveDeployableFromRepository(repoName);
 
         using var runsDoc = JsonDocument.Parse(res.Body);
         if (!runsDoc.RootElement.TryGetProperty("workflow_runs", out var runsArr) || runsArr.ValueKind != JsonValueKind.Array)
@@ -801,7 +801,7 @@ public sealed partial class GitHubSyncService(
         DateTimeOffset now,
         CancellationToken ct)
     {
-        var res = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repoName}/hooks", bypassPause: false, ct);
+        var res = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repoName}/hooks", bypassPause: false, ct);
         if (!res.Success || string.IsNullOrWhiteSpace(res.Body))
         {
             return null;
@@ -828,7 +828,7 @@ public sealed partial class GitHubSyncService(
 
                     if (includeDeliveries)
                     {
-                        var delRes = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repoName}/hooks/{webhookId.Value}/deliveries?per_page=1", bypassPause: false, ct);
+                        var delRes = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repoName}/hooks/{webhookId.Value}/deliveries?per_page=1", bypassPause: false, ct);
                         if (delRes.Success && !string.IsNullOrWhiteSpace(delRes.Body))
                         {
                             using var delDoc = JsonDocument.Parse(delRes.Body);
@@ -875,7 +875,7 @@ public sealed partial class GitHubSyncService(
             return known;
         }
 
-        var meta = await gh.GetApiAsync($"repos/{PlatformCatalog.GitHubOrg}/{repoName}", bypassPause: false, ct);
+        var meta = await gh.GetApiAsync($"repos/{platform.GitHub.Org}/{repoName}", bypassPause: false, ct);
         if (!meta.Success || string.IsNullOrWhiteSpace(meta.Body))
         {
             return false;
@@ -900,7 +900,7 @@ public sealed partial class GitHubSyncService(
                 foreach (var item in arr.EnumerateArray().Take(150))
                 {
                     var number = item.GetProperty("number").GetInt32();
-                    var id = $"{PlatformCatalog.Current.GitHub.DefaultWorkItemRepository}#{number}";
+                    var id = $"{platform.GitHub.DefaultWorkItemRepository}#{number}";
                     var createdAt = item.TryGetProperty("createdAt", out var ca) && DateTimeOffset.TryParse(ca.GetString(), out var cdt) ? cdt.ToUniversalTime() : now;
                     var closedAt = item.TryGetProperty("closedAt", out var cla) && cla.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(cla.GetString(), out var cldt) ? cldt.ToUniversalTime() : (DateTimeOffset?)null;
                     var envs = item.TryGetProperty("environments", out var envEl) ? envEl : default;
@@ -908,7 +908,7 @@ public sealed partial class GitHubSyncService(
                     itemsById[id] = new WorkItemSnapshot
                     {
                         Id = id,
-                        Repository = PlatformCatalog.Current.GitHub.DefaultWorkItemRepository,
+                        Repository = platform.GitHub.DefaultWorkItemRepository,
                         Number = number,
                         Title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "",
                         Url = item.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "",
@@ -921,12 +921,12 @@ public sealed partial class GitHubSyncService(
                         CreatedAt = createdAt,
                         ClosedAt = closedAt,
                         ReleaseCandidateVersion = item.TryGetProperty("releaseCandidate", out var rc) && rc.ValueKind == JsonValueKind.Object && rc.TryGetProperty("version", out var rcv) ? rcv.GetString() : null,
-                        TddVersion = GetNestedString(envs, PlatformCatalog.FirstStage, "version"),
-                        TddDeployedAt = GetNestedDate(envs, PlatformCatalog.FirstStage, "deployedAt"),
-                        UatVersion = DeliveryStageSlots.MiddleStage is { } middle ? GetNestedString(envs, middle, "version") : null,
-                        UatDeployedAt = DeliveryStageSlots.MiddleStage is { } middleStage ? GetNestedDate(envs, middleStage, "deployedAt") : null,
-                        ProdVersion = GetNestedString(envs, PlatformCatalog.ProductionStage, "version"),
-                        ProdDeployedAt = GetNestedDate(envs, PlatformCatalog.ProductionStage, "deployedAt"),
+                        TddVersion = GetNestedString(envs, platform.FirstStage, "version"),
+                        TddDeployedAt = GetNestedDate(envs, platform.FirstStage, "deployedAt"),
+                        UatVersion = DeliveryStageSlots.MiddleStage(platform) is { } middle ? GetNestedString(envs, middle, "version") : null,
+                        UatDeployedAt = DeliveryStageSlots.MiddleStage(platform) is { } middleStage ? GetNestedDate(envs, middleStage, "deployedAt") : null,
+                        ProdVersion = GetNestedString(envs, platform.ProductionStage, "version"),
+                        ProdDeployedAt = GetNestedDate(envs, platform.ProductionStage, "deployedAt"),
                         FtFailures = item.TryGetProperty("ftFailures", out var ft) && ft.TryGetInt32(out var ftv) ? ftv : 0,
                         Reverts = item.TryGetProperty("reverts", out var rv) && rv.TryGetInt32(out var rvv) ? rvv : 0,
                         ColumnHistoryJson = item.TryGetProperty("columnHistory", out var ch) ? WorkItemColumnHistory.Normalize(ch) : "[]",
@@ -962,7 +962,7 @@ public sealed partial class GitHubSyncService(
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(PlatformCatalog.WorkItemsProjectNodeId))
+        if (string.IsNullOrWhiteSpace(platform.GitHub.WorkItemsProjectNodeId))
         {
             return;
         }
@@ -1002,7 +1002,7 @@ public sealed partial class GitHubSyncService(
         string? cursor = null;
         for (var page = 0; page < 3; page++)
         {
-            var resp = await gh.PostGraphQlAsync(graphqlQuery, new { nodeId = PlatformCatalog.WorkItemsProjectNodeId, cursor }, ct);
+            var resp = await gh.PostGraphQlAsync(graphqlQuery, new { nodeId = platform.GitHub.WorkItemsProjectNodeId, cursor }, ct);
             if (!resp.Success || string.IsNullOrWhiteSpace(resp.Body))
             {
                 break;
@@ -1029,8 +1029,8 @@ public sealed partial class GitHubSyncService(
 
                     var number = numEl.GetInt32();
                     var repo = issue.TryGetProperty("repository", out var rep) && rep.TryGetProperty("name", out var rn)
-                        ? rn.GetString() ?? PlatformCatalog.Current.GitHub.DefaultWorkItemRepository
-                        : PlatformCatalog.Current.GitHub.DefaultWorkItemRepository;
+                        ? rn.GetString() ?? platform.GitHub.DefaultWorkItemRepository
+                        : platform.GitHub.DefaultWorkItemRepository;
                     var id = $"{repo}#{number}";
                     var statusCol = n.TryGetProperty("fieldValueByName", out var fv) && fv.ValueKind == JsonValueKind.Object && fv.TryGetProperty("name", out var fn)
                         ? fn.GetString()
@@ -1114,13 +1114,13 @@ public sealed partial class GitHubSyncService(
             return;
         }
         _lastIssueSweep = now;
-        foreach (var repo in PlatformCatalog.Current.GitHub.PolledRepositories)
+        foreach (var repo in platform.GitHub.PolledRepositories)
         {
             var since = _issuesSince.GetValueOrDefault(repo, now - IssueSweepInitialWindow);
             for (var page = 1; page <= 3; page++)
             {
                 var res = await gh.GetApiAsync(
-                    $"repos/{PlatformCatalog.GitHubOrg}/{repo}/issues?state=all&sort=updated&direction=asc&per_page=100&page={page}&since={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}",
+                    $"repos/{platform.GitHub.Org}/{repo}/issues?state=all&sort=updated&direction=asc&per_page=100&page={page}&since={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}",
                     bypassPause: false, ct);
                 if (!res.Success || string.IsNullOrWhiteSpace(res.Body))
                 {

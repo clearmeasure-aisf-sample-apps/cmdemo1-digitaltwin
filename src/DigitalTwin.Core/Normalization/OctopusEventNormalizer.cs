@@ -10,8 +10,10 @@ public static class OctopusEventNormalizer
         string rawJson,
         IReadOnlyDictionary<string, string>? projectNamesById,
         IReadOnlyDictionary<string, string>? environmentNamesById,
-        DateTimeOffset receivedAt)
+        DateTimeOffset receivedAt,
+        PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(rawJson) ? "{}" : rawJson);
         var root = doc.RootElement;
 
@@ -23,8 +25,8 @@ public static class OctopusEventNormalizer
             {
                 return null;
             }
-            var serverUri = GetString(payload, "ServerUri")?.TrimEnd('/') ?? PlatformCatalog.OctopusUrl;
-            return NormalizeAuditEventElement(ev, serverUri, projectNamesById, environmentNamesById, IngestionChannel.Webhook, receivedAt, rawJson);
+            var serverUri = GetString(payload, "ServerUri")?.TrimEnd('/') ?? platform.Octopus.Url;
+            return NormalizeAuditEventElement(ev, serverUri, projectNamesById, environmentNamesById, IngestionChannel.Webhook, receivedAt, rawJson, platform);
         }
 
         // Direct event shape fallback
@@ -36,7 +38,7 @@ public static class OctopusEventNormalizer
             {
                 return null;
             }
-            return NormalizeAuditEventElement(root, PlatformCatalog.OctopusUrl, projectNamesById, environmentNamesById, IngestionChannel.Webhook, receivedAt, rawJson);
+            return NormalizeAuditEventElement(root, platform.Octopus.Url, projectNamesById, environmentNamesById, IngestionChannel.Webhook, receivedAt, rawJson, platform);
         }
 
         return null;
@@ -78,8 +80,10 @@ public static class OctopusEventNormalizer
         IReadOnlyDictionary<string, string>? environmentNamesById,
         IngestionChannel channel,
         DateTimeOffset ingestedAt,
-        string? rawPayloadOverride = null)
+        string? rawPayloadOverride = null,
+        PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         var eventId = GetString(ev, "Id") ?? Guid.NewGuid().ToString("N");
         var category = GetString(ev, "Category") ?? "Modified";
         var message = GetString(ev, "Message") ?? category;
@@ -106,19 +110,19 @@ public static class OctopusEventNormalizer
 
         var projectName = projectId is not null && projectNamesById is not null && projectNamesById.TryGetValue(projectId, out var pn)
             ? pn
-            : InferProjectFromMessage(message);
+            : InferProjectFromMessage(platform, message);
         var stageName = envId is not null && environmentNamesById is not null && environmentNamesById.TryGetValue(envId, out var en)
             ? en
-            : InferStageFromMessage(message);
+            : InferStageFromMessage(platform, message);
 
-        var pipelineId = PlatformCatalog.ResolvePipelineIdFromOctopusProject(projectName);
-        var deployable = PlatformCatalog.ResolveDeployableFromOctopusProject(projectName);
+        var pipelineId = platform.ResolvePipelineIdFromOctopusProject(projectName);
+        var deployable = platform.ResolveDeployableFromOctopusProject(projectName);
 
         var (eventType, subjectType, predicate, outcome) = MapDocumentChange(category, related, message) ?? MapCategory(category);
         var subjectId = deploymentId ?? releaseId ?? taskId ?? projectId ?? eventId;
         var sourceUrl = taskId is not null
-            ? $"{serverUri}/app#/{PlatformCatalog.OctopusSpaceId}/tasks/{taskId}"
-            : $"{serverUri}/app#/{PlatformCatalog.OctopusSpaceId}";
+            ? $"{serverUri}/app#/{platform.Octopus.SpaceId}/tasks/{taskId}"
+            : $"{serverUri}/app#/{platform.Octopus.SpaceId}";
 
         return new ObservedEvent
         {
@@ -217,9 +221,9 @@ public static class OctopusEventNormalizer
                 ? EventOutcome.Success
                 : EventOutcome.None;
 
-    private static string? InferProjectFromMessage(string message)
+    private static string? InferProjectFromMessage(PlatformDefinition platform, string message)
     {
-        foreach (var slug in PlatformCatalog.Current.OctopusProjectPipelines.Keys.OrderByDescending(k => k.Length))
+        foreach (var slug in platform.OctopusProjectPipelines.Keys.OrderByDescending(k => k.Length))
         {
             if (message.Contains(slug, StringComparison.OrdinalIgnoreCase))
             {
@@ -229,9 +233,9 @@ public static class OctopusEventNormalizer
         return null;
     }
 
-    private static string? InferStageFromMessage(string message)
+    private static string? InferStageFromMessage(PlatformDefinition platform, string message)
     {
-        foreach (var stage in PlatformCatalog.DeliveryStages)
+        foreach (var stage in platform.DeliveryStageNames)
         {
             if (message.Contains($" to {stage}", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains($" on {stage}", StringComparison.OrdinalIgnoreCase) ||

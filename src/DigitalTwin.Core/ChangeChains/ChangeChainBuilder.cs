@@ -14,7 +14,11 @@ public sealed record ChangeChainSources(
     IReadOnlyList<PipelineRunSnapshot> Runs,
     IReadOnlyList<ArtifactPackageSnapshot> Artifacts,
     IReadOnlyList<ReleaseSnapshot> Releases,
-    IReadOnlyList<DeliveryExecutionSnapshot> Deliveries);
+    IReadOnlyList<DeliveryExecutionSnapshot> Deliveries)
+{
+    /// <summary>The system whose pipelines and stages shape the chains (#79).</summary>
+    public PlatformDefinition Platform { get; init; } = PlatformDefinition.Default;
+}
 
 /// <summary>
 /// Links read models into change chains. A chain is anchored on a release candidate (a pipeline's versioned build or
@@ -27,7 +31,7 @@ public static partial class ChangeChainBuilder
 
     public static IReadOnlyList<ChangeChain> Build(ChangeChainSources sources, DateTimeOffset now)
     {
-        var observerPipelines = PlatformCatalog.Pipelines.Where(p => p.IsTwinObserver).Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var observerPipelines = sources.Platform.Pipelines.Where(p => p.IsTwinObserver).Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var anchors = sources.Releases.Select(r => (r.PipelineId, r.Version))
             .Concat(sources.Runs.Where(r => IsReleaseCandidateVersion(r.Version)).Select(r => (r.PipelineId, Version: r.Version!)))
             .Where(a => !observerPipelines.Contains(a.PipelineId))
@@ -101,10 +105,10 @@ public static partial class ChangeChainBuilder
             ReleaseCandidateStage(artifact, release, build, version),
             OctopusReleaseStage(release, artifact, build)
         };
-        stages.AddRange(PlatformCatalog.DeliveryStages.Select(stage => DeliveryStage(stage, deliveries.Where(d => Same(d.StageName, stage)).ToList())));
+        stages.AddRange(s.Platform.DeliveryStageNames.Select(stage => DeliveryStage(s.Platform, stage, deliveries.Where(d => Same(d.StageName, stage)).ToList())));
 
         var deployable = release?.DeployableName ?? deliveries.Select(d => d.DeployableName).FirstOrDefault(d => d is not null)
-            ?? PlatformCatalog.Pipelines.FirstOrDefault(p => Same(p.Id, pipelineId))?.DeployableName;
+            ?? s.Platform.Pipelines.FirstOrDefault(p => Same(p.Id, pipelineId))?.DeployableName;
         var prodDone = stages[^1].Status == ChainStageStatus.Succeeded ? stages[^1].FinishedAt : null;
         var commitAt = release?.CommittedAt ?? build?.CreatedAt;
 
@@ -127,7 +131,7 @@ public static partial class ChangeChainBuilder
     {
         var workItem = FindWorkItem(s, pr.Repository, pr, pr.HeadBranch, version: null);
         var stages = new List<ChainStage> { WorkStage(workItem, pr), PullRequestStage(pr, build: null) };
-        stages.AddRange(new[] { ChainStageKind.Build, ChainStageKind.ReleaseCandidate, ChainStageKind.OctopusRelease }.Concat(DeliveryStageSlots.Kinds)
+        stages.AddRange(new[] { ChainStageKind.Build, ChainStageKind.ReleaseCandidate, ChainStageKind.OctopusRelease }.Concat(DeliveryStageSlots.Kinds(s.Platform))
             .Select(kind => Pending(kind)));
         return Assemble(
             chainId: $"pr:{pr.Repository}#{pr.Number}",
@@ -275,9 +279,9 @@ public static partial class ChangeChainBuilder
             from, release.CreatedAt, Minutes(from, release.CreatedAt), 1, 0, release.ReleaseUrl);
     }
 
-    private static ChainStage DeliveryStage(string stage, List<DeliveryExecutionSnapshot> attempts)
+    private static ChainStage DeliveryStage(PlatformDefinition platform, string stage, List<DeliveryExecutionSnapshot> attempts)
     {
-        var kind = DeliveryStageSlots.KindOf(stage) ?? ChainStageKind.Prod;
+        var kind = DeliveryStageSlots.KindOf(platform, stage) ?? ChainStageKind.Prod;
         var latest = attempts.OrderBy(d => d.QueuedAt).LastOrDefault();
         if (latest is null)
         {

@@ -10,15 +10,17 @@ public static class GitHubEventNormalizer
         string eventName,
         string? deliveryId,
         string rawJson,
-        DateTimeOffset receivedAt)
+        DateTimeOffset receivedAt,
+        PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(rawJson) ? "{}" : rawJson);
         var root = doc.RootElement;
 
-        var repoFullName = GetString(root, "repository", "full_name") ?? $"{PlatformCatalog.GitHubOrg}/{PlatformCatalog.SystemRepository}";
+        var repoFullName = GetString(root, "repository", "full_name") ?? $"{platform.GitHub.Org}/{platform.GitHub.SystemRepository}";
         var repoShortName = GetString(root, "repository", "name") ?? repoFullName.Split('/').Last();
-        var pipelineId = PlatformCatalog.ResolvePipelineIdFromRepository(repoShortName);
-        var deployable = PlatformCatalog.ResolveDeployableFromRepository(repoShortName);
+        var pipelineId = platform.ResolvePipelineIdFromRepository(repoShortName);
+        var deployable = platform.ResolveDeployableFromRepository(repoShortName);
         var actor = GetString(root, "sender", "login") ?? GetString(root, "pusher", "name") ?? "github";
         var action = GetString(root, "action");
         var eventId = string.IsNullOrWhiteSpace(deliveryId) ? Guid.NewGuid().ToString("N") : deliveryId;
@@ -38,7 +40,7 @@ public static class GitHubEventNormalizer
                     null,
                     receivedAt),
 
-                "push" => ParsePush(root, repoShortName, repoFullName, receivedAt),
+                "push" => ParsePush(platform, root, repoShortName, repoFullName, receivedAt),
                 "pull_request" => ParsePullRequest(root, action, repoShortName, receivedAt),
                 "pull_request_review" => ParsePullRequestReview(root, action, repoShortName, receivedAt),
                 "workflow_run" => ParseWorkflowRun(root, action, repoShortName, receivedAt),
@@ -89,7 +91,7 @@ public static class GitHubEventNormalizer
     }
 
     private static (string, string, string, string, EventOutcome, string, string?, string, string?, DateTimeOffset)
-        ParsePush(JsonElement root, string repoShortName, string repoFullName, DateTimeOffset fallbackTime)
+        ParsePush(PlatformDefinition platform, JsonElement root, string repoShortName, string repoFullName, DateTimeOffset fallbackTime)
     {
         var gitRef = GetString(root, "ref") ?? "refs/heads/main";
         var branch = gitRef.Replace("refs/heads/", "", StringComparison.Ordinal);
@@ -100,7 +102,7 @@ public static class GitHubEventNormalizer
         var at = ParseDate(GetString(root, "head_commit", "timestamp")) ?? fallbackTime;
 
         string? stage = null;
-        if (repoShortName.Equals(PlatformCatalog.SystemRepository, StringComparison.OrdinalIgnoreCase) &&
+        if (repoShortName.Equals(platform.GitHub.SystemRepository, StringComparison.OrdinalIgnoreCase) &&
             message.StartsWith("Pin ", StringComparison.OrdinalIgnoreCase))
         {
             var parts = message.Split(' ', StringSplitOptions.RemoveEmptyEntries);

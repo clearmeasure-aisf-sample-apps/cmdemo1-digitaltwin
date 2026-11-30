@@ -22,8 +22,8 @@ using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 var systems = SystemsConfiguration.Load(builder.Configuration);
-// Single-system code paths observe the first configured system until they take a system explicitly (#79).
-PlatformCatalog.Use(systems.Primary);
+// Single-system pollers and views take the primary system explicitly (#79); there is no ambient platform.
+builder.Services.AddSingleton(systems.Primary);
 builder.Services.AddSingleton(systems);
 builder.Services.AddSingleton<SystemRouter>();
 builder.Services.AddSingleton(new PipelineBaselineCatalog(PipelineBaselinesConfiguration.Load(builder.Configuration, systems)));
@@ -60,13 +60,13 @@ builder.Services
     .AddTwinArchive(builder.Configuration)
     .AddTwinNotifications(builder.Configuration)
     .AddTwinHealthProbes();
-builder.AddTwinMessaging();
+builder.AddTwinMessaging(systems.Primary);
 
 builder.Services.AddMcpServer(opts =>
 {
     opts.ServerInfo = new()
     {
-        Name = PlatformCatalog.TwinServiceName,
+        Name = systems.Primary.TwinServiceName,
         Version = "1.0.0"
     };
 })

@@ -21,8 +21,9 @@ public static class TwinApiEndpoints
 {
     public static void MapTwinEndpoints(this WebApplication app)
     {
+        var platform = app.Services.GetRequiredService<PlatformDefinition>();
         // Health checks for Container Apps & probes
-        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = PlatformCatalog.TwinServiceName, version = BuildVersion }));
+        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion }));
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));
 
         // Public dashboard hydration + SignalR/SSE stream + public summary/graph
@@ -178,7 +179,7 @@ public static class TwinApiEndpoints
             => Results.Ok(await queries.GetDeploymentsAsync(stage, deployable, limit ?? 100, asOf, ct)));
 
         protectedApi.MapGet("/metrics", async (int? windowDays, string? stage, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? PlatformCatalog.ProductionStage, asOf, ct)));
+            => Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? platform.ProductionStage, asOf, ct)));
 
         protectedApi.MapGet("/explain", async (string q, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.ExplainItemAsync(q, asOf, ct)));
@@ -319,22 +320,22 @@ public static class TwinApiEndpoints
         app.MapGet("/llms.txt", (HttpContext ctx) =>
         {
             var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
-            return Results.Text(BuildLlmsTxt(baseUrl), "text/plain; charset=utf-8");
+            return Results.Text(BuildLlmsTxt(baseUrl, platform), "text/plain; charset=utf-8");
         });
     }
 
     private static readonly string BuildVersion =
         typeof(TwinApiEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
 
-    private static string BuildLlmsTxt(string baseUrl)
+    private static string BuildLlmsTxt(string baseUrl, PlatformDefinition platform)
     {
         return string.Create(CultureInfo.InvariantCulture, $$"""
             # cmdemo1-digitaltwin — Platform DevOps Digital Twin
 
-            Platform: {{PlatformCatalog.PlatformName}}
-            Observed System: {{PlatformCatalog.SystemSlug}} ({{PlatformCatalog.SystemName}})
-            GitOps Repository: https://github.com/{{PlatformCatalog.GitHubOrg}}/{{PlatformCatalog.SystemRepository}}
-            Octopus Space: {{PlatformCatalog.OctopusUrl}}/app#/{{PlatformCatalog.OctopusSpaceId}} ({{PlatformCatalog.OctopusSpaceSlug}})
+            Platform: {{platform.PlatformName}}
+            Observed System: {{platform.SystemSlug}} ({{platform.SystemName}})
+            GitOps Repository: https://github.com/{{platform.GitHub.Org}}/{{platform.GitHub.SystemRepository}}
+            Octopus Space: {{platform.Octopus.Url}}/app#/{{platform.Octopus.SpaceId}} ({{platform.Octopus.SpaceSlug}})
 
             ## Architecture Intent
             This digital twin sits ONE LEVEL ABOVE cmdemo1 (it observes cmdemo1 and is not a cmdemo1 deployable).

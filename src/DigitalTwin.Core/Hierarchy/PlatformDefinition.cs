@@ -195,6 +195,9 @@ public sealed class PlatformDefinition
         DefaultAzureStage = DefaultAzureStage
     };
 
+    /// <summary>Immutable cmdemo1 definition used when a caller (typically a test) passes no system. Never mutated; not ambient state.</summary>
+    public static PlatformDefinition Default { get; } = Cmdemo1();
+
     /// <summary>The Clear Measure demo platform (cmdemo1), observed by the live twin.</summary>
     public static PlatformDefinition Cmdemo1()
     {

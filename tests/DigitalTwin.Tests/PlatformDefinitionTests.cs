@@ -161,57 +161,43 @@ public sealed class AnotherPlatformTests(SqlServerFixture sql)
     [Fact]
     public async Task TheTwinObservesAnotherClientsPlatformFromItsPlatformFile()
     {
-        try
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
         {
-            await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
-            {
-                ["Twin:Platform:File"] = PlatformDefinitionTests.ContosoPath()
-            });
-            using var client = app.CreateAuthedClient();
+            ["Twin:Platform:File"] = PlatformDefinitionTests.ContosoPath()
+        });
+        using var client = app.CreateAuthedClient();
 
-            var health = await client.GetFromJsonAsync<JsonElement>("/health");
-            Assert.Equal("contoso-digitaltwin", health.GetProperty("service").GetString());
+        var health = await client.GetFromJsonAsync<JsonElement>("/health");
+        Assert.Equal("contoso-digitaltwin", health.GetProperty("service").GetString());
 
-            var summary = await client.GetFromJsonAsync<JsonElement>("/api/twin/summary", Json);
-            Assert.Equal("Contoso Retail Platform", summary.GetProperty("platformName").GetString());
-            Assert.Equal("contoso", summary.GetProperty("systemSlug").GetString());
-            Assert.Equal(["storefront", "api", "system", "twin-observer"], summary.GetProperty("pipelines").EnumerateArray().Select(p => p.GetProperty("definition").GetProperty("id").GetString()));
-            Assert.Equal(["dev", "prod"], summary.GetProperty("stages").EnumerateArray().Select(s => s.GetProperty("stage").GetProperty("name").GetString()));
+        var summary = await client.GetFromJsonAsync<JsonElement>("/api/twin/summary", Json);
+        Assert.Equal("Contoso Retail Platform", summary.GetProperty("platformName").GetString());
+        Assert.Equal("contoso", summary.GetProperty("systemSlug").GetString());
+        Assert.Equal(["storefront", "api", "system", "twin-observer"], summary.GetProperty("pipelines").EnumerateArray().Select(p => p.GetProperty("definition").GetProperty("id").GetString()));
+        Assert.Equal(["dev", "prod"], summary.GetProperty("stages").EnumerateArray().Select(s => s.GetProperty("stage").GetProperty("name").GetString()));
 
-            // A change delivered to dev and then prod fills the chain's first and production slots.
-            var state = app.Services.GetRequiredService<StateObservationPublisher>();
-            await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
-            {
-                await state.PublishAsync(StateKinds.Release, [F.Release()], EventSourceKind.Octopus, default);
-                await state.PublishAsync(StateKinds.Delivery, [F.Delivery("dev", "succeeded", 44, 47), F.Delivery("prod", "succeeded", 60, 63)], EventSourceKind.Octopus, default);
-            }));
-            var chains = await client.GetFromJsonAsync<JsonElement>("/api/change-chains?limit=10", Json);
-            var chain = chains.GetProperty("chains").EnumerateArray().Single();
-            var delivery = chain.GetProperty("stages").EnumerateArray().Skip(5).Select(s => (s.GetProperty("kind").GetString(), s.GetProperty("status").GetString())).ToList();
-            Assert.Equal([("Tdd", "Succeeded"), ("Prod", "Succeeded")], delivery);
-            Assert.Equal("Delivered", chain.GetProperty("outcome").GetString());
-
-            var html = await (await client.GetAsync("/")).Content.ReadAsStringAsync();
-            Assert.DoesNotContain("fleet", html, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
+        // A change delivered to dev and then prod fills the chain's first and production slots.
+        var state = app.Services.GetRequiredService<StateObservationPublisher>();
+        await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
         {
-            PlatformCatalog.Use(PlatformDefinition.Cmdemo1());
-        }
+            await state.PublishAsync(StateKinds.Release, [F.Release()], EventSourceKind.Octopus, default);
+            await state.PublishAsync(StateKinds.Delivery, [F.Delivery("dev", "succeeded", 44, 47), F.Delivery("prod", "succeeded", 60, 63)], EventSourceKind.Octopus, default);
+        }));
+        var chains = await client.GetFromJsonAsync<JsonElement>("/api/change-chains?limit=10", Json);
+        var chain = chains.GetProperty("chains").EnumerateArray().Single();
+        var delivery = chain.GetProperty("stages").EnumerateArray().Skip(5).Select(s => (s.GetProperty("kind").GetString(), s.GetProperty("status").GetString())).ToList();
+        Assert.Equal([("Tdd", "Succeeded"), ("Prod", "Succeeded")], delivery);
+        Assert.Equal("Delivered", chain.GetProperty("outcome").GetString());
+
+        var html = await (await client.GetAsync("/")).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("fleet", html, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public void ANamedPlatformFileThatDoesNotExistStopsStartup()
     {
-        try
-        {
-            using var app = new TwinAppFactory("Server=unused", new Dictionary<string, string?> { ["Twin:Platform:File"] = "/nonexistent/x.platform.json" });
-            var error = Assert.ThrowsAny<Exception>(() => app.CreateClient());
-            Assert.Contains("does not exist", error.ToString(), StringComparison.Ordinal);
-        }
-        finally
-        {
-            PlatformCatalog.Use(PlatformDefinition.Cmdemo1());
-        }
+        using var app = new TwinAppFactory("Server=unused", new Dictionary<string, string?> { ["Twin:Platform:File"] = "/nonexistent/x.platform.json" });
+        var error = Assert.ThrowsAny<Exception>(() => app.CreateClient());
+        Assert.Contains("does not exist", error.ToString(), StringComparison.Ordinal);
     }
 }
