@@ -42,3 +42,12 @@ jobs:
           LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
           az containerapp logs show -g "$RG" -n "$APP" --revision "$LATEST" --type console --tail 600 --format text 2>&1 \
             | grep -viE "password|secret|pwd=|key=" | grep -iE "warn:|fail:|crit:|shed|quota|Startup" -A3 | cut -c1-400 | tail -200 || true
+
+      - name: Startup shedding lines from Log Analytics (read-only)
+        run: |
+          az extension add --name log-analytics --only-show-errors --output none || true
+          RG=rg-cmdemo1-nonprod
+          ENVID=$(az containerapp show -g "$RG" -n ca-cmdemo1-twin --query properties.managedEnvironmentId -o tsv)
+          CID=$(az containerapp env show --ids "$ENVID" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv)
+          echo "workspace found: $([ -n "$CID" ] && echo yes || echo no)"
+          az monitor log-analytics query -w "$CID" --analytics-query "ContainerAppConsoleLogs_CL | where TimeGenerated > ago(3h) | where RevisionName_s == 'ca-cmdemo1-twin--0000062' | where Log_s has_any ('shedding','Shed','quota','Database retry','Startup') | project TimeGenerated, Log_s | order by TimeGenerated asc | take 60" -o tsv 2>&1 | grep -viE "password|secret|pwd=|key=" | cut -c1-500 || true
