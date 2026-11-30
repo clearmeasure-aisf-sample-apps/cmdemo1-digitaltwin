@@ -43,6 +43,7 @@ Copy `docs/platforms/contoso.platform.json` to `docs/platforms/<slug>.platform.j
 | `stages` | Two or three active stages (not `isDeclaredOnly`) in delivery order. The last is production; DORA metrics and failure rates are measured there |
 | `hostingBoundaries` | Container Apps environments and similar, with the stages they host |
 | `azureStageRules`, `defaultAzureStage` | First match wins: a resource whose name contains a token, or that sits in a listed group, belongs to that stage |
+| `azureResourceRules` | First match wins: a resource whose name has a whole token (`nameTokens`, split on `-` `_` `.` `/`), contains a value (`nameContains`, for compact names like Key Vault and storage), or sits in a listed group belongs to that pipeline and its deployable; anything else belongs to `defaultPipelineId` (ADR-050) |
 
 A change chain has three delivery slots: the first stage, the middle stage if there is one, and production. With `dev` and `prod`, the chain is work item, PR, build, release candidate, Octopus release, dev, prod. The dashboard labels the slots with your stage names; the API keeps the slot names `Tdd`, `Uat` and `Prod` as stable identifiers.
 

@@ -91,8 +91,9 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             system.SystemSlug,
             system.SystemName,
             system.GitHub.Org,
-            system.GitHub.ObservedRepositories.Where(r => !r.Equals(system.GitHub.TwinRepository, StringComparison.OrdinalIgnoreCase)).ToList(),
-            system.Pipelines.Where(p => !p.IsTwinObserver).Select(p => p.Id).ToList(),
+            ActiveRepositories(system),
+            // The twin's repository is listed but its observer pipeline is not: the twin observes the platform, it is not a deployable of it (ADR-050).
+            system.Pipelines.Where(p => p is { IsTwinObserver: false, IsRetired: false }).Select(p => p.Id).ToList(),
             system.Octopus.Url,
             system.Octopus.SpaceId,
             system.Azure.SubscriptionId,
@@ -112,6 +113,17 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             recent.Count(r => r.Route.Scope == FactScope.Unrecognized),
             recent.Count >= MaxScan);
     }
+
+    /// <summary>
+    /// The system's repositories as they are today: observed repositories minus retired ones, plus the twin's own repository, which
+    /// deploys through the system's lifecycle. Retired repositories stay observed for history; they are just not listed.
+    /// </summary>
+    private static List<string> ActiveRepositories(PlatformDefinition system)
+        => system.GitHub.ObservedRepositories
+            .Append(system.GitHub.TwinRepository)
+            .Where(r => !string.IsNullOrWhiteSpace(r) && !system.GitHub.RetiredRepositories.Contains(r, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     /// <summary>The dashboard's platform view: <see cref="ListSystemsAsync"/> without addresses or subscription ids.</summary>
     public async Task<DashboardSystemsDto> GetDashboardSystemsAsync(CancellationToken ct)

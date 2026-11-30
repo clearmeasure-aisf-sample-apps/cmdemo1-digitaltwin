@@ -1,6 +1,7 @@
 using DigitalTwin.Core.Normalization;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
+using DigitalTwin.Core.ReleaseAndDelivery;
 using DigitalTwin.Core.Systems;
 using DigitalTwin.Core.Translation;
 
@@ -123,11 +124,27 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
             return cached.Value;
         }
         var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
+        var provenance = Provenance(await store.GetReleasesAsync(ProvenanceReleases, ct), router.Registry);
         var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
-        var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now), facts, facts.Count >= MaxScan);
+        var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now, provenance: provenance), facts, facts.Count >= MaxScan);
         _cache = new CachedTranslation(from, now, value);
         return value;
     }
+
+    /// <summary>
+    /// Release version → commit from the Octopus release projection (the change chain's "release → commit" link). A release whose
+    /// pipeline more than one system declares is skipped rather than guessed (ADR-050).
+    /// </summary>
+    public static IReadOnlyList<ReleaseProvenance> Provenance(IEnumerable<ReleaseSnapshot> releases, SystemRegistry registry)
+        => releases
+            .Where(r => !string.IsNullOrWhiteSpace(r.GitCommitSha) && !string.IsNullOrWhiteSpace(r.Version) && !string.IsNullOrWhiteSpace(r.PipelineId))
+            .Select(r => (Release: r, System: registry.FindBySinglePipelineOwner(r.PipelineId)))
+            .Where(x => x.System is not null)
+            .Select(x => new ReleaseProvenance(x.System!.SystemSlug, x.Release.PipelineId, x.Release.Version, x.Release.GitCommitSha!))
+            .ToList();
+
+    /// <summary>How many recent releases are read for provenance: several weeks of production releases across every deployable.</summary>
+    private const int ProvenanceReleases = 500;
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(15);
     private CachedTranslation? _cache;

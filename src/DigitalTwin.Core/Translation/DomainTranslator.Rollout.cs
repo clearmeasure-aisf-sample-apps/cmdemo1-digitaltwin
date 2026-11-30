@@ -175,5 +175,94 @@ public static partial class DomainTranslator
                 _order.Add(id);
             }
         }
+
+        // ---------------- Done ----------------
+
+        /// <summary>
+        /// A rollout to the system's production stage is a ChangeDelivered when the release's provenance names its commit. The pull
+        /// request comes from a ChangeMerged whose merge commit is that commit. Without provenance nothing is emitted: a delivery is
+        /// never named without its commit (the RolledOut still stands). One delivery per commit: a redeploy is not a second one and
+        /// a rollback to an older version is none. Commits between the previous production release and this one are not listed in v1 (ADR-050).
+        /// </summary>
+        private void AddDeliveries()
+        {
+            if (provenance.Count == 0)
+            {
+                return;
+            }
+            var commits = provenance.Where(p => !string.IsNullOrWhiteSpace(p.Commit))
+                .GroupBy(p => DeliveryKey(p.SystemId, p.PipelineId, p.Version))
+                .ToDictionary(g => g.Key, g => g.Select(p => p.Commit.Trim().ToLowerInvariant()).Order(StringComparer.Ordinal).First(), StringComparer.Ordinal);
+            var events = _order.Select(id => _events[id]).ToList();
+            var merges = events.Where(e => e is { Type: DomainEventTypes.ChangeMerged, Commit.Length: > 0 })
+                .OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal)
+                .ToList();
+            var delivered = new HashSet<string>(StringComparer.Ordinal);
+            var newest = new Dictionary<string, Version>(StringComparer.Ordinal);
+            foreach (var rollout in ProductionRollouts(events))
+            {
+                var pipelineKey = $"{rollout.SystemId}:{rollout.PipelineId}".ToLowerInvariant();
+                // A rollback to an older version is not a delivery, and a redeploy of a delivered commit is not a second one.
+                if (IsRollback(newest, pipelineKey, rollout.Version)
+                    || !commits.TryGetValue(DeliveryKey(rollout.SystemId, rollout.PipelineId!, rollout.Version!), out var commit)
+                    || !delivered.Add($"{pipelineKey}:{commit}"))
+                {
+                    continue;
+                }
+                var merged = merges.FirstOrDefault(e => string.Equals(e.SystemId, rollout.SystemId, StringComparison.OrdinalIgnoreCase) && SameCommit(e.Commit!, commit));
+                var delivery = Delivery(rollout, commit, merged, $"delivered:{pipelineKey}:{commit}");
+                _events[delivery.Id] = delivery;
+                _order.Add(delivery.Id);
+            }
+        }
+
+        private List<DomainEvent> ProductionRollouts(IEnumerable<DomainEvent> events)
+            => [.. events
+                .Where(e => e is { Type: DomainEventTypes.RolledOut, Version: not null, PipelineId: not null }
+                    && registry.Find(e.SystemId) is { } s && string.Equals(e.Stage, s.ProductionStage, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal)];
+
+        private static string DeliveryKey(string systemId, string pipelineId, string version)
+            => $"{systemId}|{pipelineId}|{version}".ToLowerInvariant();
+
+        /// <summary>True when an earlier production rollout of the pipeline had a newer version; records the newest version seen.</summary>
+        private static bool IsRollback(Dictionary<string, Version> newest, string pipelineKey, string? version)
+        {
+            if (ParseVersion(version) is not { } parsed)
+            {
+                return false;
+            }
+            if (newest.TryGetValue(pipelineKey, out var top) && parsed < top)
+            {
+                return true;
+            }
+            newest[pipelineKey] = parsed;
+            return false;
+        }
+
+        private static DomainEvent Delivery(DomainEvent rollout, string commit, DomainEvent? merged, string logical)
+            => rollout with
+            {
+                Id = EventId(TranslationRules.ChangeDelivered, rollout.SystemId, logical),
+                Type = DomainEventTypes.ChangeDelivered,
+                RuleId = TranslationRules.ChangeDelivered,
+                Commit = commit,
+                PullRequest = merged?.PullRequest,
+                RepositoryId = merged?.RepositoryId ?? rollout.RepositoryId,
+                Title = $"{rollout.Deployable ?? "Release"} {rollout.Version}{ShortSha(commit)}{(merged?.PullRequest is { } pr ? $", change #{pr}," : "")} delivered to {Label(rollout.Stage)}",
+                Outcome = $"rolled out to {Label(rollout.Stage)} and healthy for {HealthWindow.TotalMinutes:0} minutes ({rollout.Confidence})",
+                EvidenceKeys = merged is null ? rollout.EvidenceKeys : [.. rollout.EvidenceKeys.Concat(merged.EvidenceKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                EvidenceEventIds = merged is null ? rollout.EvidenceEventIds : [.. rollout.EvidenceEventIds.Concat(merged.EvidenceEventIds).Distinct().Order()]
+            };
+
+        /// <summary>A numeric release version (1.0.180), or null when the version is not one, in which case rollbacks are not detected.</summary>
+        private static Version? ParseVersion(string? version)
+            => Version.TryParse(version?.Split('-', '+')[0], out var parsed) ? parsed : null;
+
+        /// <summary>Full SHAs must be equal; a short SHA (build information sometimes carries one) matches as a prefix.</summary>
+        private static bool SameCommit(string a, string b)
+            => a.Length >= 40 && b.Length >= 40
+                ? string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+                : Math.Min(a.Length, b.Length) >= 7 && (a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase));
     }
 }

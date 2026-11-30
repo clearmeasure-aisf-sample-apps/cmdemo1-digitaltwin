@@ -44,7 +44,7 @@ public static class AzureEventNormalizer
 
             var rg = ExtractResourceGroup(resourceUri);
             var resourceName = ExtractResourceName(resourceUri);
-            var stage = platform.InferStageFromAzureResourceName(resourceName, rg);
+            var owner = platform.ResolveAzureResource(resourceName, rg);
             var outcome = eventType switch
             {
                 var t when t.EndsWith("Success", StringComparison.OrdinalIgnoreCase) => EventOutcome.Success,
@@ -68,14 +68,9 @@ public static class AzureEventNormalizer
                 Channel = IngestionChannel.Webhook,
                 CorrelationId = correlationId,
                 ChainId = correlationId,
-                PipelineId = resourceName.Contains("ui", StringComparison.OrdinalIgnoreCase) ? "app-ui"
-                    : resourceName.Contains("dashboard", StringComparison.OrdinalIgnoreCase) ? "app-dashboard"
-                    : resourceName.Contains("twin", StringComparison.OrdinalIgnoreCase) ? "twin-observer"
-                    : "system-gitops",
-                StageName = stage,
-                DeployableName = resourceName.Contains("ui", StringComparison.OrdinalIgnoreCase) ? "ui"
-                    : resourceName.Contains("dashboard", StringComparison.OrdinalIgnoreCase) ? "dashboard"
-                    : null,
+                PipelineId = owner.PipelineId,
+                StageName = owner.Stage,
+                DeployableName = owner.Deployable,
                 Actor = actor,
                 Outcome = outcome,
                 Summary = $"Azure {operationName} on {resourceName} ({rg ?? "sub"})",
@@ -102,16 +97,7 @@ public static class AzureEventNormalizer
         var platform = system ?? PlatformDefinition.Default;
         var rg = ExtractResourceGroup(targetResourceId);
         var resourceName = ExtractResourceName(targetResourceId);
-        var stage = platform.InferStageFromAzureResourceName(resourceName, rg);
-        var deployable = resourceName.Contains("-ui", StringComparison.OrdinalIgnoreCase) ? "ui"
-            : resourceName.Contains("-dashboard", StringComparison.OrdinalIgnoreCase) ? "dashboard"
-            : null;
-        var pipelineId = deployable switch
-        {
-            "ui" => "app-ui",
-            "dashboard" => "app-dashboard",
-            _ => resourceName.Contains("twin", StringComparison.OrdinalIgnoreCase) ? "twin-observer" : "system-gitops"
-        };
+        var owner = platform.ResolveAzureResource(resourceName, rg);
 
         return new ObservedEvent
         {
@@ -128,9 +114,9 @@ public static class AzureEventNormalizer
             Channel = IngestionChannel.Poll,
             CorrelationId = changeId,
             ChainId = changeId,
-            PipelineId = pipelineId,
-            StageName = stage,
-            DeployableName = deployable,
+            PipelineId = owner.PipelineId,
+            StageName = owner.Stage,
+            DeployableName = owner.Deployable,
             Actor = changedBy ?? "azure-arm",
             Outcome = EventOutcome.Success,
             Summary = $"Azure {changeType}: {resourceName} ({operation})",

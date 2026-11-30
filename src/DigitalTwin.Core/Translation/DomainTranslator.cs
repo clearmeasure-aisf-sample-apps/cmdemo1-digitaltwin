@@ -27,7 +27,9 @@ public static partial class DomainTranslator
     /// The moment the answer is for (the query's clock). Rollouts and recoveries are only concluded once their health
     /// window has passed by then. Null uses the latest fact's time, so the same facts always give the same events.
     /// </param>
-    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null)
+    /// <param name="provenance">Release version → commit per system and pipeline; a production rollout with provenance is a ChangeDelivered.</param>
+    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null,
+        IEnumerable<ReleaseProvenance>? provenance = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(registry);
@@ -38,7 +40,7 @@ public static partial class DomainTranslator
             .ThenBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .ToList();
         var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
-        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now);
+        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? []);
         return session.Run(ordered);
     }
 
@@ -58,7 +60,7 @@ public static partial class DomainTranslator
     [GeneratedRegex(@"\brelease\s+(?<v>[0-9][0-9A-Za-z.\-+_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseVersion();
 
-    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf)
+    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf, List<ReleaseProvenance> provenance)
     {
         private readonly Dictionary<string, DomainEvent> _events = new(StringComparer.Ordinal);
         private readonly List<string> _order = [];
@@ -94,6 +96,7 @@ public static partial class DomainTranslator
             AddPromotions();
             var episodes = AddHealthEpisodes([.. deferred.Where(d => d.Rule.Id == TranslationRules.HealthIncident).Select(d => (d.Index, d.Input, d.System))]);
             AddRollouts(episodes);
+            AddDeliveries();
             AddDecidingSteps();
 
             var events = _order.Select(id => _events[id]).OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
@@ -105,7 +108,7 @@ public static partial class DomainTranslator
         {
             rule = null;
             var fact = input.Fact;
-            if (input.Route.Scope == FactScope.Platform || (fact.Source == EventSourceKind.Azure && registry.IsTwinPipeline(fact.PipelineId)))
+            if (input.Route.Scope == FactScope.Platform || IsTwinAzureFact(input))
             {
                 Dispose(index, fact, TranslationOutcome.Ignored, TranslationRules.PlatformOwnRuleId, "The twin's own repository, pipeline or resources (ADR-002)", null);
                 return null;
@@ -486,8 +489,9 @@ public static partial class DomainTranslator
         private void ExplainInfrastructure(int index, TranslationInput input, PlatformDefinition system, TranslationRule rule, List<DeploymentWindow> deployments)
         {
             var fact = input.Fact;
-            var stage = Stage(fact.StageName, system);
-            var pipelineId = Declares(system, fact.PipelineId) ? fact.PipelineId : null;
+            var owner = AzureOwner(input, system);
+            var stage = Stage(owner.Stage, system);
+            var pipelineId = Declares(system, owner.PipelineId) ? owner.PipelineId : null;
             var match = deployments
                 .Where(d => d.SystemId == system.SystemSlug
                     && d.Stage is not null && string.Equals(d.Stage, stage, StringComparison.OrdinalIgnoreCase)
@@ -514,11 +518,15 @@ public static partial class DomainTranslator
         {
             var fact = input.Fact;
             var logical = $"unrecognized:{fact.IdempotencyKey}";
-            var stage = string.IsNullOrWhiteSpace(fact.StageName) ? null : Stage(fact.StageName, system);
+            var owner = fact.Source == EventSourceKind.Azure ? AzureOwner(input, system) : new AzureResourceOwner(fact.PipelineId ?? "", fact.DeployableName, fact.StageName);
+            var stage = string.IsNullOrWhiteSpace(owner.Stage) ? null : Stage(owner.Stage, system);
             var subject = input.Keys.ResourceId is { } id ? AfterLast(id, '/') : fact.SubjectId;
+            var deployable = fact.Source == EventSourceKind.Azure && Declares(system, owner.PipelineId) ? Named(system, owner.PipelineId, owner.Deployable) : default;
             var ev = Base(input, system, ruleId, DomainEventTypes.UnrecognizedInfrastructureChange, logical) with
             {
                 Title = $"Unrecognized infrastructure change: {subject} ({fact.Predicate}) by {fact.Actor ?? "unknown"}",
+                PipelineId = deployable.PipelineId,
+                Deployable = deployable.Name,
                 Stage = stage,
                 StepName = subject,
                 Outcome = reason
@@ -674,7 +682,7 @@ public static partial class DomainTranslator
                 ? fact.PipelineId
                 : null;
             var pipelineId = resolved
-                ?? OctopusProjects(system).FirstOrDefault(k => NamesProject(fact.Summary, k.Project)).PipelineId
+                ?? OctopusProjects(system).FirstOrDefault(k => PlatformDefinition.NamesToken(fact.Summary, k.Project)).PipelineId
                 ?? (Declares(system, fact.PipelineId) ? fact.PipelineId : null);
             return Named(system, pipelineId, fact.DeployableName);
         }
@@ -687,21 +695,36 @@ public static partial class DomainTranslator
                 .OrderByDescending(x => x.Item1.Length)
                 .ThenBy(x => x.Item1, StringComparer.Ordinal);
 
-        /// <summary>The slug appears as a whole token: "cmdemo1-ui" does not match "cmdemo1-ui-runtime" or "xcmdemo1-ui".</summary>
-        private static bool NamesProject(string text, string slug)
+        /// <summary>
+        /// Who an Azure fact's resource belongs to, re-resolved from its step-1 keys through the system's rules (ADR-050), so rows
+        /// journaled before a rule change are judged by today's rules. A revision fact (no resource id) resolves its pipeline from the
+        /// Container App name and keeps the stage step 1 read from the resource's tags. Without either, the stored row values stand.
+        /// </summary>
+        private static AzureResourceOwner AzureOwner(TranslationInput input, PlatformDefinition system)
         {
-            for (var at = text.IndexOf(slug, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(slug, at + 1, StringComparison.OrdinalIgnoreCase))
+            var fact = input.Fact;
+            if (input.Keys.ResourceId is { } resourceId)
             {
-                var end = at + slug.Length;
-                if ((at == 0 || !IsSlugChar(text[at - 1])) && (end == text.Length || !IsSlugChar(text[end])))
-                {
-                    return true;
-                }
+                return system.ResolveAzureResource(AfterLast(resourceId.TrimEnd('/'), '/'), input.Keys.ResourceGroup);
             }
-            return false;
+            if (fact.SubjectType == "containerAppRevision" && fact.SubjectId.Split('/')[0] is { Length: > 0 } app)
+            {
+                return system.ResolveAzureResource(app, input.Keys.ResourceGroup) with { Stage = fact.StageName };
+            }
+            return new AzureResourceOwner(fact.PipelineId ?? string.Empty, fact.DeployableName, fact.StageName);
         }
 
-        private static bool IsSlugChar(char c) => char.IsLetterOrDigit(c) || c is '-' or '_';
+        private bool IsTwinAzureFact(TranslationInput input)
+        {
+            if (input.Fact.Source != EventSourceKind.Azure)
+            {
+                return false;
+            }
+            var system = input.Route.Scope == FactScope.System ? registry.Find(input.Route.SystemId) : null;
+            return system is null
+                ? registry.IsTwinPipeline(input.Fact.PipelineId)
+                : registry.IsTwinPipeline(AzureOwner(input, system).PipelineId);
+        }
 
         private static Deployable Named(PlatformDefinition system, string? pipelineId, string? fallback)
         {

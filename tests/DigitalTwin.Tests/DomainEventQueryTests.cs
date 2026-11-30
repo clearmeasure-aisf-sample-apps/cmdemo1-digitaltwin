@@ -7,6 +7,7 @@ using DigitalTwin.Application.Services;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
+using DigitalTwin.Core.ReleaseAndDelivery;
 using DigitalTwin.Core.Systems;
 using DigitalTwin.Core.Translation;
 using DigitalTwin.Persistence;
@@ -90,6 +91,37 @@ public sealed class DomainEventQueryServiceTests : IAsyncLifetime, IAsyncDisposa
         var change = Assert.Single(unrecognized.Changes);
         Assert.Contains("stcmdemo1tdd", change.Title, StringComparison.Ordinal);
         Assert.Equal(1, unrecognized.UnclaimedFactCount);
+    }
+
+    [Fact]
+    public async Task AProdRolloutWhoseReleaseNamesItsCommitIsADelivery()
+    {
+        Assert.Empty((await _domain.QueryAsync(null, null, null, null, DomainEventTypes.ChangeDelivered, 10, CancellationToken.None)).Events);
+
+        await _store.UpsertReleasesAsync(
+        [
+            new ReleaseSnapshot { ReleaseId = "Releases-166", ProjectSlug = "cmdemo1-ui", PipelineId = "app-ui", DeployableName = "ui", Version = "1.0.166", GitCommitSha = "7222d407c4ab", CreatedAt = Now.AddHours(-3) },
+            new ReleaseSnapshot { ReleaseId = "Releases-167", ProjectSlug = "cmdemo1-ui", PipelineId = "app-ui", DeployableName = "ui", Version = "1.0.167", GitCommitSha = null, CreatedAt = Now.AddHours(-1) }
+        ], CancellationToken.None);
+        var domain = new DomainEventQueryService(_store, new SystemRouter(new SystemRegistry([PlatformDefinition.Cmdemo1()])), new ManualClock(Now));
+
+        var delivered = Assert.Single((await domain.QueryAsync(null, "cmdemo1", null, null, DomainEventTypes.ChangeDelivered, 10, CancellationToken.None)).Events);
+        Assert.Equal(("1.0.166", "7222d407c4ab", "prod"), (delivered.Version, delivered.Commit, delivered.Stage));
+        Assert.Equal("Work Orders UI 1.0.166 (7222d40) delivered to Prod", delivered.Title);
+    }
+
+    [Fact]
+    public void ProvenanceSkipsReleasesWithoutACommitOrWithAPipelineSeveralSystemsDeclare()
+    {
+        var registry = SystemFixtures.TwoSystems();
+        var provenance = DomainEventQueryService.Provenance(
+        [
+            new ReleaseSnapshot { PipelineId = "app-ui", Version = "1.0.1", GitCommitSha = "abc" },
+            new ReleaseSnapshot { PipelineId = "app-ui", Version = "1.0.2", GitCommitSha = "" },
+            new ReleaseSnapshot { PipelineId = "twin-observer", Version = "1.0.3", GitCommitSha = "def" },
+            new ReleaseSnapshot { PipelineId = "storefront", Version = "2.0.0", GitCommitSha = "fed" }
+        ], registry);
+        Assert.Equal([new ReleaseProvenance("cmdemo1", "app-ui", "1.0.1", "abc"), new ReleaseProvenance("contoso", "storefront", "2.0.0", "fed")], provenance);
     }
 
     [Fact]
