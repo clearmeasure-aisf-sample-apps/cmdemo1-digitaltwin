@@ -101,17 +101,28 @@ public sealed partial class SystemRouter(SystemRegistry registry)
             : FactRoute.ForSystem(system.SystemSlug, null, fact.PipelineId, locator);
     }
 
-    /// <summary>Facts that name no repository, space or Azure scope (probes, the twin's own findings) route by a single-owner pipeline id.</summary>
+    /// <summary>Facts that name no repository, space or Azure scope (probes, the twin's own findings) route by a single-owner pipeline id;
+    /// a pipeline id no system declares is unrecognized, one several systems declare is platform-level (ambiguous, never guessed).</summary>
     private FactRoute ByPipeline(ObservedEvent fact)
     {
         if (registry.IsTwinPipeline(fact.PipelineId))
         {
             return FactRoute.ForPlatform(null, fact.PipelineId, $"pipeline:{fact.PipelineId}");
         }
+        if (string.IsNullOrWhiteSpace(fact.PipelineId))
+        {
+            // Nothing names a system: the twin's own observations (e.g. reconciliation) are platform-level.
+            return FactRoute.ForPlatform(null, null, null);
+        }
         var system = registry.FindBySinglePipelineOwner(fact.PipelineId);
-        return system is null
-            ? FactRoute.ForPlatform(null, fact.PipelineId, string.IsNullOrWhiteSpace(fact.PipelineId) ? null : $"pipeline:{fact.PipelineId}")
-            : FactRoute.ForSystem(system.SystemSlug, null, fact.PipelineId, $"pipeline:{fact.PipelineId}");
+        if (system is not null)
+        {
+            return FactRoute.ForSystem(system.SystemSlug, null, fact.PipelineId, $"pipeline:{fact.PipelineId}");
+        }
+        // A pipeline no system declares is not the twin's own; a pipeline several systems declare cannot be guessed.
+        return registry.IsDeclaredPipeline(fact.PipelineId)
+            ? FactRoute.ForPlatform(null, fact.PipelineId, $"pipeline:{fact.PipelineId}")
+            : FactRoute.Unrecognized(null, $"pipeline:{fact.PipelineId}");
     }
 
     internal static bool TryParseGitHubUrl(string? url, out string org, out string? repo, out int? project)
@@ -163,7 +174,7 @@ public sealed partial class SystemRouter(SystemRegistry registry)
         }
     }
 
-    [GeneratedRegex(@"^(?<server>https?://[^/#]+)/app#/(?<space>Spaces-\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<server>https?://[^#]+?)/app#/(?<space>Spaces-\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OctopusUrl();
 
     [GeneratedRegex(@"/subscriptions/(?<sub>[0-9a-fA-F-]{36})/resourceGroups/(?<rg>[^/""\s]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

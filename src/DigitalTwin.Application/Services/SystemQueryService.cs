@@ -22,7 +22,7 @@ public sealed record SystemSummaryDto(
     int? ActiveDriftCount,
     int EventsLast24Hours);
 
-public sealed record PlatformSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<SystemSummaryDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours);
+public sealed record PlatformSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<SystemSummaryDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours, bool ScanLimitReached);
 
 /// <summary>A journal event with its route; never carries the source payload.</summary>
 public sealed record RoutedEventDto(
@@ -41,13 +41,14 @@ public sealed record RoutedEventDto(
     string? SourceUrl,
     string? Locator);
 
-public sealed record SystemEventsDto(string SystemId, DateTimeOffset Since, int Count, IReadOnlyList<RoutedEventDto> Events);
+/// <remarks><c>ScanLimitReached</c>: the journal window held more events than one scan reads, so older matches may be missing; narrow <c>since</c>.</remarks>
+public sealed record SystemEventsDto(string SystemId, DateTimeOffset Since, int Count, IReadOnlyList<RoutedEventDto> Events, bool ScanLimitReached);
 
 public sealed record SystemEventGroupDto(string SystemId, int Count, IReadOnlyList<RoutedEventDto> Events);
 
-public sealed record PlatformEventsDto(DateTimeOffset Since, IReadOnlyList<SystemEventGroupDto> Systems, IReadOnlyList<RoutedEventDto> Platform, int UnrecognizedCount);
+public sealed record PlatformEventsDto(DateTimeOffset Since, IReadOnlyList<SystemEventGroupDto> Systems, IReadOnlyList<RoutedEventDto> Platform, int UnrecognizedCount, bool ScanLimitReached);
 
-public sealed record UnrecognizedEventsDto(DateTimeOffset Since, int Count, IReadOnlyList<RoutedEventDto> Events);
+public sealed record UnrecognizedEventsDto(DateTimeOffset Since, int Count, IReadOnlyList<RoutedEventDto> Events, bool ScanLimitReached);
 
 /// <summary>
 /// Answers questions per system and across the platform by routing journal events through the <see cref="SystemRouter"/>.
@@ -90,7 +91,8 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             now,
             systems,
             recent.Count(r => r.Route.Scope == FactScope.Platform),
-            recent.Count(r => r.Route.Scope == FactScope.Unrecognized));
+            recent.Count(r => r.Route.Scope == FactScope.Unrecognized),
+            recent.Count >= MaxScan);
     }
 
     public async Task<SystemEventsDto?> GetSystemEventsAsync(string systemId, DateTimeOffset? since, string? stage, int limit, CancellationToken ct)
@@ -102,12 +104,14 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
         }
         var from = since ?? clock.GetUtcNow().AddHours(-24);
         var take = Clamp(limit);
-        var events = (await RouteAsync(from, stage, null, ScanFor(take), ct))
+        var scan = ScanFor(take);
+        var routed = await RouteAsync(from, stage, null, scan, ct);
+        var events = routed
             .Where(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase))
             .Take(take)
             .Select(ToDto)
             .ToList();
-        return new SystemEventsDto(system.SystemSlug, from, events.Count, events);
+        return new SystemEventsDto(system.SystemSlug, from, events.Count, events, routed.Count >= scan);
     }
 
     public async Task<PlatformEventsDto> GetPlatformEventsAsync(DateTimeOffset? since, string? stage, int limitPerSystem, CancellationToken ct)
@@ -123,19 +127,20 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             })
             .ToList();
         var platform = routed.Where(r => r.Route.Scope == FactScope.Platform).Take(take).Select(ToDto).ToList();
-        return new PlatformEventsDto(from, groups, platform, routed.Count(r => r.Route.Scope == FactScope.Unrecognized));
+        return new PlatformEventsDto(from, groups, platform, routed.Count(r => r.Route.Scope == FactScope.Unrecognized), routed.Count >= MaxScan);
     }
 
     public async Task<UnrecognizedEventsDto> GetUnrecognizedEventsAsync(DateTimeOffset? since, int limit, CancellationToken ct)
     {
         var from = since ?? clock.GetUtcNow().AddDays(-7);
         var take = Clamp(limit);
-        var events = (await RouteAsync(from, null, null, MaxScan, ct))
+        var routed = await RouteAsync(from, null, null, MaxScan, ct);
+        var events = routed
             .Where(r => r.Route.Scope == FactScope.Unrecognized)
             .Take(take)
             .Select(ToDto)
             .ToList();
-        return new UnrecognizedEventsDto(from, events.Count, events);
+        return new UnrecognizedEventsDto(from, events.Count, events, routed.Count >= MaxScan);
     }
 
     private async Task<List<(ObservedEvent Event, FactRoute Route)>> RouteAsync(DateTimeOffset since, string? stage, EventSourceKind? source, int scan, CancellationToken ct)

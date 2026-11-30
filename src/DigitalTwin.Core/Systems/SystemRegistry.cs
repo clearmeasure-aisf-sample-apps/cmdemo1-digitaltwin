@@ -16,6 +16,7 @@ public sealed class SystemRegistry
     private readonly Dictionary<string, PlatformDefinition> _byAzureScope;
     private readonly Dictionary<string, PlatformDefinition> _byPipeline;
     private readonly HashSet<string> _twinRepositories;
+    private readonly HashSet<string> _declaredPipelines;
     private readonly HashSet<string> _twinPipelines;
 
     public SystemRegistry(IEnumerable<PlatformDefinition> systems)
@@ -54,6 +55,8 @@ public sealed class SystemRegistry
             Systems.SelectMany(s => s.Azure.ResourceGroups.Select(rg => (AzureKey(s.Azure.SubscriptionId, rg), s))),
             "Azure subscription and resource group", errors);
 
+        _declaredPipelines = Systems.SelectMany(s => s.Pipelines.Select(p => p.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         // A pipeline id may repeat across systems (both could call one "api"); only single-owner ids route facts that carry nothing else.
         _byPipeline = Systems
             .SelectMany(s => s.Pipelines.Where(p => !p.IsTwinObserver).Select(p => (p.Id, System: s)))
@@ -91,6 +94,9 @@ public sealed class SystemRegistry
     /// <summary>The one system that declares <paramref name="pipelineId"/>, or null when none or several do.</summary>
     public PlatformDefinition? FindBySinglePipelineOwner(string? pipelineId)
         => !string.IsNullOrWhiteSpace(pipelineId) && _byPipeline.TryGetValue(pipelineId, out var system) ? system : null;
+
+    /// <summary>Whether any system declares <paramref name="pipelineId"/>.</summary>
+    public bool IsDeclaredPipeline(string? pipelineId) => !string.IsNullOrWhiteSpace(pipelineId) && _declaredPipelines.Contains(pipelineId);
 
     public bool IsTwinRepository(string org, string repository) => _twinRepositories.Contains(RepositoryKey(org, repository));
 

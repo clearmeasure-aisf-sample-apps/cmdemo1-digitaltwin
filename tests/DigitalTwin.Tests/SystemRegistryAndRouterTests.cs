@@ -133,6 +133,16 @@ public sealed class SystemRouterTests
     }
 
     [Fact]
+    public void AnOctopusInstanceUnderASubPathRoutesByItsFullBaseUrl()
+    {
+        var hosted = SystemFixtures.Contoso(octopusUrl: "https://devops.contoso.example/octopus/", spaceId: "Spaces-7");
+        var router = new SystemRouter(new SystemRegistry([PlatformDefinition.Cmdemo1(), hosted]));
+        var route = router.Route(SystemFixtures.Event(EventSourceKind.Octopus, url: "https://devops.contoso.example/octopus/app#/Spaces-7/tasks/ServerTasks-3"));
+        Assert.Equal("contoso", route.SystemId);
+        Assert.Equal("https://devops.contoso.example/octopus/Spaces-7", route.Locator);
+    }
+
+    [Fact]
     public void TheTwinsOwnOctopusProjectIsPlatformLevel()
         => Assert.Equal(FactScope.Platform, _router.Route(SystemFixtures.Event(EventSourceKind.Octopus, url: "https://clearmeasure.octopus.app/app#/Spaces-355", pipeline: "twin-observer")).Scope);
 
@@ -161,7 +171,7 @@ public sealed class SystemRouterTests
     [InlineData(EventSourceKind.Probe, "app-dashboard", FactScope.System, "cmdemo1")]
     [InlineData(EventSourceKind.Twin, "storefront", FactScope.System, "contoso")]
     [InlineData(EventSourceKind.Twin, "twin-observer", FactScope.Platform, null)]
-    [InlineData(EventSourceKind.Probe, "unknown-pipeline", FactScope.Platform, null)]
+    [InlineData(EventSourceKind.Probe, "unknown-pipeline", FactScope.Unrecognized, null)]
     [InlineData(EventSourceKind.Twin, null, FactScope.Platform, null)]
     public void FactsWithoutALocatorRouteByASingleOwnerPipeline(EventSourceKind source, string? pipeline, FactScope scope, string? systemId)
     {
