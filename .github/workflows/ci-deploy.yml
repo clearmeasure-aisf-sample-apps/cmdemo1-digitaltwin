@@ -111,33 +111,34 @@ jobs:
     needs: build-and-test
     if: github.event_name != 'pull_request' && needs.build-and-test.result == 'success'
     runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       version: ${{ steps.rc.outputs.version }}
       image: ${{ steps.rc.outputs.image }}
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - name: Azure login
-        env:
-          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-        run: bash deploy/scripts/azure-login.sh
+      # Pipeline standard step 9: the image is pushed as id-cmdemo1-acr-push through GitHub OIDC (federated credential
+      # github-release-twin, subject <repo>:environment:release), like the other cmdemo1 apps: no client secret and no
+      # ACR admin user for the push.
+      - name: Azure login (acr-push identity, OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_ACR_PUSH }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Build and push the release candidate image to ACR
         id: rc
         run: |
           set -euo pipefail
-          ACR_RG="${ACR_RESOURCE_GROUP}"
-          az acr update --name "$ACR_NAME" --resource-group "$ACR_RG" --admin-enabled true --output none
-          ACR_USER=$(az acr credential show --name "$ACR_NAME" --resource-group "$ACR_RG" --query username -o tsv)
-          ACR_PASS=$(az acr credential show --name "$ACR_NAME" --resource-group "$ACR_RG" --query 'passwords[0].value' -o tsv)
-          echo "::add-mask::$ACR_PASS"
+          az acr login --name "$ACR_NAME"
 
           VERSION="1.0.${{ github.run_number }}"
           IMAGE="${ACR_NAME}.azurecr.io/${TWIN_SYSTEM_SLUG}/digitaltwin:${VERSION}"
-          echo "$ACR_PASS" | docker login "${ACR_NAME}.azurecr.io" -u "$ACR_USER" --password-stdin
           docker build --build-arg "VERSION=${VERSION}" --tag "$IMAGE" .
           docker push "$IMAGE"
 
@@ -172,8 +173,21 @@ jobs:
     if: github.event_name != 'pull_request' && vars.TWIN_OCTOPUS_RELEASES != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # Pipeline standard step 9: Octopus through GitHub OIDC (OctopusDeploy/login, service account cmdemo1-github,
+    # OIDC identity cmdemo1-digitaltwin-release, subject <repo>:environment:release), like the other cmdemo1 apps:
+    # no stored Octopus API key for the release.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Octopus login (OIDC)
+        uses: OctopusDeploy/login@v2
+        with:
+          server: ${{ vars.OCTOPUS_URL }}
+          service_account_id: ${{ vars.OCTOPUS_SERVICE_ACCOUNT_ID }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -182,9 +196,9 @@ jobs:
 
       - name: Release through Octopus (tdd, uat, prod)
         env:
-          OCTOPUS_URL: ${{ secrets.OCTOPUS_URL }}
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
           VERSION: ${{ needs.release-candidate.outputs.version }}
+          RELEASE_NOTES: "Build ${{ github.run_number }} of ${{ github.sha }}, committed ${{ github.event.head_commit.timestamp }}"
           PACKAGE_FILE: out/cmdemo1-digitaltwin.${{ needs.release-candidate.outputs.version }}.zip
           SPACE: ${{ vars.TWIN_OCTOPUS_SPACE || 'Spaces-355' }}
           PROJECT: ${{ vars.TWIN_OCTOPUS_PROJECT || 'cmdemo1-digitaltwin' }}
