@@ -16,7 +16,8 @@ public static class SizeQuotaBackoff
     {
         for (var e = exception; e is not null; e = e.InnerException)
         {
-            if (e is SqlException sql && SqlNumbers.Contains(sql.Number))
+            // A batch can report several errors; the quota one is not always first.
+            if (e is SqlException sql && (SqlNumbers.Contains(sql.Number) || sql.Errors.Cast<SqlError>().Any(err => SqlNumbers.Contains(err.Number))))
             {
                 return true;
             }
