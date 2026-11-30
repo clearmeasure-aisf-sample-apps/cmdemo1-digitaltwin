@@ -1,4 +1,6 @@
 using DigitalTwin.Core.Ports;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DigitalTwin.Application.Intake;
@@ -104,5 +106,31 @@ public sealed class RawIntakeIndexShedder(
         var last = action == IndexSheddingAction.None ? _status?.LastAction ?? IndexSheddingAction.None : action;
         var lastFreed = action == IndexSheddingAction.Shed ? freed : _status?.FreedMb ?? 0;
         return _status = new IndexSheddingStatus(index.IndexName, present, last, FreePercent(usage), lastFreed, timeProvider.GetUtcNow(), null);
+    }
+}
+
+public static partial class RawIntakeIndexSheddingStartup
+{
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup index shedding: {Action} {Index} at {FreePercent}% free (freed {FreedMb} MB); present: {Present}; error: {Error}")]
+    private static partial void LogStatus(ILogger logger, IndexSheddingAction action, string index, double? freePercent, double freedMb, bool present, string? error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup index shedding check failed; the retention worker checks again")]
+    private static partial void LogFailed(ILogger logger, Exception ex);
+
+    /// <summary>Runs one shedding decision before the host starts. Never fails startup: the retention worker checks again.</summary>
+    public static async Task ShedOrRestoreRawIntakeIndexAsync(this IServiceProvider services, ILogger logger, CancellationToken ct = default)
+    {
+        try
+        {
+            var status = await services.GetRequiredService<RawIntakeIndexShedder>().EvaluateAsync(ct);
+            if (status.LastAction != IndexSheddingAction.None || status.LastError is not null)
+            {
+                LogStatus(logger, status.LastAction, status.Index, status.FreePercent, status.FreedMb, status.Present, status.LastError);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogFailed(logger, ex);
+        }
     }
 }

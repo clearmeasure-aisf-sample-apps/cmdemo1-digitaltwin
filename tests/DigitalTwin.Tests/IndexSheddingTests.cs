@@ -2,6 +2,8 @@ using System.Reflection;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -90,6 +92,23 @@ public sealed class IndexSheddingTests
         Assert.True(status.Present);
         Assert.Contains("boom", status.LastError);
         Assert.False(shedder.Relieving);
+    }
+
+    [Fact]
+    public async Task StartupShedsBeforeTheHostStartsAndNeverFailsStartup()
+    {
+        var index = new FakeIndex();
+        using var maintenance = new MaintenanceLock();
+        var services = new ServiceCollection()
+            .AddSingleton(new RawIntakeIndexShedder(FakeStore.Returning(() => Used(2046.5)), index, maintenance, Options.Create(new IndexSheddingOptions()), TimeProvider.System))
+            .BuildServiceProvider();
+        await services.ShedOrRestoreRawIntakeIndexAsync(NullLogger.Instance);
+        Assert.False(index.Present);
+
+        var failing = new ServiceCollection()
+            .AddSingleton(new RawIntakeIndexShedder(FakeStore.Returning(() => throw new InvalidOperationException("db down")), new FakeIndex(), maintenance, Options.Create(new IndexSheddingOptions()), TimeProvider.System))
+            .BuildServiceProvider();
+        await failing.ShedOrRestoreRawIntakeIndexAsync(NullLogger.Instance);
     }
 
     [Fact]
