@@ -18,3 +18,4 @@ artifacts/
 *.tfstate
 *.tfstate.*
 *.tfvars
+build-metrics/

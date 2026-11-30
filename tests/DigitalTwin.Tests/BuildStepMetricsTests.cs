@@ -173,6 +173,18 @@ public sealed class BuildStepMetricsTests
 
     // ---------------- Convention parser ----------------
 
+    [Fact]
+    public void TheReferencePublishersOutputParses()
+    {
+        // Verbatim output of scripts/ci/build_metrics.py (its own tests pin this format).
+        var tests = BuildMetricsConvention.TryParse("<!-- twin-build-metrics/v1 -->\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"unit-tests\",\"kind\":\"tests\",\"runId\":42,\"runAttempt\":1,\"suite\":\"unit\",\"tests\":{\"passed\":52,\"failed\":0,\"skipped\":0}}\n```\n");
+        var coverage = BuildMetricsConvention.TryParse("<!-- twin-build-metrics/v1 -->\n```json\n{\"schema\":\"twin-build-metrics/v1\",\"step\":\"coverage\",\"kind\":\"coverage\",\"runId\":42,\"runAttempt\":1,\"coverage\":{\"linePercent\":88.0,\"baselinePercent\":null}}\n```\n");
+
+        Assert.Equal(new BuildMetricsConvention.Report("unit-tests", 42, 1, new BuildStepMetrics { Kind = "tests", Suite = "unit", Tests = new TestCounts(52, 0, 0) }), tests);
+        Assert.Equal(new CoverageMeasure(88, null), coverage!.Metrics.Coverage);
+    }
+
+
     [Theory]
     [InlineData("no marker at all")]
     [InlineData(BuildMetricsConvention.Marker + " but no block")]
