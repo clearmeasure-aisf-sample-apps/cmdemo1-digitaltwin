@@ -1,0 +1,323 @@
+{
+ "Task": {
+  "Id": "ServerTasks-12391811",
+  "Name": "Deploy",
+  "Description": "Deploy cmdemo1-ui release 2.4.2909 to prod",
+  "State": "Success",
+  "QueuedTime": null,
+  "StartTime": "2026-11-30T01:20:49.167+00:00",
+  "CompletedTime": "2026-11-30T01:29:48.339+00:00",
+  "ErrorMessage": "",
+  "FinishedSuccessfully": true,
+  "SpaceId": "Spaces-355",
+  "Arguments": {
+   "DeploymentId": "Deployments-60604"
+  }
+ },
+ "ActivityLogs": [
+  {
+   "Id": "ServerTasks-12391811_CU7HVU297L",
+   "Name": "Apply compliance policies",
+   "Started": "2026-11-30T01:20:48.762+00:00",
+   "Ended": "2026-11-30T01:20:48.814+00:00",
+   "Status": "Success",
+   "Children": [],
+   "LogElements": []
+  },
+  {
+   "Id": "ServerTasks-12391811_CU7HVU297L",
+   "Name": "Deploy cmdemo1-ui release 2.4.2909 to prod",
+   "Started": "2026-11-30T01:20:49.622+00:00",
+   "Ended": "2026-11-30T01:29:48.340+00:00",
+   "Status": "Success",
+   "ShowAtSummaryLevel": true,
+   "Children": [
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/f49872432d6e47ef947f478c7cf9999f",
+     "Name": "Step 1: Sign-off",
+     "Started": "2026-11-30T01:20:49.647+00:00",
+     "Ended": "2026-11-30T01:20:49.975+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/f49872432d6e47ef947f478c7cf9999f/61ed03155e204f4eb9cd6b6e64f6b468",
+       "Name": "Octopus Server",
+       "Started": "2026-11-30T01:20:49.647+00:00",
+       "Ended": "2026-11-30T01:20:49.974+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee",
+     "Name": "Acquire packages",
+     "Started": "2026-11-30T01:21:08.542+00:00",
+     "Ended": "2026-11-30T01:21:15.203+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140",
+       "Name": "DynamicWorker 26-11-28-0731-sexdn",
+       "Started": "2026-11-30T01:21:09.097+00:00",
+       "Ended": "2026-11-30T01:21:15.202+00:00",
+       "Status": "Success",
+       "Children": [
+        {
+         "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140/84dbd4e54527418d8fa57b105e4fee75",
+         "Name": "Clean packages",
+         "Started": "2026-11-30T01:21:09.226+00:00",
+         "Ended": "2026-11-30T01:21:10.923+00:00",
+         "Status": "Success",
+         "Children": [],
+         "LogElements": []
+        },
+        {
+         "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140/81b9fe9de04d4128bfabc13de4cd91fd",
+         "Name": "Acquiring package octopusdeploy/worker-tools v6.6.5-ubuntu.24.04",
+         "Started": "2026-11-30T01:21:11.353+00:00",
+         "Ended": "2026-11-30T01:21:15.108+00:00",
+         "Status": "Success",
+         "Children": [
+          {
+           "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140/81b9fe9de04d4128bfabc13de4cd91fd/3dde8e5548cc4c7e8b917a69adbcd475",
+           "Name": "Download package octopusdeploy/worker-tools v6.6.5-ubuntu.24.04 directly from Docker Registry v2 'docker-hub' at https://index.docker.io",
+           "Started": "2026-11-30T01:21:11.542+00:00",
+           "Ended": "2026-11-30T01:21:14.938+00:00",
+           "Status": "Success",
+           "Children": [],
+           "LogElements": []
+          }
+         ],
+         "LogElements": []
+        },
+        {
+         "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140/b089457915af40e9bc2bf543aadc2d24",
+         "Name": "Acquiring package ChurchBulletin.Database v2.4.2909",
+         "Started": "2026-11-30T01:21:11.358+00:00",
+         "Ended": "2026-11-30T01:21:12.221+00:00",
+         "Status": "Success",
+         "Children": [],
+         "LogElements": []
+        },
+        {
+         "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/a51803202fa0456aa834884029455140/0bb2f0aec8da4026839aadbf470541c1",
+         "Name": "Acquiring package ChurchBulletin.AcceptanceTests v2.4.2909",
+         "Started": "2026-11-30T01:21:11.362+00:00",
+         "Ended": "2026-11-30T01:21:12.277+00:00",
+         "Status": "Success",
+         "Children": [],
+         "LogElements": []
+        }
+       ],
+       "LogElements": []
+      },
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/20d2e7265e56449abd4a47eb3d8350ee/15bc3a41ec2c4530bb4e3facc9b9b851",
+       "Name": "Download dependencies to Octopus Server cache",
+       "Started": "2026-11-30T01:21:11.137+00:00",
+       "Ended": "2026-11-30T01:21:11.160+00:00",
+       "Status": "Success",
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/f3042b97a94e410b8560b7e607ad39f6",
+     "Name": "Step 2: Record restore point",
+     "Started": "2026-11-30T01:21:15.220+00:00",
+     "Ended": "2026-11-30T01:22:08.687+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/f3042b97a94e410b8560b7e607ad39f6/c8764567e8334b63937d29fa3fe496df",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:21:15.220+00:00",
+       "Ended": "2026-11-30T01:22:08.687+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/76697ac2828245928d9ed73060a062ff",
+     "Name": "Step 3: Pin version",
+     "Started": "2026-11-30T01:22:08.688+00:00",
+     "Ended": "2026-11-30T01:22:27.443+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/76697ac2828245928d9ed73060a062ff/e505c29c5ccb44b08928d61bd89889e4",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:22:08.688+00:00",
+       "Ended": "2026-11-30T01:22:27.442+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/a597fdf7968147538ef81b358cff0acc",
+     "Name": "Step 4: Migrate database",
+     "Started": "2026-11-30T01:22:27.522+00:00",
+     "Ended": "2026-11-30T01:23:45.019+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/a597fdf7968147538ef81b358cff0acc/7d6e898fa5ab4b7aae49a608609bbe83",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:22:27.522+00:00",
+       "Ended": "2026-11-30T01:23:45.019+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/b0713697fc094a28830e4c41a234b06d",
+     "Name": "Step 6: Seed demo employees",
+     "Started": "2026-11-30T01:23:45.044+00:00",
+     "Ended": "2026-11-30T01:25:00.080+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/b0713697fc094a28830e4c41a234b06d/228de4834f724a478104a1478e8cf99e",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:23:45.044+00:00",
+       "Ended": "2026-11-30T01:25:00.080+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/56b6d2a9d9ae482783164354fb6d68eb",
+     "Name": "Step 7: Record database schema",
+     "Started": "2026-11-30T01:25:00.093+00:00",
+     "Ended": "2026-11-30T01:26:14.573+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/56b6d2a9d9ae482783164354fb6d68eb/9cebd5a159064037ae7f23fd59d43f62",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:25:00.093+00:00",
+       "Ended": "2026-11-30T01:26:14.572+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/f52859cf6e17431887edee0fce094918",
+     "Name": "Step 8: Update deployable",
+     "Started": "2026-11-30T01:26:14.584+00:00",
+     "Ended": "2026-11-30T01:29:01.090+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/f52859cf6e17431887edee0fce094918/ab9436f83a0647178cf196bf6501fd7b",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:26:14.584+00:00",
+       "Ended": "2026-11-30T01:29:01.089+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/4f65b66a28c14f73b4a9e9c8f7f9fa9c",
+     "Name": "Step 9: Verify deployable",
+     "Started": "2026-11-30T01:29:01.102+00:00",
+     "Ended": "2026-11-30T01:29:46.811+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [
+      {
+       "Id": "ServerTasks-12391811_CU7HVU297L/4f65b66a28c14f73b4a9e9c8f7f9fa9c/b66b7379b6f24400aa5d7b1321cb3a62",
+       "Name": "Worker",
+       "Started": "2026-11-30T01:29:01.102+00:00",
+       "Ended": "2026-11-30T01:29:46.810+00:00",
+       "Status": "Success",
+       "ShowAtSummaryLevel": true,
+       "Children": [],
+       "LogElements": []
+      }
+     ],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/9ce47876035b4f7a99b5341f660c43f0",
+     "Name": "Step 13: Revert deployable",
+     "Started": "2026-11-30T01:29:46.811+00:00",
+     "Ended": null,
+     "Status": "Skipped",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/057561145dd24ff0959a68b6c556e7ac",
+     "Name": "Step 14: Verify revert",
+     "Started": "2026-11-30T01:29:46.811+00:00",
+     "Ended": null,
+     "Status": "Skipped",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/7e24633b7a3942469497be5320be7205",
+     "Name": "Step 15: Revert pin",
+     "Started": "2026-11-30T01:29:46.811+00:00",
+     "Ended": null,
+     "Status": "Skipped",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    },
+    {
+     "Id": "ServerTasks-12391811_CU7HVU297L/6b9c378b2f5c4662a2653bd3fa49e029",
+     "Name": "Release packages",
+     "Started": "2026-11-30T01:29:46.821+00:00",
+     "Ended": "2026-11-30T01:29:46.822+00:00",
+     "Status": "Success",
+     "ShowAtSummaryLevel": true,
+     "Children": [],
+     "LogElements": []
+    }
+   ],
+   "LogElements": []
+  }
+ ]
+}

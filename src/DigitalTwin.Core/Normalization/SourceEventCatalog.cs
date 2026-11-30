@@ -6,6 +6,9 @@ public enum SourceSystem
     Octopus,
     AzureEventGrid,
     AzureResourceGraph,
+
+    /// <summary>Octopus task details read by the poll (#82): deployment steps, which the subscription does not deliver.</summary>
+    OctopusTaskDetails,
     Twin
 }
 
@@ -151,6 +154,8 @@ public static class SourceEventCatalog
         new(SourceSystem.AzureResourceGraph, "resourcechanges", "Update", null, "twin.azure.resource.update", "ResourceChanged", RuntimeAndPlatform),
         new(SourceSystem.AzureResourceGraph, "resourcechanges", "Delete", null, "twin.azure.resource.delete", "ResourceDeleted", RuntimeAndPlatform),
         new(SourceSystem.AzureResourceGraph, "Container App revision poll", null, null, "twin.azure.revision.changed", "WorkloadRevisionChanged", RuntimeAndPlatform),
+
+        new(SourceSystem.OctopusTaskDetails, "task details poll", null, null, OctopusTaskDetailsParser.StepFinishedType, "DeploymentStepFinished", ReleaseAndDelivery),
 
         new(SourceSystem.Twin, "drift evaluation", null, null, "twin.drift.detected", "DriftDetected", ReliabilityAndDrift),
         new(SourceSystem.Twin, "poller observation", null, null, "twin.state.observed", "StateObserved", Observation)

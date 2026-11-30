@@ -26,6 +26,15 @@ public sealed partial class OctopusSyncService(
 {
     private static string TwinSubscriptionName => PlatformCatalog.TwinServiceName;
 
+    /// <summary>Tasks whose step details were already read by this process (bounded; the journal dedupes after a restart).</summary>
+    private const int StepsReadCapacity = 2000;
+    private readonly HashSet<string> _stepsRead = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _stepsReadOrder = new();
+    private readonly Lock _stepsLock = new();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Octopus task details for {TaskId} could not be read; its steps are retried next poll")]
+    private partial void LogStepDetailsUnavailable(string taskId, Exception? ex);
+
     [GeneratedRegex(@"\b(?<sha>[0-9a-f]{40})\b", RegexOptions.Compiled)]
     private static partial Regex CommitShaRegex();
 
@@ -188,6 +197,8 @@ public sealed partial class OctopusSyncService(
 
             // Deployments
             var deliverySnapshots = new List<DeliveryExecutionSnapshot>();
+            var stepCandidates = new List<(OctopusDeploymentContext Context, DateTimeOffset FinishedAt)>();
+            var stepLookback = TimeSpan.FromHours(Math.Max(0, options.Value.StepDetailsLookbackHours));
             using (var dDoc = JsonDocument.Parse(deploymentsJson))
             {
                 foreach (var d in dDoc.RootElement.GetProperty("Items").EnumerateArray())
@@ -210,6 +221,11 @@ public sealed partial class OctopusSyncService(
                     var hasPending = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("HasPendingInterruptions", out var hp) && hp.ValueKind == JsonValueKind.True;
                     DateTimeOffset? startedAt = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("StartTime", out var st) && st.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(st.GetString(), out var sdt) ? sdt.ToUniversalTime() : null;
                     DateTimeOffset? finishedAt = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("CompletedTime", out var ft) && ft.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(ft.GetString(), out var fdt) ? fdt.ToUniversalTime() : null;
+
+                    if (finishedAt is { } done && taskState is "Success" or "Failed" or "Canceled" or "TimedOut" && done >= now - stepLookback)
+                    {
+                        stepCandidates.Add((new OctopusDeploymentContext(taskId, depId, releaseId, projSlug, stageName, rel?.Version, baseUri, space), done));
+                    }
 
                     interruptionByTask.TryGetValue(taskId, out var intrs);
                     var pendingHold = intrs?.FirstOrDefault(x => x.TryGetProperty("IsPending", out var ip) && ip.ValueKind == JsonValueKind.True);
@@ -440,6 +456,7 @@ public sealed partial class OctopusSyncService(
                     normalizedEvents.Add(normalized);
                 }
             }
+            normalizedEvents.AddRange(await ReadDeploymentStepsAsync(client, space, stepCandidates, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, now, ct));
             var ingested = await intake.PublishAsync(normalizedEvents, EventSourceKind.Octopus, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
 
             cursor.LastSuccessAt = timeProvider.GetUtcNow();
@@ -585,6 +602,64 @@ public sealed partial class OctopusSyncService(
         client.BaseAddress = new Uri(options.Value.Url.TrimEnd('/'));
         client.DefaultRequestHeaders.Add("X-Octopus-ApiKey", options.Value.ApiKey);
         return client;
+    }
+
+    /// <summary>
+    /// Step facts for recently finished deployments (#82): newest first, at most <see cref="OctopusOptions.StepDetailsMaxTasksPerPoll"/>
+    /// task details per poll, each read optional. Log text is never requested (<c>tail=0</c>).
+    /// </summary>
+    private async Task<List<ObservedEvent>> ReadDeploymentStepsAsync(
+        HttpClient client,
+        string space,
+        List<(OctopusDeploymentContext Context, DateTimeOffset FinishedAt)> candidates,
+        IngestionChannel channel,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        List<OctopusDeploymentContext> due;
+        lock (_stepsLock)
+        {
+            due = [.. candidates
+                .Where(c => !_stepsRead.Contains(c.Context.TaskId))
+                .OrderByDescending(c => c.FinishedAt)
+                .Take(Math.Max(0, options.Value.StepDetailsMaxTasksPerPoll))
+                .Select(c => c.Context)];
+        }
+        var facts = new List<ObservedEvent>();
+        foreach (var context in due)
+        {
+            try
+            {
+                var json = await GetOptionalAsync(client, $"/api/{space}/tasks/{context.TaskId}/details?verbose=false&tail=0", ct);
+                if (json is null)
+                {
+                    LogStepDetailsUnavailable(context.TaskId, null);
+                    continue;
+                }
+                facts.AddRange(OctopusTaskDetailsParser.Parse(json, context, channel, now));
+                MarkStepsRead(context.TaskId);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                LogStepDetailsUnavailable(context.TaskId, ex);
+            }
+        }
+        return facts;
+    }
+
+    private void MarkStepsRead(string taskId)
+    {
+        lock (_stepsLock)
+        {
+            if (_stepsRead.Add(taskId))
+            {
+                _stepsReadOrder.Enqueue(taskId);
+                while (_stepsReadOrder.Count > StepsReadCapacity)
+                {
+                    _stepsRead.Remove(_stepsReadOrder.Dequeue());
+                }
+            }
+        }
     }
 
     private static async Task<string> GetRequiredAsync(HttpClient client, string path, CancellationToken ct)

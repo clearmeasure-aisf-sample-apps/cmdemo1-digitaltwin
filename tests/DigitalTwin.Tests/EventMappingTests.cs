@@ -40,6 +40,10 @@ public sealed class EventMappingTests
                 "change-1", "/subscriptions/x/resourceGroups/rg-cmdemo1-nonprod/providers/Microsoft.App/containerApps/ca-cmdemo1-tdd-ui",
                 "microsoft.app/containerapps", row.Action, row.Action, "someone", At, At, "{}").EventType,
             SourceSystem.AzureResourceGraph => row.TwinEventType,
+            SourceSystem.OctopusTaskDetails => OctopusTaskDetailsParser.Parse(
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "octopus", "details-ui-prod-success.json")),
+                new OctopusDeploymentContext("ServerTasks-1", "Deployments-1", "Releases-1", "cmdemo1-ui", "prod", "1.0.0", "https://octopus.example", "Spaces-1"),
+                Core.Observation.IngestionChannel.Poll, At)[0].EventType,
             SourceSystem.Twin => row.TwinEventType,
             _ => throw new ArgumentOutOfRangeException(nameof(row), row.Source, "Unknown source")
         };
@@ -177,11 +181,11 @@ public sealed class EventMappingTests
         }
         Line();
 
-        Line("### Azure (Event Grid resource-group events, Resource Graph changes) and twin-internal events");
+        Line("### Azure (Event Grid resource-group events, Resource Graph changes), Octopus task details and twin-internal events");
         Line();
         Line("| Source | Source event | Twin event type | Domain event | Bounded context |");
         Line("|---|---|---|---|---|");
-        foreach (var r in rows.Where(r => r.Source is SourceSystem.AzureEventGrid or SourceSystem.AzureResourceGraph or SourceSystem.Twin))
+        foreach (var r in rows.Where(r => r.Source is SourceSystem.AzureEventGrid or SourceSystem.AzureResourceGraph or SourceSystem.OctopusTaskDetails or SourceSystem.Twin))
         {
             var source = r.Action is null ? Code(r.SourceEvent) : $"{Code(r.SourceEvent)} `changeType = {r.Action}`";
             Line($"| {r.Source} | {source} | {Code(r.TwinEventType)} | {r.DomainEvent} | {r.BoundedContext} |");

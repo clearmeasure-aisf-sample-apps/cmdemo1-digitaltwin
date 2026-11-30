@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";
@@ -44,6 +44,7 @@ public static class TranslationRules
     public const string DeploymentSucceeded = "deployment.succeeded";
     public const string DeploymentFailed = "deployment.failed";
     public const string DeploymentCanceled = "deployment.canceled";
+    public const string DeploymentStep = "deployment.step";
     public const string SignOffWaiting = "signoff.waiting";
     public const string SignOffAnswered = "signoff.answered";
     public const string ReleasePromoted = "release.promoted";
@@ -84,6 +85,7 @@ public static class TranslationRules
         T(DeploymentFailed, "twin.octopus.interruption.guidedFailure", "Guided failure raised: the deployment failed"),
         T(DeploymentCanceled, "twin.octopus.deployment.canceled", "Deployment canceled"),
         T(DeploymentCanceled, "twin.octopus.task.canceled", "Deployment task canceled"),
+        T(DeploymentStep, "twin.octopus.step.finished", "Deployment step finished (Octopus task details): its outcome and duration; a sign-off step is the same event as the interruption answer"),
         T(SignOffWaiting, "twin.octopus.interruption.manual", "Manual intervention raised: the deployment's sign-off gate step is waiting"),
         T(SignOffAnswered, "twin.octopus.interruption.submitted", "Manual intervention answered: the sign-off gate step completed"),
 
