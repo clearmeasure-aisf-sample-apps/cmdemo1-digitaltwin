@@ -7,13 +7,19 @@ using DigitalTwin.Core.ReliabilityAndDrift;
 
 namespace DigitalTwin.Application.Services;
 
+/// <summary>Evaluates desired-vs-observed drift; what connectors run after each poll.</summary>
+public interface IDriftReconciliation
+{
+    Task<IReadOnlyList<DriftFinding>> EvaluateAsync(CancellationToken ct);
+}
+
 /// <summary>Evaluates desired-vs-observed drift and publishes newly opened findings through the intake.</summary>
 public sealed class DriftReconciliationService(
     ITwinStore store,
     ObservedEventIntake intake,
     StateObservationPublisher state,
     IRealtimeEventPublisher realtime,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider) : IDriftReconciliation
 {
     public async Task<IReadOnlyList<DriftFinding>> EvaluateAsync(CancellationToken ct)
     {

@@ -371,7 +371,18 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-off**: per-system queries scan the journal with a bounded over-fetch (at most 5,000 rows) and filter after routing, so a very quiet system next to a very busy one can return fewer rows than asked for in a long window. Answers say so with `scanLimitReached`. The persisted system id removes that limit.
 - **Next**: `PlatformCatalog` (the process-wide single system) is replaced by per-system context passed explicitly once the normalizers become per-instance connectors (#78). The dashboard then gets its platform and per-system views.
 
-## ADR-038: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
+## ADR-038: Event Sources Are Connector Instances Run by One Host
+
+- **Context**: each event source (GitHub, Octopus, Azure, health probes) was a hand-wired single instance polled by private loops in `TwinPollingHostedService`. Mirroring many systems (#76) means many instances of each kind (for example, one Octopus connector per instance + space), and one broken instance must never stop the others (#78).
+- **Decision**:
+  - **Contract (Core, BCL only):** `ITwinConnector` has a `ConnectorDescriptor` (instance id, kind, system, scope; never a secret), named `Schedules`, `PollAsync` and `BackfillAsync`. A poll returns `ConnectorPollResult`, whose `ShapeMayHaveChanged` flag feeds pipeline-shape discovery (#80). `ConnectorKind.Aws` is reserved; #81 is parked.
+  - **Host:** `ConnectorHost` runs every schedule on its own timer, isolates each run, and keeps health per instance: Pending, Healthy or Unhealthy, with last attempt, last success, lag, consecutive failures, last error and last shape signal. Health is shown by `GET /api/connectors` and MCP `get_connector_health`. Backfill runs every connector in parallel through the same isolation. Probes run after the sources, as before.
+  - **Slice 1 keeps behaviour identical:** the four cmdemo1 instances (`github:cmdemo1`, `octopus:cmdemo1`, `azure:cmdemo1`, `probes:cmdemo1`) wrap the existing sync services unchanged. Facts, idempotency keys, intervals and floors, GitHub backoff and the deferred full backfill, drift after every poll, and the backfill report and its notes all stay the same. Two small differences:
+    - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
+    - A failing poll is now recorded as connector health as well as logged.
+- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
+
+## ADR-039: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
 
 - **Context**: on Nov 29 the Basic-tier database reached 2,046.5 of 2,048 MB (raw intake 1,219 MB, journal 767 MB). At the quota even deletes fail (row versions and ghost records need pages), so retention could not prune, webhook capture returned 503, and every startup recreated `ix_raw_intake_received` if it was missing.
 - **Decision**:
