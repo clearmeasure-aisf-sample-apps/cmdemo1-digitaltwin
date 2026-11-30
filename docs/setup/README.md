@@ -59,7 +59,7 @@ export TWIN_API_KEY=local-key WEBHOOK_SECRET=local-secret Twin__EnableBackground
 export Twin__Platform__File=$PWD/docs/platforms/contoso.platform.json   # absolute: dotnet run starts in the project folder
 dotnet run --project src/DigitalTwin.Api
 curl -s http://localhost:5000/health                                         # service: contoso-digitaltwin
-curl -s -H 'X-Twin-Key: local-key' http://localhost:5000/api/twin/summary | jq '{platformName, systemSlug, stages: [.stages[].stage.name]}'
+curl -s -H 'X-Twin-Key: $TWIN_API_KEY' http://localhost:5000/api/twin/summary | jq '{platformName, systemSlug, stages: [.stages[].stage.name]}'
 ```
 
 `AnotherPlatformTests` does the same in CI: it boots the twin on the Contoso definition and checks that a release delivered to dev and then prod becomes a delivered change chain.

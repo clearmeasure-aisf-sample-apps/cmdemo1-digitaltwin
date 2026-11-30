@@ -18,3 +18,6 @@ artifacts/
 *.tfstate
 *.tfstate.*
 *.tfvars
+
+# .NET SDK the Qodana bootstrap installs (qodana.yaml)
+.dotnet/
