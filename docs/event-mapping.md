@@ -80,6 +80,7 @@ Every documented GitHub event and action and every Octopus category now has a ca
 | `check_run` | `rerequested` | `dev.cdevents.build.rerequested` | CheckRunRerequested | Build & Artifact |
 | `check_run` | `requested_action` | `dev.cdevents.build.requested_action` | CheckRunActionRequested | Build & Artifact |
 | `check_run` | `completed` | `dev.cdevents.build.finished` | BuildFinished | Build & Artifact |
+| `check_run` | `created`, `completed` when `check_run.status = completed; check_run.output.summary carries a twin-build-metrics/v1 block (docs/build-step-metrics.md)` | `twin.build.metrics.reported` | BuildStepMetricsReported | Build & Artifact |
 | `check_suite` | `requested` | `dev.cdevents.build.requested` | CheckSuiteRequested | Build & Artifact |
 | `check_suite` | `rerequested` | `dev.cdevents.build.rerequested` | CheckSuiteRerequested | Build & Artifact |
 | `check_suite` | `completed` | `dev.cdevents.build.finished` | BuildFinished | Build & Artifact |
