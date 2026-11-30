@@ -1,9 +1,9 @@
 output "project_id" {
-  value = octopusdeploy_project.twin.id
+  value = local.project_id
 }
 
 output "project_url" {
-  value = "${var.octopus_url}/app#/${var.space_id}/projects/${octopusdeploy_project.twin.slug}"
+  value = "${var.octopus_url}/app#/${var.space_id}/projects/${var.project_name}"
 }
 
 output "lifecycle_id" {

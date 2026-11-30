@@ -24,36 +24,46 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
-    public void EveryOctopusStepRunsAPackagedScriptAndReadsOnlyDefinedVariables()
+    public void TheOctopusProcessBelongsToTheSystemAndTheVariablesItReadsStayHere()
     {
+        // Pipeline standard step 10: cmdemo1-system octopus/twin.tf owns the project and its process (steps in its
+        // octopus/twin/*.sh); this module forgets them without deleting anything and keeps the project's variables.
         var root = RepoRoot();
         var terraform = Path.Combine(root, "deploy", "octopus", "terraform");
         var main = File.ReadAllText(Path.Combine(terraform, "main.tf"));
         var process = File.ReadAllText(Path.Combine(terraform, "process.tf"));
-        var packager = File.ReadAllText(Path.Combine(root, "deploy", "scripts", "package-twin.sh"));
 
-        var defined = QuotedKey().Matches(main).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
-        var stepFiles = StepFile().Matches(process).Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal(["deploy.sh", "preflight.sh", "register-hooks.sh", "verify.sh"], stepFiles.Order(StringComparer.Ordinal));
-
-        foreach (var step in stepFiles)
+        Assert.DoesNotContain("resource \"octopusdeploy_project\"", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("resource \"octopusdeploy_process", process, StringComparison.Ordinal);
+        foreach (var forgotten in new[] { "octopusdeploy_process.twin", "octopusdeploy_process_step.twin", "octopusdeploy_process_steps_order.twin" })
         {
-            var body = File.ReadAllText(Path.Combine(terraform, "steps", step));
-            foreach (var variable in OctopusVariable().Matches(body).Select(m => m.Groups[1].Value))
-            {
-                Assert.True(variable.StartsWith("Octopus.", StringComparison.Ordinal) || defined.Contains(variable), $"{step} reads {variable}, which main.tf does not define");
-            }
+            Assert.Matches($"removed \\{{\\s*from = {Regex.Escape(forgotten)}\\s*lifecycle \\{{\\s*destroy = false", process);
+        }
+        Assert.Matches("removed \\{\\s*from = octopusdeploy_project\\.twin\\s*lifecycle \\{\\s*destroy = false", main);
+        Assert.False(Directory.Exists(Path.Combine(terraform, "steps")), "the step scripts live in cmdemo1-system octopus/twin/");
 
-            foreach (var script in PackagedScript().Matches(body).Select(m => m.Groups[1].Value))
-            {
-                Assert.True(File.Exists(Path.Combine(root, script)), $"{step} runs {script}, which is not in the repository");
-                var folder = Path.GetDirectoryName(script)!.Replace('\\', '/');
-                Assert.True(packager.Contains(folder == "scripts" ? "scripts/register-hooks.sh" : "deploy/scripts/*.sh", StringComparison.Ordinal), $"{script} is not copied into the package");
-            }
+        // The variables the system's step scripts read (get_octopusvariable) are still defined here.
+        var defined = QuotedKey().Matches(main).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        string[] read =
+        [
+            "Azure.ClientId", "Azure.ClientSecret", "Azure.TenantId", "Azure.SubscriptionId", "Twin.OctopusUrl", "Twin.OctopusApiKey",
+            "Twin.GitHubPat", "Twin.WebhookSecret", "Twin.ApiKey", "Twin.ResourceGroup", "Twin.AppName", "Twin.AcrName", "Twin.Image",
+            "Twin.SystemSlug", "Twin.IntakeTransport", "Twin.PlatformFile", "Twin.RolloutEnvironment", "Twin.EnableEventGrid", "Twin.GitHubOrg",
+            "Twin.OctopusSpace",
+        ];
+        foreach (var variable in read)
+        {
+            Assert.True(defined.Contains(variable), $"main.tf no longer defines {variable}, which the system's twin steps read");
         }
 
-        Assert.Contains("Octopus.Action[Deploy twin].Output.TwinUrl", File.ReadAllText(Path.Combine(terraform, "steps", "verify.sh")), StringComparison.Ordinal);
-        Assert.Matches("name\\s+= \"Deploy twin\"", process);
+        // The packaged scripts those steps run are in the package.
+        var packager = File.ReadAllText(Path.Combine(root, "deploy", "scripts", "package-twin.sh"));
+        foreach (var script in new[] { "deploy/scripts/azure-login.sh", "deploy/scripts/deploy-twin.sh", "deploy/scripts/verify-twin.sh", "deploy/scripts/replay-check.sh", "deploy/scripts/twin-env-secrets.sh", "scripts/register-hooks.sh" })
+        {
+            Assert.True(File.Exists(Path.Combine(root, script)), $"{script} is not in the repository");
+        }
+        Assert.Contains("deploy/scripts/*.sh", packager, StringComparison.Ordinal);
+        Assert.Contains("scripts/register-hooks.sh", packager, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -82,14 +92,8 @@ public sealed partial class ReleasePipelineTests
     [GeneratedRegex("\"((?:Azure|Twin)\\.[A-Za-z]+)\"")]
     private static partial Regex QuotedKey();
 
-    [GeneratedRegex("steps/([a-z-]+\\.sh)")]
-    private static partial Regex StepFile();
 
-    [GeneratedRegex("get_octopusvariable \"([^\"]+)\"")]
-    private static partial Regex OctopusVariable();
 
-    [GeneratedRegex("\\$PKG/([A-Za-z/.-]+\\.sh)")]
-    private static partial Regex PackagedScript();
 }
 
 [Collection(SqlServerTests.Name)]

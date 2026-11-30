@@ -93,7 +93,7 @@ jobs:
 
       - name: Validate deploy scripts
         run: |
-          for f in deploy/scripts/*.sh scripts/*.sh deploy/octopus/terraform/steps/*.sh; do bash -n "$f"; done
+          for f in deploy/scripts/*.sh scripts/*.sh; do bash -n "$f"; done
           python3 scripts/ci/test_build_metrics.py
 
       - uses: hashicorp/setup-terraform@v4
@@ -204,7 +204,9 @@ jobs:
           PROJECT: ${{ vars.TWIN_OCTOPUS_PROJECT || 'cmdemo1-digitaltwin' }}
           # Environments to promote through, in order. TWIN_OCTOPUS_ENVIRONMENTS='tdd uat' stops before prod (e.g. while
           # the prod twin cannot deploy), so a doomed prod deployment does not hold the shared prod queue for 30 minutes.
-          ENVIRONMENTS: ${{ vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd uat prod' }}
+          # Pipeline standard step 10: the lifecycle deploys tdd; cmdemo1-system's ui-auto-promote promotes uat and prod
+          # (Sign-off, its flags and holds), so this job follows tdd only unless the variable says otherwise.
+          ENVIRONMENTS: ${{ vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd' }}
         run: bash deploy/scripts/octopus-release.sh
 
   # End-to-end checks of each release. It deploys directly only when TWIN_DEPLOY_VIA_OCTOPUS=false; otherwise Octopus
@@ -214,7 +216,7 @@ jobs:
     if: >-
       !cancelled() && github.event_name != 'pull_request' && needs.release-candidate.result == 'success'
       && (needs.octopus-release.result == 'success' || needs.octopus-release.result == 'skipped')
-      && (vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false' || contains(vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd uat prod', 'prod'))
+      && (vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false' || contains(vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd', 'prod'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1

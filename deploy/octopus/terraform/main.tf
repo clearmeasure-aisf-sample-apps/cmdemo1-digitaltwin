@@ -60,21 +60,22 @@ resource "octopusdeploy_lifecycle" "twin" {
   }
 }
 
-resource "octopusdeploy_project" "twin" {
-  name                                 = var.project_name
-  description                          = "DevOps Digital Twin for cmdemo1, deployed from release candidates built by GitHub Actions (clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin). Promoted ${join(" -> ", var.environment_names)} on ${var.lifecycle_name}: ${join(" and ", [for n in var.environment_names : n if n != var.rollout_environment])} each run their own twin instance and must deploy healthy and pass the replay checks before ${var.rollout_environment}."
-  lifecycle_id                         = local.lifecycle_id
-  project_group_id                     = local.project_group_id
-  default_guided_failure_mode          = "Off"
-  tenanted_deployment_participation    = "Untenanted"
-  is_disabled                          = false
-  is_discrete_channel_release          = false
-  default_to_skip_if_already_installed = false
-
-  connectivity_policy {
-    allow_deployments_to_no_targets = true
-    skip_machine_behavior           = "None"
+# Pipeline standard step 10 (Nov 29 2026): the project and its process belong to cmdemo1-system octopus/twin.tf (it
+# imported them). This module keeps only the project's variables; it forgets the project without deleting it.
+removed {
+  from = octopusdeploy_project.twin
+  lifecycle {
+    destroy = false
   }
+}
+
+data "octopusdeploy_projects" "twin" {
+  partial_name = var.project_name
+  take         = 10
+}
+
+locals {
+  project_id = one([for p in data.octopusdeploy_projects.twin.projects : p.id if p.name == var.project_name])
 }
 
 locals {
@@ -108,7 +109,7 @@ locals {
 
 resource "octopusdeploy_variable" "string" {
   for_each = local.strings
-  owner_id = octopusdeploy_project.twin.id
+  owner_id = local.project_id
   name     = each.key
   type     = "String"
   value    = each.value
@@ -116,7 +117,7 @@ resource "octopusdeploy_variable" "string" {
 
 resource "octopusdeploy_variable" "sensitive" {
   for_each        = toset(local.sensitive_names)
-  owner_id        = octopusdeploy_project.twin.id
+  owner_id        = local.project_id
   name            = each.key
   type            = "Sensitive"
   is_sensitive    = true
