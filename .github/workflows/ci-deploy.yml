@@ -128,7 +128,8 @@ jobs:
           if-no-files-found: error
 
   # The twin deploys through its own Octopus project (deploy/octopus/terraform): this job pushes the package, creates the
-  # release and follows the lifecycle's automatic tdd -> uat -> prod deployments. TWIN_OCTOPUS_RELEASES=false turns it off.
+  # release and follows the lifecycle's automatic tdd -> uat -> prod deployments. TWIN_OCTOPUS_RELEASES=false turns it off;
+  # TWIN_OCTOPUS_ENVIRONMENTS narrows the environments (the deploy job's prod checks then skip when prod is left out).
   octopus-release:
     needs: release-candidate
     if: github.event_name != 'pull_request' && vars.TWIN_OCTOPUS_RELEASES != 'false'
@@ -150,6 +151,9 @@ jobs:
           PACKAGE_FILE: out/cmdemo1-digitaltwin.${{ needs.release-candidate.outputs.version }}.zip
           SPACE: ${{ vars.TWIN_OCTOPUS_SPACE || 'Spaces-355' }}
           PROJECT: ${{ vars.TWIN_OCTOPUS_PROJECT || 'cmdemo1-digitaltwin' }}
+          # Environments to promote through, in order. TWIN_OCTOPUS_ENVIRONMENTS='tdd uat' stops before prod (e.g. while
+          # the prod twin cannot deploy), so a doomed prod deployment does not hold the shared prod queue for 30 minutes.
+          ENVIRONMENTS: ${{ vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd uat prod' }}
         run: bash deploy/scripts/octopus-release.sh
 
   # End-to-end checks of each release. It deploys directly only when TWIN_DEPLOY_VIA_OCTOPUS=false; otherwise Octopus
@@ -159,6 +163,7 @@ jobs:
     if: >-
       !cancelled() && github.event_name != 'pull_request' && needs.release-candidate.result == 'success'
       && (needs.octopus-release.result == 'success' || needs.octopus-release.result == 'skipped')
+      && (vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false' || contains(vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd uat prod', 'prod'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
