@@ -146,14 +146,6 @@ public sealed class JournalRetentionService(
             var archived = (await archive.ListDaysAsync(ct)).ToHashSet();
             var through = meta.ArchivedThrough ?? (archived.Count > 0 ? JournalArchiveFormat.StartOf(archived.Max().AddDays(1)) : DateTimeOffset.MinValue);
 
-            // Rows that arrived after their day was archived (backfilled lifecycle events with old timestamps).
-            Progress = "looking for rows that arrived after their day was archived";
-            foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Take(maxLateDays))
-            {
-                results.Add(await ArchiveAsync(day, through, archived.Contains(day), "late", ct));
-                archived.Add(day);
-            }
-
             // Age keeps whole days; over the size budget everything but the last hour goes (the day it ends in is merged
             // again by the next run), so a single busy day cannot hold the database above budget until midnight.
             var target = JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(startedAt.AddDays(-(olderThanDays ?? options.Value.Days))));
@@ -166,6 +158,16 @@ public sealed class JournalRetentionService(
             {
                 target = startedAt - RecentKeptWhole;
                 reason = "size";
+            }
+
+            // Rows that arrived after their day was archived (backfilled lifecycle events with old timestamps). The day the
+            // mark falls in is left to the main pass when it runs: it merges that day again anyway (one pass, not two).
+            Progress = "looking for rows that arrived after their day was archived";
+            var mainStartsAt = target > through && through != DateTimeOffset.MinValue ? JournalArchiveFormat.DayOf(through) : (DateOnly?)null;
+            foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Where(d => d != mainStartsAt).Take(maxLateDays))
+            {
+                results.Add(await ArchiveAsync(day, through, archived.Contains(day), "late", ct));
+                archived.Add(day);
             }
 
             if (target > through)

@@ -299,6 +299,18 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         var rest = await retention.RunAsync(olderThanDays: null, default);
         Assert.Equal(D(Day3), Assert.Single(rest.Days).Day);
         Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+
+        // Two hours later the mark (11:30) moves again: a late row on its own day is merged by that one main pass, not twice.
+        clock.Now = Day3.AddHours(14).AddMinutes(30);
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("late-4", "twin.test.unlisted", Day3.AddHours(6), null, EventOutcome.Success),
+            Lifecycle("d3-noon", "twin.test.unlisted", Day3.AddHours(12), null, EventOutcome.Success)
+        ], default);
+        var moved = await retention.RunAsync(olderThanDays: null, default);
+        var movedDay = Assert.Single(moved.Days);
+        Assert.Equal((D(Day3), "size", 2), (movedDay.Day, movedDay.Reason, movedDay.LifecycleRemoved));
+        Assert.Equal(Day3.AddHours(13).AddMinutes(30), (await archive.ReadMetaAsync(default))!.ArchivedThrough);
     }
 
     [Fact]
