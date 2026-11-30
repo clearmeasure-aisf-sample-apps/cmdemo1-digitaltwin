@@ -430,3 +430,14 @@ Following the domain research in the prompt's prior-art references:
   - **Surfaces:** `GET /api/pipeline-shapes`, `GET /api/pipeline-shapes/{system}`, `GET /api/pipeline-shapes/{system}/baseline-candidate`, MCP `get_pipeline_shape` and `get_pipeline_drift`.
 - **Next**: slice 2 adds Azure per environment, dashboard stages from the shape, a persisted drift store and alerts on High drift. Slice 3 moves the baseline into the GitOps config with #77.
 - **Verified by** `PipelineShapeTests` (recorded cmdemo1 Octopus and GitHub responses, comparer cases, service history, baseline round-trip, MCP) and `PipelineShapeApiTests` (SQL Server).
+
+## ADR-043: The Twin Has Its Own tdd and uat Instances, Promoted on the cmdemo1 Lifecycle
+
+- **Context**: the twin had one instance (prod) and its own all-automatic lifecycle; tdd and uat were only gates that checked prod's health. A bad release reached prod untested, and the twin did not follow the promotion path it observes (#77).
+- **Decision**:
+  - `infra/main.bicep` takes `environmentName` (tdd | uat | prod, default prod, which leaves prod's names unchanged). tdd and uat get their own Container App, Basic database on the shared SQL server, and intake queue on the shared Service Bus namespace, all in the twin's current resource group. They use the smallest settings: 0.5 vCPU / 1 GiB, scale to zero, no raw archive, background polling off.
+  - Each non-prod instance has its own API key and webhook secret in the twin Key Vault (`twin-api-key-<env>`, `webhook-secret-<env>`), generated once on first deploy. No new GitHub or Octopus secret.
+  - The Octopus project moves to the shared `cmdemo1-lifecycle` (tdd automatic, uat and prod manual). It deploys and verifies in every environment, and registers hooks only in prod. `octopus-release.sh` promotes each manual phase once the previous one succeeds.
+  - tdd and uat must pass `replay-check.sh` (durable intake, then rebuild twice with identical results) before the release moves on.
+- **Trade-off**: about $10–15 a month more (two Basic databases plus Container App time while a release is being proven). A release takes longer (three deploys instead of one). The non-prod instances see synthetic webhooks only, so they prove the release mechanics and replay determinism, not behavior on live data.
+

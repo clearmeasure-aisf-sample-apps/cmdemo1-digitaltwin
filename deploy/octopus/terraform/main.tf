@@ -1,5 +1,7 @@
-# The twin's own Octopus project. It creates only the project, its lifecycle, its variables and its process; environments,
-# the project group, the worker pool and the feeds are existing space resources that are looked up and never changed.
+# The twin's own Octopus project. It creates only the project, its variables and its process; environments, the project
+# group, the worker pool, the feeds and the shared cmdemo1 lifecycle (tdd -> uat -> prod) are existing space resources that
+# are looked up and never changed. octopusdeploy_lifecycle.twin is the twin's former own lifecycle, kept (unused) until
+# retiring it is approved.
 # Applied by .github/workflows/octopus-config.yml; see docs/octopus-apply.md.
 
 data "octopusdeploy_environments" "stage" {
@@ -17,6 +19,10 @@ data "octopusdeploy_worker_pools" "linux" {
   take         = 1
 }
 
+data "octopusdeploy_lifecycles" "shared" {
+  partial_name = var.lifecycle_name
+}
+
 data "octopusdeploy_feeds" "built_in" {
   feed_type = "BuiltIn"
   take      = 1
@@ -31,7 +37,7 @@ data "octopusdeploy_feeds" "container" {
 locals {
   environment_ids  = [for name in var.environment_names : data.octopusdeploy_environments.stage[name].environments[0].id]
   rollout_id       = data.octopusdeploy_environments.stage[var.rollout_environment].environments[0].id
-  gate_ids         = [for name in var.environment_names : data.octopusdeploy_environments.stage[name].environments[0].id if name != var.rollout_environment]
+  lifecycle_id     = one([for l in data.octopusdeploy_lifecycles.shared.lifecycles : l.id if l.name == var.lifecycle_name])
   project_group_id = one([for g in data.octopusdeploy_project_groups.twin.project_groups : g.id if g.name == var.project_group_name])
   built_in_feed_id = data.octopusdeploy_feeds.built_in.feeds[0].id
   worker_pool_id   = var.worker_pool_id != "" ? var.worker_pool_id : try(data.octopusdeploy_worker_pools.linux.worker_pools[0].id, null)
@@ -56,8 +62,8 @@ resource "octopusdeploy_lifecycle" "twin" {
 
 resource "octopusdeploy_project" "twin" {
   name                                 = var.project_name
-  description                          = "DevOps Digital Twin for cmdemo1, deployed from release candidates built by GitHub Actions (clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin). One instance: ${join(" and ", [for n in var.environment_names : n if n != var.rollout_environment])} are gates, ${var.rollout_environment} rolls it out."
-  lifecycle_id                         = octopusdeploy_lifecycle.twin.id
+  description                          = "DevOps Digital Twin for cmdemo1, deployed from release candidates built by GitHub Actions (clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin). Promoted ${join(" -> ", var.environment_names)} on ${var.lifecycle_name}: ${join(" and ", [for n in var.environment_names : n if n != var.rollout_environment])} each run their own twin instance and must deploy healthy and pass the replay checks before ${var.rollout_environment}."
+  lifecycle_id                         = local.lifecycle_id
   project_group_id                     = local.project_group_id
   default_guided_failure_mode          = "Off"
   tenanted_deployment_participation    = "Untenanted"
