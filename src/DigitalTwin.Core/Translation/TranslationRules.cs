@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.2.0";
+    public const string Version = "1.3.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";
@@ -37,6 +37,7 @@ public static class TranslationRules
     public const string BuildFinished = "build.finished";
     public const string BuildStepStarted = "build.step.started";
     public const string BuildStepCompleted = "build.step.completed";
+    public const string BuildStepMetrics = "build.step.metrics";
     public const string ArtifactPublished = "artifact.published";
     public const string ReleaseCreated = "release.created";
     public const string DeploymentQueued = "deployment.queued";
@@ -80,6 +81,7 @@ public static class TranslationRules
         T(BuildFinished, "dev.cdevents.pipelineRun.finished", "Workflow run completed: succeeded, failed or canceled"),
         T(BuildStepStarted, "dev.cdevents.taskRun.started", "Workflow job started: a build step"),
         T(BuildStepCompleted, "dev.cdevents.taskRun.finished", "Workflow job completed: a build step with its outcome"),
+        T(BuildStepMetrics, "twin.build.metrics.reported", "Named metrics check (docs/build-step-metrics.md): a build step with its numbers"),
         T(ArtifactPublished, "dev.cdevents.artifact.published", "Package or release published"),
 
         // Release and deploy
@@ -122,7 +124,7 @@ public static class TranslationRules
         I("dev.cdevents.ticket.updated", "Work item edits and comments: the Work phase reports opened and closed"),
         I("dev.cdevents.branch.", "Branch housekeeping", prefix: true),
         I("dev.cdevents.tag.", "Tag housekeeping", prefix: true),
-        I("dev.cdevents.build.", "Check runs and suites duplicate workflow jobs; named metric checks arrive with #83", prefix: true),
+        I("dev.cdevents.build.", "Check runs and suites duplicate workflow jobs; metrics checks are twin.build.metrics.reported", prefix: true),
         I("dev.cdevents.taskRun.queued", "A queued job is reported when it starts"),
         I("dev.cdevents.taskRun.waiting", "A job waiting on a protection rule is reported when it starts"),
         I("dev.cdevents.artifact.deleted", "Package retention"),

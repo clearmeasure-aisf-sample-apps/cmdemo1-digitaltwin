@@ -148,6 +148,7 @@ public static partial class DomainTranslator
                 TranslationRules.BuildStarted => BuildStarted(input, system, rule.Id),
                 TranslationRules.BuildFinished => BuildFinished(input, system, rule.Id),
                 TranslationRules.BuildStepStarted or TranslationRules.BuildStepCompleted => BuildStep(input, system, rule.Id),
+                TranslationRules.BuildStepMetrics => BuildStepWithMetrics(input, system, rule.Id),
                 TranslationRules.ArtifactPublished => Artifact(input, system, rule.Id),
                 TranslationRules.ReleaseCreated => Release(input, system, rule.Id),
                 TranslationRules.DeploymentQueued => Deployment(input, system, rule.Id, DomainEventTypes.DeploymentQueued, "queued", "queued"),
@@ -282,6 +283,42 @@ public static partial class DomainTranslator
                 StepKind = TranslationRules.ClassifyBuildStep(name),
                 Outcome = outcome,
                 DurationSeconds = completed && keys.StepStartedAt is { } s && keys.StepCompletedAt is { } c && c >= s ? (c - s).TotalSeconds : null
+            }, logical);
+        }
+
+        /// <summary>A metrics check (#83): a completed build step of its build, carrying the step's numbers.</summary>
+        private static (DomainEvent, string)? BuildStepWithMetrics(TranslationInput input, PlatformDefinition system, string ruleId)
+        {
+            var keys = input.Keys;
+            if (keys.Metrics is not { } metrics || string.IsNullOrEmpty(keys.StepName))
+            {
+                return null;
+            }
+            var fact = input.Fact;
+            var repo = fact.SubjectId.Split(':')[0];
+            var outcome = fact.Outcome switch
+            {
+                EventOutcome.Success => StepOutcomes.Passed,
+                EventOutcome.Failure or EventOutcome.Error => StepOutcomes.Failed,
+                EventOutcome.Canceled => StepOutcomes.Canceled,
+                EventOutcome.Skipped => StepOutcomes.Skipped,
+                _ => StepOutcomes.Running
+            };
+            var deployable = GitHubDeployable(input, system);
+            var buildId = keys.RunId is { } run ? $"{repo}:run:{run}:{keys.RunAttempt ?? 1}" : null;
+            var logical = $"metrics:{fact.SubjectId}";
+            return (Base(input, system, ruleId, DomainEventTypes.BuildStepCompleted, logical) with
+            {
+                Title = $"{deployable.Label} build step '{keys.StepName}' {outcome}: {metrics.Describe()}",
+                PipelineId = deployable.PipelineId,
+                Deployable = deployable.Name,
+                BuildId = buildId,
+                Commit = Commit(input),
+                StepName = keys.StepName,
+                StepKind = metrics.StepKind,
+                Outcome = outcome,
+                Metrics = metrics,
+                DurationSeconds = keys.StepStartedAt is { } s && keys.StepCompletedAt is { } c && c > s ? (c - s).TotalSeconds : null
             }, logical);
         }
 

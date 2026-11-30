@@ -80,6 +80,8 @@ public static class SourceEventCatalog
         .. GitHub("check_run", ["rerequested"], "dev.cdevents.build.rerequested", "CheckRunRerequested", BuildAndArtifact),
         .. GitHub("check_run", ["requested_action"], "dev.cdevents.build.requested_action", "CheckRunActionRequested", BuildAndArtifact),
         .. GitHub("check_run", ["completed"], "dev.cdevents.build.finished", "BuildFinished", BuildAndArtifact),
+        .. GitHub("check_run", ["created", "completed"], GitHubEventNormalizer.BuildMetricsEventType, "BuildStepMetricsReported", BuildAndArtifact,
+            "check_run.status = completed; check_run.output.summary carries a twin-build-metrics/v1 block (docs/build-step-metrics.md)"),
         .. GitHub("check_suite", ["requested"], "dev.cdevents.build.requested", "CheckSuiteRequested", BuildAndArtifact),
         .. GitHub("check_suite", ["rerequested"], "dev.cdevents.build.rerequested", "CheckSuiteRerequested", BuildAndArtifact),
         .. GitHub("check_suite", ["completed"], "dev.cdevents.build.finished", "BuildFinished", BuildAndArtifact),
