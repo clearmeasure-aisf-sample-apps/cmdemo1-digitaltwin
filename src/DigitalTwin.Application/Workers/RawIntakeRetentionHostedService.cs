@@ -52,7 +52,6 @@ public sealed partial class RawIntakeRetentionHostedService(
         await Task.Delay(shedder.UnderPressure ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
         while (true)
         {
-            var backlog = false;
             try
             {
                 var report = await retention.StartOrJoin(null).WaitAsync(stoppingToken);
@@ -65,24 +64,32 @@ public sealed partial class RawIntakeRetentionHostedService(
             }
 
             // Independent of raw retention: one failing must not keep the other from running for another day.
-            try
-            {
-                if (journalOptions.Value.Enabled)
-                {
-                    var journal = await journalRetention.StartOrJoin(null).WaitAsync(stoppingToken);
-                    var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
-                    var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
-                    LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog, journal.StatisticsError);
-                    backlog = journal.Backlog;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-            {
-                LogJournalFailed(ex);
-            }
+            var backlog = await RunJournalRetentionAsync(stoppingToken);
 
             await ShedOrRestoreAsync(stoppingToken);
             await Task.Delay(NextDelay(shedder.UnderPressure, backlog, sheddingOptions.Value.ReliefInterval, journalOptions.Value.BacklogInterval, retentionOptions.Value.Interval), timeProvider, stoppingToken);
+        }
+    }
+
+    /// <summary>One journal retention pass, logged; true when it left days over (the next pass comes on the backlog cadence).</summary>
+    public async Task<bool> RunJournalRetentionAsync(CancellationToken ct)
+    {
+        if (!journalOptions.Value.Enabled)
+        {
+            return false;
+        }
+        try
+        {
+            var journal = await journalRetention.StartOrJoin(null).WaitAsync(ct);
+            var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
+            var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
+            LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog, journal.StatisticsError);
+            return journal.Backlog;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogJournalFailed(ex);
+            return false;
         }
     }
 

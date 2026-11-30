@@ -314,6 +314,28 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     [Fact]
+    public async Task TheHostedPassReportsLeftOverDaysSoTheNextComesOnTheBacklogCadence()
+    {
+        var clock = new ManualClock(Day3.AddHours(12));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:MaxJournalMb"] = "0"
+        }, s => s.AddSingleton<TimeProvider>(clock));
+        await app.Services.GetRequiredService<ITwinStore>().AppendEventsIfNewAsync(
+        [
+            Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
+        ], default);
+        var hosted = app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<DigitalTwin.Application.Workers.RawIntakeRetentionHostedService>().Single();
+
+        Assert.True(await hosted.RunJournalRetentionAsync(default));
+        Assert.False(await hosted.RunJournalRetentionAsync(default));
+        Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+    }
+
+    [Fact]
     public async Task LateRowsNeverStarveTheBacklog()
     {
         var clock = new ManualClock(Day3.AddHours(12).AddMinutes(30));
