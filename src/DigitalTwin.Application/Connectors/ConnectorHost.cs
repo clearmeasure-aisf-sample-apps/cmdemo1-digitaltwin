@@ -63,6 +63,21 @@ public sealed partial class ConnectorHost
         return results;
     }
 
+    /// <summary>Records a webhook refused for <paramref name="instanceId"/> (for example, signed with another connector's secret). Unknown ids are ignored.</summary>
+    public void RecordWebhookRejection(string instanceId, string reason)
+    {
+        if (!_health.TryGetValue(instanceId, out var h))
+        {
+            return;
+        }
+        lock (h)
+        {
+            h.WebhookRejections++;
+            h.LastWebhookRejectionAt = _clock.GetUtcNow();
+            h.LastWebhookRejection = reason;
+        }
+    }
+
     public IReadOnlyList<ConnectorHealth> GetHealth()
     {
         var now = _clock.GetUtcNow();
@@ -75,7 +90,8 @@ public sealed partial class ConnectorHost
                 var status = h.Runs == 0 ? ConnectorStatus.Pending : h.ConsecutiveFailures > 0 ? ConnectorStatus.Unhealthy : ConnectorStatus.Healthy;
                 return new ConnectorHealth(d.InstanceId, d.Kind, d.SystemId, d.Scope, status, h.LastAttemptAt, h.LastSuccessAt,
                     h.LastSuccessAt is { } ok ? Math.Round((now - ok).TotalSeconds, 1) : null,
-                    h.ConsecutiveFailures, h.LastError, h.Runs, h.LastShapeSignalAt, h.LastShapeSignal);
+                    h.ConsecutiveFailures, h.LastError, h.Runs, h.LastShapeSignalAt, h.LastShapeSignal,
+                    h.WebhookRejections, h.LastWebhookRejectionAt, h.LastWebhookRejection);
             }
         }).ToList();
     }
@@ -149,5 +165,8 @@ public sealed partial class ConnectorHost
         public long Runs { get; set; }
         public DateTimeOffset? LastShapeSignalAt { get; set; }
         public string? LastShapeSignal { get; set; }
+        public long WebhookRejections { get; set; }
+        public DateTimeOffset? LastWebhookRejectionAt { get; set; }
+        public string? LastWebhookRejection { get; set; }
     }
 }
