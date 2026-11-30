@@ -5,6 +5,7 @@ using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.Projections;
+using DigitalTwin.Messaging;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -97,6 +98,50 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         Assert.Equal("size", day.Reason);
         Assert.Equal(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)), day.Day);
         Assert.Equal(1, await app.ScalarAsync("SELECT COUNT(*) FROM twin.raw_intake_events"));
+    }
+
+    [Fact]
+    public async Task WithTheReceivedIndexShedRetentionStillPrunesAndTheShedderRestoresIt()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot
+        });
+        using var client = app.CreateAuthedClient();
+        await Track(app, () => client.SendAsync(TwinAppFactory.GitHubWebhook("ping", "shed-old", """{"zen":"x","repository":{"name":"r"}}""")));
+        await app.ScalarAsync("UPDATE twin.raw_intake_events SET received_at = DATEADD(day, -40, received_at); SELECT @@ROWCOUNT");
+        await Track(app, () => client.SendAsync(TwinAppFactory.GitHubWebhook("ping", "shed-new", """{"zen":"y","repository":{"name":"r"}}""")));
+        const string IndexCount = "SELECT COUNT(*) FROM sys.indexes WHERE name = 'ix_raw_intake_received' AND object_id = OBJECT_ID('twin.raw_intake_events')";
+
+        var index = app.Services.GetRequiredService<IRawIntakeIndexMaintenance>();
+        Assert.True(await index.ExistsAsync(default));
+        await index.DropAsync(default); // a few rows: well under 0.1 MB, reported as 0
+        Assert.Equal(0, await app.ScalarAsync(IndexCount));
+        Assert.Equal(0, await index.DropAsync(default));
+
+        // A restart must not recreate a shed index: on a full database that is what refilled it.
+        await app.Services.InitializeTwinMessagingAsync();
+        Assert.False(await index.ExistsAsync(default));
+
+        // Retention reads received_at through the covering pending index instead and still archives, then prunes.
+        var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
+        Assert.Null(report!.Skipped);
+        var day = Assert.Single(report.Days);
+        Assert.Equal(1, day.Archived);
+        Assert.Equal(1, day.Pruned);
+        Assert.Equal(1, await app.ScalarAsync("SELECT COUNT(*) FROM twin.raw_intake_events"));
+
+        // The test database has no size cap, so there is room: the shedder recreates the index, once.
+        var status = await app.Services.GetRequiredService<RawIntakeIndexShedder>().EvaluateAsync(default);
+        Assert.True(status.Present);
+        Assert.Equal(IndexSheddingAction.Restore, status.LastAction);
+        await index.CreateAsync(default);
+        Assert.Equal(1, await app.ScalarAsync(IndexCount));
+
+        // With the index back, retention is on the seek path again and finds nothing left to move.
+        var second = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
+        Assert.Empty(second!.Days);
     }
 
     [Fact]

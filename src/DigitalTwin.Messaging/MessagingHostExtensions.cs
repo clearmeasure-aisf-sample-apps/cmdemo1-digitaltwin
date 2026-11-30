@@ -28,6 +28,7 @@ public static class MessagingHostExtensions
         });
         builder.Services.AddSingleton<SqlRawIntakeStore>();
         builder.Services.AddSingleton<IRawIntakeStore>(sp => sp.GetRequiredService<SqlRawIntakeStore>());
+        builder.Services.AddSingleton<IRawIntakeIndexMaintenance>(sp => sp.GetRequiredService<SqlRawIntakeStore>());
         builder.Services.AddSingleton<IIntakePublisher, WolverineIntakePublisher>();
         builder.Services.AddSingleton<WolverineIntakeQueueMonitor>();
         builder.Services.AddSingleton<IIntakeQueueMonitor>(sp => sp.GetRequiredService<WolverineIntakeQueueMonitor>());

@@ -30,6 +30,29 @@ public interface IRawIntakeStore
 }
 
 /// <summary>
+/// The one optional raw intake index (<c>ix_raw_intake_received</c>, received_at seeks for retention). It can be shed when
+/// the database is at its size quota and restored once there is room again; every reader works with or without it.
+/// </summary>
+public interface IRawIntakeIndexMaintenance
+{
+    string IndexName { get; }
+    Task<bool> ExistsAsync(CancellationToken ct);
+    /// <summary>Drops the index when present (idempotent); returns the MB it occupied, 0 when it was already gone.</summary>
+    Task<double> DropAsync(CancellationToken ct);
+    /// <summary>Creates the index when missing (idempotent).</summary>
+    Task CreateAsync(CancellationToken ct);
+}
+
+/// <summary>Where the index cannot be managed (no SQL raw store): reports it present and never changes anything.</summary>
+public sealed class NoRawIntakeIndexMaintenance : IRawIntakeIndexMaintenance
+{
+    public string IndexName => "ix_raw_intake_received";
+    public Task<bool> ExistsAsync(CancellationToken ct) => Task.FromResult(true);
+    public Task<double> DropAsync(CancellationToken ct) => Task.FromResult(0d);
+    public Task CreateAsync(CancellationToken ct) => Task.CompletedTask;
+}
+
+/// <summary>
 /// Long-term home of raw intake events older than the retention window: one compressed file per UTC day.
 /// Together with the SQL raw table it holds the complete history a rebuild replays.
 /// </summary>

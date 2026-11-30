@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using DigitalTwin.Application.Intake;
 using DigitalTwin.Api.Auth;
 using DigitalTwin.Api.Endpoints;
 using DigitalTwin.Api.Mcp;
@@ -80,6 +81,9 @@ var app = builder.Build();
 var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
 await app.Services.InitializeTwinPersistenceAsync(startupLogger);
 await app.Services.InitializeTwinMessagingAsync();
+// Before the host starts: Wolverine applies its schema migration on start, and at the size quota that migration fails and
+// the revision never becomes ready (Nov 29, 1.0.145). Shedding the optional raw intake index first gives it room.
+await app.Services.ShedOrRestoreRawIntakeIndexAsync(startupLogger);
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

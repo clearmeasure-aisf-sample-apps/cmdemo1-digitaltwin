@@ -6,9 +6,15 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalTwin.Application.Workers;
 
-/// <summary>Runs raw intake retention, then journal retention, once a day (first run shortly after start).</summary>
+/// <summary>
+/// Runs raw intake retention, then journal retention, once a day (first run shortly after start). Around each run the
+/// index shedder checks the database's free space: at the size quota it sheds the optional raw intake index and
+/// retention runs on the short relief cadence until the index can be restored.
+/// </summary>
 public sealed partial class RawIntakeRetentionHostedService(
     RawIntakeRetentionService retention,
+    RawIntakeIndexShedder shedder,
+    IOptions<IndexSheddingOptions> sheddingOptions,
     JournalRetentionService journalRetention,
     IOptions<JournalRetentionOptions> journalOptions,
     IOptions<RetentionOptions> retentionOptions,
@@ -28,15 +34,22 @@ public sealed partial class RawIntakeRetentionHostedService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Raw intake retention failed; next attempt at the next interval")]
     private partial void LogFailed(Exception ex);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Index shedding: {Action} {Index} at {FreePercent}% free (freed {FreedMb} MB); present: {Present}; error: {Error}")]
+    private partial void LogShedding(IndexSheddingAction action, string index, double? freePercent, double freedMb, bool present, string? error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Index shedding check failed; next check after the next retention run")]
+    private partial void LogSheddingFailed(Exception ex);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!pollingOptions.Value.EnableBackgroundWorkers || !retentionOptions.Value.Enabled)
         {
             return;
         }
-        await Task.Delay(TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
-        using var timer = new PeriodicTimer(retentionOptions.Value.Interval, timeProvider);
-        do
+        await ShedOrRestoreAsync(stoppingToken);
+        // While relieving a full database there is nothing to wait for: start pruning right after startup settles.
+        await Task.Delay(shedder.Relieving ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
+        while (true)
         {
             try
             {
@@ -64,7 +77,26 @@ public sealed partial class RawIntakeRetentionHostedService(
             {
                 LogJournalFailed(ex);
             }
+
+            await ShedOrRestoreAsync(stoppingToken);
+            await Task.Delay(shedder.Relieving ? sheddingOptions.Value.ReliefInterval : retentionOptions.Value.Interval, timeProvider, stoppingToken);
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private async Task ShedOrRestoreAsync(CancellationToken ct)
+    {
+        try
+        {
+            var before = shedder.Status;
+            var status = await shedder.EvaluateAsync(ct);
+            if (status.Present != before.Present || status.LastError is not null || status.Present is false)
+            {
+                LogShedding(status.LastAction, status.Index, status.FreePercent, status.FreedMb, status.Present, status.LastError);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogSheddingFailed(ex);
+        }
     }
 }
