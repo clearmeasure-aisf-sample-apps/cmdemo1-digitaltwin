@@ -130,6 +130,33 @@ public sealed class SystemQueryServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task TheDashboardPlatformViewListsEverySystemWithoutItsAddresses()
+    {
+        var view = await _queries.GetDashboardSystemsAsync(default);
+
+        Assert.Equal(["cmdemo1", "contoso"], view.Systems.Select(s => s.Id));
+        Assert.Equal(2, view.Systems[0].EventsLast24Hours);
+        Assert.Equal(0, view.Systems[0].ActiveDriftCount);
+        Assert.Null(view.Systems[1].ActiveDriftCount);
+        Assert.Equal(1, view.PlatformEventsLast24Hours);
+        Assert.Equal(1, view.UnrecognizedEventsLast24Hours);
+        var exposed = typeof(DashboardSystemDto).GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain(exposed, n => n.Contains("Azure", StringComparison.Ordinal) || n.Contains("Octopus", StringComparison.Ordinal) || n.Contains("Repositor", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheDashboardSystemViewListsOnlyThatSystemsRecentEvents()
+    {
+        var contoso = await _queries.GetDashboardSystemEventsAsync("CONTOSO", default);
+
+        Assert.NotNull(contoso);
+        Assert.Equal("contoso", contoso.SystemId);
+        Assert.Equal(2, contoso.Count);
+        Assert.Equal(contoso.Count, contoso.Events.Count);
+        Assert.Null(await _queries.GetDashboardSystemEventsAsync("nope", default));
+    }
+
+    [Fact]
     public async Task EachSystemShowsItsOwnLatestProductionVersion()
     {
         var deliveries = new[]
@@ -252,6 +279,15 @@ public sealed class MultiSystemApiTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/systems/nope/events")).StatusCode);
         using var anonymous = app.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/systems")).StatusCode);
+
+        // The dashboard's platform and per-system views are public, without addresses.
+        var board = await anonymous.GetFromJsonAsync<JsonElement>("/api/dashboard/systems", Json);
+        Assert.Equal(["cmdemo1", "contoso"], board.GetProperty("systems").EnumerateArray().Select(s => s.GetProperty("id").GetString()));
+        Assert.False(board.GetProperty("systems")[0].TryGetProperty("azureSubscriptionId", out _));
+        var boardContoso = await anonymous.GetFromJsonAsync<JsonElement>("/api/dashboard/systems/contoso/events", Json);
+        Assert.Single(boardContoso.GetProperty("events").EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync("/api/dashboard/systems/nope/events")).StatusCode);
+        Assert.Contains("systems-strip", await anonymous.GetStringAsync("/"), StringComparison.Ordinal);
 
         var tools = await McpAsync(client, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
         Assert.Contains("list_systems", tools, StringComparison.Ordinal);

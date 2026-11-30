@@ -24,6 +24,23 @@ public sealed record SystemSummaryDto(
 
 public sealed record PlatformSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<SystemSummaryDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours, bool ScanLimitReached);
 
+/// <summary>One system on the public platform view: what it runs and how busy it is. Cloud and Octopus addresses stay behind the twin key.</summary>
+public sealed record DashboardSystemDto(
+    string Id,
+    string Name,
+    IReadOnlyList<string> Stages,
+    string ProductionStage,
+    IReadOnlyDictionary<string, string> ProductionVersions,
+    int? ActiveDriftCount,
+    int EventsLast24Hours);
+
+public sealed record DashboardSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<DashboardSystemDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours, bool ScanLimitReached);
+
+/// <summary>A recent event on the public per-system view: the same fields the dashboard's event ticker already shows.</summary>
+public sealed record DashboardSystemEventDto(DateTimeOffset OccurredAt, EventSourceKind Source, string EventType, string Summary, string? StageName, string? DeployableName, EventOutcome Outcome, string? SourceUrl);
+
+public sealed record DashboardSystemEventsDto(string SystemId, string Name, int Count, IReadOnlyList<DashboardSystemEventDto> Events);
+
 /// <summary>A journal event with its route; never carries the source payload.</summary>
 public sealed record RoutedEventDto(
     DateTimeOffset OccurredAt,
@@ -57,6 +74,7 @@ public sealed record UnrecognizedEventsDto(DateTimeOffset Since, int Count, IRea
 public sealed class SystemQueryService(ITwinStore store, SystemRouter router, TimeProvider clock)
 {
     public const int MaxLimit = 500;
+    public const int DashboardEventLimit = 25;
     private const int MaxScan = 5000;
     private const int MinScan = 500;
     private const int ScanFactor = 5;
@@ -82,7 +100,7 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             system.DeliveryStageNames,
             system.ProductionStage,
             ProductionVersions(system, deliveries),
-            // Drift is evaluated for the primary system only until drift takes a system explicitly (#79 slice 2).
+            // Drift findings come from the primary system's connectors only until each connector instance observes its own system (#78).
             ReferenceEquals(system, registry.Primary) ? activeDrift : null,
             recent.Count(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase))))
             .ToList();
@@ -93,6 +111,34 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             recent.Count(r => r.Route.Scope == FactScope.Platform),
             recent.Count(r => r.Route.Scope == FactScope.Unrecognized),
             recent.Count >= MaxScan);
+    }
+
+    /// <summary>The dashboard's platform view: <see cref="ListSystemsAsync"/> without addresses or subscription ids.</summary>
+    public async Task<DashboardSystemsDto> GetDashboardSystemsAsync(CancellationToken ct)
+    {
+        var all = await ListSystemsAsync(ct);
+        return new DashboardSystemsDto(
+            all.GeneratedAt,
+            all.Systems.Select(s => new DashboardSystemDto(s.Id, s.Name, s.Stages, s.ProductionStage, s.ProductionVersions, s.ActiveDriftCount, s.EventsLast24Hours)).ToList(),
+            all.PlatformEventsLast24Hours,
+            all.UnrecognizedEventsLast24Hours,
+            all.ScanLimitReached);
+    }
+
+    /// <summary>The dashboard's per-system view: the system's latest events in the last 24 hours, at most <see cref="DashboardEventLimit"/>.</summary>
+    public async Task<DashboardSystemEventsDto?> GetDashboardSystemEventsAsync(string systemId, CancellationToken ct)
+    {
+        var system = router.Registry.Find(systemId);
+        var events = system is null ? null : await GetSystemEventsAsync(system.SystemSlug, null, null, DashboardEventLimit, ct);
+        if (system is null || events is null)
+        {
+            return null;
+        }
+        return new DashboardSystemEventsDto(
+            system.SystemSlug,
+            system.SystemName,
+            events.Count,
+            events.Events.Select(e => new DashboardSystemEventDto(e.OccurredAt, e.Source, e.EventType, e.Summary, e.StageName, e.DeployableName, e.Outcome, e.SourceUrl)).ToList());
     }
 
     public async Task<SystemEventsDto?> GetSystemEventsAsync(string systemId, DateTimeOffset? since, string? stage, int limit, CancellationToken ct)

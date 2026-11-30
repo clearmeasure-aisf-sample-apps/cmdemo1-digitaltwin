@@ -482,6 +482,15 @@ Following the domain research in the prompt's prior-art references:
 - **Not yet**: each running connector still observes the primary system. When connector instances get per-instance configuration (#78 slice 2), each one is built with its own system from the registry, and intake normalization picks the system from the router's locator. Neither step needs another signature change.
 - **Trade-off**: the optional argument could let a new production caller forget the system and get cmdemo1. Two things guard against that: review, and the architecture test against ambient state. The contoso end-to-end test also fails if a path on the request flow falls back to the default.
 
+
+## ADR-046: The Dashboard Shows the Platform and Each System
+- **Context**: #79 asks for a platform view and a per-system view. The keyed `/api/systems` view includes repositories, Octopus URLs, Azure subscriptions and resource groups.
+- **Decision**: the public dashboard gets a systems strip with one card per mirrored system. A card shows its stages, the version in production per deployable, events in the last 24 hours, and active drift. The strip also shows the twin's own and unrecognized event counts. Selecting a card lists that system's 25 latest events from the last 24 hours.
+  - The strip is fed by two public endpoints, `GET /api/dashboard/systems` and `GET /api/dashboard/systems/{id}/events`.
+  - Their shapes leave out addresses and subscription ids, which stay on the keyed `/api/systems`. The event fields are the ones the dashboard's event ticker already shows publicly.
+  - The strip is always live: time travel does not apply to it. Event links open only for `http(s)` URLs.
+- **Trade-off**: the per-system list reads the same bounded journal scan as the keyed query. A quiet system beside a busy one can show fewer than 25 events, and the strip says "partial count" when the scan limit is reached.
+
 ## ADR-047: Connector Instances Come from Configuration; Each Verifies Its Own Webhooks
 - **Context**: each system can have its own Octopus instance and space (#78). Before this change the twin ran exactly four instances, all for the primary system, and every webhook used one shared secret.
 - **Decision**:
