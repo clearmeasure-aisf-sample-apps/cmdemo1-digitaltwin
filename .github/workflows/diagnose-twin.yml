@@ -3,6 +3,11 @@ name: Diagnose Digital Twin Container App
 # Manual, read-only diagnostics for the twin container app and its SQL database (never prints secrets).
 on:
   workflow_dispatch:
+    inputs:
+      scale:
+        description: "Optional: scale the prod twin database (S0-5GB or Basic-2GB); empty = diagnostics only"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,6 +27,24 @@ jobs:
           az login --service-principal -u "$ARM_CLIENT_ID" -p "$ARM_CLIENT_SECRET" --tenant "$ARM_TENANT_ID" --output none
           az account set --subscription "$ARM_SUBSCRIPTION_ID"
           az extension add --name containerapp --upgrade --only-show-errors --output none
+
+      - name: Scale the prod twin database (ARM only, no SQL)
+        if: inputs.scale != ''
+        env:
+          SCALE: ${{ inputs.scale }}
+        run: |
+          set -euo pipefail
+          RG=rg-cmdemo1-nonprod
+          SERVER=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-cmdemo1-twin')].name | [0]" -o tsv)
+          show() { az sql db show -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin --query "{sku:currentServiceObjectiveName, maxSizeBytes:maxSizeBytes, status:status}" -o jsonc; }
+          echo "== before"; show
+          case "$SCALE" in
+            S0-5GB) az sql db update -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin --edition Standard --service-objective S0 --max-size 5GB --output none ;;
+            Basic-2GB) az sql db update -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin --edition Basic --service-objective Basic --max-size 2GB --output none ;;
+            *) echo "unknown scale $SCALE" >&2; exit 1 ;;
+          esac
+          echo "== after"; show
+          az sql db list-usages -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin -o table || true
 
       - name: Revisions and replicas (read-only)
         run: |
