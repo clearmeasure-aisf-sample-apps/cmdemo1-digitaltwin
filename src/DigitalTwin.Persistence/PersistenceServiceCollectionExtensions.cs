@@ -74,6 +74,7 @@ public static partial class PersistenceServiceCollectionExtensions
                     await db.Database.ExecuteSqlRawAsync(ChainIndexDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(TwinDbContext.RecentJournalIndexDdl("dbo"), ct);
                     await db.Database.ExecuteSqlRawAsync(TypeTimeIndexDdl, ct);
+                    await EnableAsyncStatisticsAsync(db, logger, ct);
                     // A rebuild interrupted by a restart left its shadow behind; live tables were never touched.
                     await services.GetRequiredService<IRebuildTarget>().DiscardAsync(ct);
                 }
@@ -86,6 +87,49 @@ public static partial class PersistenceServiceCollectionExtensions
             }
         }
     }
+
+    /// <summary>
+    /// Queries compile on the statistics they have while a stale one refreshes in the background: on S0 a synchronous
+    /// auto-update after a large compaction (STATMAN over the journal) held a storage read and IO at 100% for minutes
+    /// and pushed live intake past its 30-second command timeout (Nov 30). Best effort: the twin runs either way.
+    /// </summary>
+    private static async Task EnableAsyncStatisticsAsync(TwinDbContext db, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            var on = await db.Database.SqlQueryRaw<bool>(AsyncStatisticsQuery).SingleAsync(ct);
+            if (!on)
+            {
+                // Azure SQL: ALTER DATABASE must be the only statement in its batch, so the check above is a separate query.
+                db.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
+                await db.Database.ExecuteSqlRawAsync("ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS_ASYNC ON", ct);
+            }
+            // A finished background update waits at low priority for its schema lock instead of queueing intake behind it.
+            var lowPriority = await db.Database.SqlQueryRaw<int>(LowPriorityQuery).ToListAsync(ct);
+            if (lowPriority is [0])
+            {
+                db.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
+                await db.Database.ExecuteSqlRawAsync("ALTER DATABASE SCOPED CONFIGURATION SET ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY = ON", ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogAsyncStatisticsFailed(logger, ex);
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(null);
+        }
+    }
+
+    private const string AsyncStatisticsQuery = "SELECT is_auto_update_stats_async_on AS [Value] FROM sys.databases WHERE database_id = DB_ID()";
+
+    /// <summary>No row where the option does not exist (before SQL Server 2022): then nothing is set.</summary>
+    private const string LowPriorityQuery =
+        "SELECT CAST(value AS int) AS [Value] FROM sys.database_scoped_configurations WHERE name = 'ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY'";
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not turn on asynchronous statistics updates; queries keep waiting on stale statistics")]
+    private static partial void LogAsyncStatisticsFailed(ILogger logger, Exception ex);
 
     private const string ProjectionVersionsDdl = """
         IF OBJECT_ID('dbo.TwinProjectionVersions') IS NULL

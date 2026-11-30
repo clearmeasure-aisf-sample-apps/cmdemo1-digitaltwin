@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 namespace DigitalTwin.Application.Workers;
 
 /// <summary>
-/// Runs raw intake retention, then journal retention, once a day (first run shortly after start). Around each run the
+/// Runs raw intake retention, then journal retention, once a day (first run shortly after start; every few hours while
+/// journal retention has capped days left over). Around each run the
 /// index shedder checks the database's free space: at the size quota it sheds the optional raw intake index and
 /// retention runs on the short relief cadence until the index can be restored.
 /// </summary>
@@ -25,8 +26,11 @@ public sealed partial class RawIntakeRetentionHostedService(
     [LoggerMessage(Level = LogLevel.Information, Message = "Raw intake retention: archived {Days} day(s), {Events} event(s); skipped: {Skipped}")]
     private partial void LogRun(int days, int events, string? skipped);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Journal retention: archived {Days} day(s), removed {State} superseded state and {Lifecycle} lifecycle row(s); skipped: {Skipped}")]
-    private partial void LogJournal(int days, int state, int lifecycle, string? skipped);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Journal retention: archived {Days} day(s), removed {State} superseded state and {Lifecycle} lifecycle row(s); skipped: {Skipped}; days left over: {Backlog}")]
+    private partial void LogJournal(int days, int state, int lifecycle, string? skipped, bool backlog);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention: index statistics refresh failed (not fatal; asynchronous auto-update statistics catches up): {Error}")]
+    private partial void LogJournalStatisticsFailed(string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention failed; next attempt at the next interval")]
     private partial void LogJournalFailed(Exception ex);
@@ -63,24 +67,52 @@ public sealed partial class RawIntakeRetentionHostedService(
             }
 
             // Independent of raw retention: one failing must not keep the other from running for another day.
-            try
-            {
-                if (journalOptions.Value.Enabled)
-                {
-                    var journal = await journalRetention.StartOrJoin(null).WaitAsync(stoppingToken);
-                    var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
-                    var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
-                    LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped);
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-            {
-                LogJournalFailed(ex);
-            }
+            var backlog = await RunJournalRetentionAsync(stoppingToken);
 
             await ShedOrRestoreAsync(stoppingToken);
-            await Task.Delay(shedder.UnderPressure ? sheddingOptions.Value.ReliefInterval : retentionOptions.Value.Interval, timeProvider, stoppingToken);
+            await Task.Delay(NextDelay(shedder.UnderPressure, backlog, sheddingOptions.Value.ReliefInterval, journalOptions.Value.BacklogInterval, retentionOptions.Value.Interval), timeProvider, stoppingToken);
         }
+    }
+
+    /// <summary>One journal retention pass, logged; true when it left days over (the next pass comes on the backlog cadence).</summary>
+    public async Task<bool> RunJournalRetentionAsync(CancellationToken ct)
+    {
+        if (!journalOptions.Value.Enabled)
+        {
+            return false;
+        }
+        try
+        {
+            var journal = await journalRetention.StartOrJoin(null).WaitAsync(ct);
+            var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
+            var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
+            LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog);
+            if (journal.StatisticsError is not null)
+            {
+                LogJournalStatisticsFailed(journal.StatisticsError);
+            }
+            return journal.Backlog;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogJournalFailed(ex);
+            return false;
+        }
+    }
+
+    /// <summary>The shortest cadence that applies: relief while the database is full, backlog while journal days are left over, else daily.</summary>
+    public static TimeSpan NextDelay(bool underPressure, bool journalBacklog, TimeSpan relief, TimeSpan backlog, TimeSpan interval)
+    {
+        var delay = interval;
+        if (journalBacklog && backlog < delay)
+        {
+            delay = backlog;
+        }
+        if (underPressure && relief < delay)
+        {
+            delay = relief;
+        }
+        return delay;
     }
 
     private async Task ShedOrRestoreAsync(CancellationToken ct)
