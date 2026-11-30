@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Replay checks for the twin's tdd and uat instances (#77): a release must pass them there before prod deploys it.
+#   1. Durable intake: signed test webhooks are captured and processed into the event journal, with no dead letters.
+#   2. Replay: rebuild all twin state from raw events twice. Pass 1 must swap with identical read models and no failed
+#      raw events; pass 2 must be identical in every fingerprint, journal included.
+# tdd and uat have their own small database (no polling), so the rebuild is quick and never touches prod.
+# Needs TWIN_URL, TWIN_API_KEY and WEBHOOK_SECRET (that environment's own values). Secrets are never echoed.
+set -euo pipefail
+: "${TWIN_URL:?}" "${TWIN_API_KEY:?}" "${WEBHOOK_SECRET:?}"
+TWIN_URL="${TWIN_URL%/}"
+LABEL="${REPLAY_LABEL:-$(date -u +%Y%m%d%H%M%S)}"
+K="X-Twin-Key: ${TWIN_API_KEY}"
+get() { curl -fsS -m 90 --retry 5 --retry-all-errors --retry-delay 15 "$@"; }
+
+echo "== Replay check 1: signed webhooks through durable intake"
+DELIVERIES=()
+for n in 1 2 3; do
+  DELIVERY="twin-replay-${LABEL}-${n}"
+  BODY=$(jq -cn --arg d "$DELIVERY" '{zen:"Twin replay check", hook_id:0, repository:{name:"cmdemo1-digitaltwin", full_name:"clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin"}, sender:{login:"twin-replay-check"}, delivery:$d}')
+  SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -r | cut -d' ' -f1)
+  get -X POST "${TWIN_URL}/hooks/github" -H "Content-Type: application/json" -H "X-GitHub-Event: ping" \
+    -H "X-GitHub-Delivery: ${DELIVERY}" -H "X-Hub-Signature-256: sha256=${SIG}" -d "$BODY" | jq -e '.captured == true' >/dev/null
+  DELIVERIES+=("github:${DELIVERY}")
+done
+KEYS=$(printf '%s\n' "${DELIVERIES[@]}" | jq -R . | jq -sc .)
+for i in $(seq 1 150); do
+  FOUND=$(get -H "$K" "${TWIN_URL}/api/events?source=GitHub&limit=200" | jq --argjson keys "$KEYS" '[.[] | select(.idempotencyKey as $k | $keys | index($k))] | length')
+  if [ "$FOUND" -eq "${#DELIVERIES[@]}" ]; then echo "All ${FOUND} test webhooks processed into the journal"; break; fi
+  if [ "$i" -eq 150 ]; then echo "Only ${FOUND}/${#DELIVERIES[@]} test webhooks were processed within 5 minutes" >&2; exit 1; fi
+  sleep 2
+done
+for i in $(seq 1 60); do
+  INTAKE=$(get -H "$K" "${TWIN_URL}/api/intake")
+  if echo "$INTAKE" | jq -e '.depth == 0' >/dev/null; then break; fi
+  sleep 5
+done
+echo "$INTAKE" | jq -c '{transport, depth, deadLetterCount, capturedTotal, processedTotal}'
+echo "$INTAKE" | jq -e '.depth == 0 and .deadLetterCount == 0 and .capturedTotal == .processedTotal' >/dev/null \
+  || { echo "Intake did not settle with zero dead letters" >&2; exit 1; }
+
+echo "== Replay check 2: rebuild from raw events twice"
+rebuild() {
+  local previous="$1" status=""
+  get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false" >/dev/null
+  for i in $(seq 1 180); do
+    status=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/status")
+    if echo "$status" | jq -e --arg p "$previous" '.running == false and ((.lastReport != null and .lastReport.startedAt != $p) or .lastError != null)' >/dev/null; then break; fi
+    if [ "$i" -eq 180 ]; then echo "Rebuild did not finish within 15 minutes" >&2; exit 1; fi
+    sleep 5
+  done
+  echo "$status" | jq -c '{lastError, report: (.lastReport | {swapped, identical, readModelsIdentical, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences})}' >&2
+  printf '%s' "$status"
+}
+FIRST=$(rebuild "")
+echo "$FIRST" | jq -e '.lastError == null and .lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0' >/dev/null \
+  || { echo "Rebuild pass 1 did not reproduce identical read models" >&2; exit 1; }
+SECOND=$(rebuild "$(echo "$FIRST" | jq -r .lastReport.startedAt)")
+echo "$SECOND" | jq -e '.lastError == null and .lastReport.identical == true' >/dev/null \
+  || { echo "Rebuild pass 2 was not identical" >&2; exit 1; }
+echo "Replay checks passed: $(echo "$SECOND" | jq -r .lastReport.rawEventsReplayed) raw events replayed twice with identical results"
