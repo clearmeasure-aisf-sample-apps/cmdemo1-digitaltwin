@@ -97,7 +97,7 @@ public static partial class DomainTranslator
         {
             rule = null;
             var fact = input.Fact;
-            if (input.Route.Scope == FactScope.Platform)
+            if (input.Route.Scope == FactScope.Platform || (fact.Source == EventSourceKind.Azure && registry.IsTwinPipeline(fact.PipelineId)))
             {
                 Dispose(index, fact, TranslationOutcome.Ignored, TranslationRules.PlatformOwnRuleId, "The twin's own repository, pipeline or resources (ADR-002)", null);
                 return null;

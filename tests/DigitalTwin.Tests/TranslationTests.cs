@@ -272,6 +272,14 @@ public sealed class TranslationTests
         Assert.Equal(TranslationRules.PlatformOwnRuleId, Assert.Single(result.Dispositions).RuleId);
     }
 
+    [Fact]
+    public void AzureWritesToTheTwinsOwnResourcesAreIgnoredNotUnrecognized()
+    {
+        var result = TranslationFixtures.Translate(TranslationFixtures.AzureWrite("ca-cmdemo1-twin", "rg-cmdemo1-nonprod", "deployer", T0));
+        Assert.Empty(result.Events);
+        Assert.Equal(TranslationRules.PlatformOwnRuleId, Assert.Single(result.Dispositions).RuleId);
+    }
+
     // ---------------- Determinism ----------------
 
     [Fact]

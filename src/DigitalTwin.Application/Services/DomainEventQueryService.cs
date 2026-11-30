@@ -80,7 +80,7 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
         {
             return null;
         }
-        var byKey = facts.ToDictionary(f => f.IdempotencyKey, StringComparer.Ordinal);
+        var byKey = facts.GroupBy(f => f.IdempotencyKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var dispositions = result.Dispositions.ToDictionary(d => d.IdempotencyKey, StringComparer.Ordinal);
         var evidence = ev.EvidenceKeys
             .Where(byKey.ContainsKey)
