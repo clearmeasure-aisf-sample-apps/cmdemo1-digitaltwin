@@ -222,7 +222,7 @@ public sealed class Slice3ATranslationTests
         var result = Translate(T0.AddHours(2), [UiProvenance], Deploy("Prod", T0), Deploy("Prod", T0.AddHours(1), id: "Deployments-72"));
 
         Assert.Single(result.Events, e => e.Type == DomainEventTypes.ChangeDelivered);
-        Assert.Equal(2, result.Events.Count(e => e.Type == DomainEventTypes.RolledOut && e.Stage == "prod"));
+        Assert.Equal(2, result.Events.Count(e => e is { Type: DomainEventTypes.RolledOut, Stage: "prod" }));
     }
 
     [Fact]

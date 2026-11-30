@@ -512,14 +512,14 @@ public sealed record StageInferenceRule(string Stage, string[] NameContains, str
 public sealed record AzureResourceRule(string PipelineId, string[]? NameTokens = null, string[]? NameContains = null, string[]? ResourceGroups = null)
 {
     // A platform file may leave a list out; it is then empty, never null.
-    public string[] NameTokens { get; init; } = NameTokens ?? [];
-    public string[] NameContains { get; init; } = NameContains ?? [];
-    public string[] ResourceGroups { get; init; } = ResourceGroups ?? [];
+    public string[] NameTokens { get; } = NameTokens ?? [];
+    public string[] NameContains { get; } = NameContains ?? [];
+    public string[] ResourceGroups { get; } = ResourceGroups ?? [];
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public bool HasMatcher => NameTokens.Length + NameContains.Length + ResourceGroups.Length > 0;
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public bool HasBlankValue => NameTokens.Concat(NameContains).Concat(ResourceGroups).Any(string.IsNullOrWhiteSpace);
 }
 

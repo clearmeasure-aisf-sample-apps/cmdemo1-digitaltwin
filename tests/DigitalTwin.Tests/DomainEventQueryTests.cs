@@ -96,16 +96,16 @@ public sealed class DomainEventQueryServiceTests : IAsyncLifetime, IAsyncDisposa
     [Fact]
     public async Task AProdRolloutWhoseReleaseNamesItsCommitIsADelivery()
     {
-        Assert.Empty((await _domain.QueryAsync(null, null, null, null, DomainEventTypes.ChangeDelivered, 10, default)).Events);
+        Assert.Empty((await _domain.QueryAsync(null, null, null, null, DomainEventTypes.ChangeDelivered, 10, CancellationToken.None)).Events);
 
         await _store.UpsertReleasesAsync(
         [
             new ReleaseSnapshot { ReleaseId = "Releases-166", ProjectSlug = "cmdemo1-ui", PipelineId = "app-ui", DeployableName = "ui", Version = "1.0.166", GitCommitSha = "7222d407c4ab", CreatedAt = Now.AddHours(-3) },
             new ReleaseSnapshot { ReleaseId = "Releases-167", ProjectSlug = "cmdemo1-ui", PipelineId = "app-ui", DeployableName = "ui", Version = "1.0.167", GitCommitSha = null, CreatedAt = Now.AddHours(-1) }
-        ], default);
+        ], CancellationToken.None);
         var domain = new DomainEventQueryService(_store, new SystemRouter(new SystemRegistry([PlatformDefinition.Cmdemo1()])), new ManualClock(Now));
 
-        var delivered = Assert.Single((await domain.QueryAsync(null, "cmdemo1", null, null, DomainEventTypes.ChangeDelivered, 10, default)).Events);
+        var delivered = Assert.Single((await domain.QueryAsync(null, "cmdemo1", null, null, DomainEventTypes.ChangeDelivered, 10, CancellationToken.None)).Events);
         Assert.Equal(("1.0.166", "7222d407c4ab", "prod"), (delivered.Version, delivered.Commit, delivered.Stage));
         Assert.Equal("Work Orders UI 1.0.166 (7222d40) delivered to Prod", delivered.Title);
     }

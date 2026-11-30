@@ -194,7 +194,7 @@ public static partial class DomainTranslator
                 .GroupBy(p => DeliveryKey(p.SystemId, p.PipelineId, p.Version))
                 .ToDictionary(g => g.Key, g => g.Select(p => p.Commit.Trim().ToLowerInvariant()).Order(StringComparer.Ordinal).First(), StringComparer.Ordinal);
             var events = _order.Select(id => _events[id]).ToList();
-            var merges = events.Where(e => e.Type == DomainEventTypes.ChangeMerged && e.Commit is { Length: > 0 })
+            var merges = events.Where(e => e is { Type: DomainEventTypes.ChangeMerged, Commit.Length: > 0 })
                 .OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal)
                 .ToList();
             var delivered = new HashSet<string>(StringComparer.Ordinal);
