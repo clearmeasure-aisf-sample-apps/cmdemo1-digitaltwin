@@ -5,13 +5,19 @@
 # other cmdemo1 projects are promoted from GitHub). Fails, and promotes no further, as soon as one deployment does not
 # succeed. PROMOTE=false only follows deployments the lifecycle or a person starts.
 set -euo pipefail
-: "${OCTOPUS_URL:?}" "${OCTOPUS_API_KEY:?}" "${VERSION:?}" "${PACKAGE_FILE:?}"
+# Credential: OCTOPUS_ACCESS_TOKEN (OctopusDeploy/login, GitHub OIDC; CI) or OCTOPUS_API_KEY (an operator). Never echoed.
+: "${OCTOPUS_URL:?}" "${VERSION:?}" "${PACKAGE_FILE:?}"
 SPACE="${SPACE:-Spaces-355}"
 PROJECT="${PROJECT:-cmdemo1-digitaltwin}"
 ENVIRONMENTS="${ENVIRONMENTS:-tdd uat prod}"
 PROMOTE="${PROMOTE:-true}"
 B="${OCTOPUS_URL%/}"
-H="X-Octopus-ApiKey: ${OCTOPUS_API_KEY}"
+if [ -n "${OCTOPUS_ACCESS_TOKEN:-}" ]; then H="Authorization: Bearer ${OCTOPUS_ACCESS_TOKEN}"
+elif [ -n "${OCTOPUS_API_KEY:-}" ]; then H="X-Octopus-ApiKey: ${OCTOPUS_API_KEY}"
+else echo "No Octopus credential: OCTOPUS_ACCESS_TOKEN (OctopusDeploy/login) or OCTOPUS_API_KEY" >&2; exit 1; fi
+# Release notes name the commit ("Build <run> of <sha>, committed <time>"), as the other cmdemo1 apps' do: the system's
+# auto-promote reads the commit from them (pipeline standard step 10).
+RELEASE_NOTES="${RELEASE_NOTES:-}"
 # Octopus Cloud answers 503 now and then; every call retries with backoff and shows the response body if it still fails.
 api() {
   local out
@@ -29,8 +35,8 @@ api -X POST -F "file=@${PACKAGE_FILE}" "${B}/api/${SPACE}/packages/raw?overwrite
 PROJECT_ID=$(api "${B}/api/${SPACE}/projects/${PROJECT}" | jq -r .Id)
 RELEASE_ID=$(curl -sS -H "$H" "${B}/api/${SPACE}/projects/${PROJECT_ID}/releases/${VERSION}" | jq -r '.Id // empty')
 if [ -z "$RELEASE_ID" ]; then
-  RELEASE_ID=$(jq -n --arg space "$SPACE" --arg project "$PROJECT" --arg v "$VERSION" \
-      '{spaceIdOrName: $space, projectName: $project, releaseVersion: $v, packageVersion: $v}' \
+  RELEASE_ID=$(jq -n --arg space "$SPACE" --arg project "$PROJECT" --arg v "$VERSION" --arg notes "$RELEASE_NOTES" \
+      '{spaceIdOrName: $space, projectName: $project, releaseVersion: $v, packageVersion: $v} + (if $notes == "" then {} else {releaseNotes: $notes} end)' \
     | api -X POST -H "Content-Type: application/json" -d @- "${B}/api/${SPACE}/releases/create/v1" | jq -r .ReleaseId)
 fi
 echo "Release ${VERSION}: ${RELEASE_ID} (${B}/app#/${SPACE}/projects/${PROJECT}/deployments/releases/${VERSION})"

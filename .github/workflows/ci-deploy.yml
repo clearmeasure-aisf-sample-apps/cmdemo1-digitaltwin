@@ -173,8 +173,21 @@ jobs:
     if: github.event_name != 'pull_request' && vars.TWIN_OCTOPUS_RELEASES != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # Pipeline standard step 9: Octopus through GitHub OIDC (OctopusDeploy/login, service account cmdemo1-github,
+    # OIDC identity cmdemo1-digitaltwin-release, subject <repo>:environment:release), like the other cmdemo1 apps:
+    # no stored Octopus API key for the release.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Octopus login (OIDC)
+        uses: OctopusDeploy/login@v2
+        with:
+          server: ${{ vars.OCTOPUS_URL }}
+          service_account_id: ${{ vars.OCTOPUS_SERVICE_ACCOUNT_ID }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -183,9 +196,9 @@ jobs:
 
       - name: Release through Octopus (tdd, uat, prod)
         env:
-          OCTOPUS_URL: ${{ secrets.OCTOPUS_URL }}
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
           VERSION: ${{ needs.release-candidate.outputs.version }}
+          RELEASE_NOTES: "Build ${{ github.run_number }} of ${{ github.sha }}, committed ${{ github.event.head_commit.timestamp }}"
           PACKAGE_FILE: out/cmdemo1-digitaltwin.${{ needs.release-candidate.outputs.version }}.zip
           SPACE: ${{ vars.TWIN_OCTOPUS_SPACE || 'Spaces-355' }}
           PROJECT: ${{ vars.TWIN_OCTOPUS_PROJECT || 'cmdemo1-digitaltwin' }}
