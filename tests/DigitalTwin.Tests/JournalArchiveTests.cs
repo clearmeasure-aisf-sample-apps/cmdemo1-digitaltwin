@@ -193,16 +193,24 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             Lifecycle("plain", "twin.test.unlisted", Day1.AddHours(4), null, EventOutcome.Success),
             Lifecycle("kept-chain", keep.Always[0], Day1.AddHours(5), "chain-3", EventOutcome.Success),
             Lifecycle("no-chain", keep.Always[0], Day1.AddHours(6), null, EventOutcome.Success),
+            Lifecycle("chainless-failure", keep.FailuresOnly[0], Day1.AddHours(7), null, EventOutcome.Failure),
+            Lifecycle("previous-day", "twin.test.unlisted", Day1.AddHours(-1), null, EventOutcome.Success),
             Lifecycle("next-day", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
         ], default);
+        // More than one delete batch (500) of plain rows.
+        foreach (var batch in Enumerable.Range(0, 1100).Chunk(250))
+        {
+            await store.AppendEventsIfNewAsync(
+                [.. batch.Select(i => Lifecycle($"bulk-{i}", "twin.test.unlisted", Day1.AddHours(8).AddSeconds(i), null, EventOutcome.Success))], default);
+        }
 
         var compaction = await store.CompactJournalAsync(Day1, Day2, keep, default);
 
-        Assert.Equal(3, compaction.LifecycleRows);
-        Assert.Equal(4, await app.ScalarAsync(
-            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:kept-failure', 'test:config', 'test:kept-chain', 'test:next-day')"));
+        Assert.Equal(1104, compaction.LifecycleRows);
+        Assert.Equal(5, await app.ScalarAsync(
+            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:kept-failure', 'test:config', 'test:kept-chain', 'test:previous-day', 'test:next-day')"));
         Assert.Equal(0, await app.ScalarAsync(
-            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:chain-success', 'test:plain', 'test:no-chain')"));
+            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:chain-success', 'test:plain', 'test:no-chain', 'test:chainless-failure') OR IdempotencyKey LIKE 'test:bulk-%'"));
     }
 
     [Fact]

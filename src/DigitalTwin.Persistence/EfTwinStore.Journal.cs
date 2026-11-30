@@ -198,6 +198,7 @@ public sealed partial class EfTwinStore
                 removable.Add(c);
             }
         }
+        // Lazy on purpose: a day decided by an earlier chunk skips its remaining undecided rows (fewer key lookups).
         var decidedDays = stopAtFirstPerDay ? removable.Select(r => JournalArchiveFormat.DayOf(r.OccurredAt)).ToHashSet() : [];
         var sql = "SELECT e.* FROM " + JournalTable(db) + " e JOIN OPENJSON({0}) WITH (Id bigint '$') j ON e.Id = j.Id";
         var toFetch = undecided.Values.Where(u => !decidedDays.Contains(JournalArchiveFormat.DayOf(u.OccurredAt))).Select(u => u.Id);
@@ -205,9 +206,15 @@ public sealed partial class EfTwinStore
         {
             var rows = await db.ObservedEvents.FromSqlRaw(sql, JsonSerializer.Serialize(chunk)).AsNoTracking()
                 .Select(e => new { e.Id, e.EventType, e.ChainId, e.Outcome }).ToListAsync(ct);
-            removable.AddRange(rows
-                .Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome }))
-                .Select(r => undecided[r.Id]));
+            foreach (var row in rows.Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome })))
+            {
+                var candidate = undecided[row.Id];
+                removable.Add(candidate);
+                if (stopAtFirstPerDay)
+                {
+                    decidedDays.Add(JournalArchiveFormat.DayOf(candidate.OccurredAt));
+                }
+            }
         }
         return removable;
     }
