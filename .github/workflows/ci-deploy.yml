@@ -79,27 +79,6 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
 
-  # TEMP (removed before merge): writes today's Qodana findings as the committed baseline, as cmdemo1-dashboard did (#2828).
-  qodana-baseline-bootstrap:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: JetBrains/qodana-action@v2026.3
-        with:
-          args: --linter,jetbrains/qodana-cdnet:latest,--solution,cmdemo1-digitaltwin.sln
-          results-dir: ${{ runner.temp }}/qodana/results
-          upload-result: false
-          use-caches: false
-          pr-mode: false
-          post-pr-comment: false
-          use-annotations: false
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qodana-baseline
-          path: ${{ runner.temp }}/qodana/results/qodana.sarif.json
-          if-no-files-found: error
-
   release-candidate:
     needs: build-and-test
     if: github.event_name != 'pull_request' && needs.build-and-test.result == 'success'
