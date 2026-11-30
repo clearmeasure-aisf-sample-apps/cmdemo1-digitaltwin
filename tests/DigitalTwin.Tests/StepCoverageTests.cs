@@ -143,7 +143,7 @@ public sealed class StepCoverageTests
         Assert.Equal(["Record database schema", "Update deployable", "Verify deployable"], coverage.NotReached);
         Assert.DoesNotContain("Update deployable", coverage.Missing);
         Assert.Equal(1, deployment.StepTotals!.Failed);
-        Assert.Contains("Migrate database", deployment.DecidingSteps ?? []);
+        Assert.Contains("Migrate database", deployment.DecidingSteps);
         Assert.Equal(6, deployment.StepTotals.Skipped); // the three not reached and the three revert steps
         Assert.Equal(0, deployment.StepTotals.Canceled);
         Assert.True(deployment.StepTotals.StepSeconds > 0);
@@ -355,8 +355,9 @@ public sealed class StepCoverageTests
 
         var rerun = Assert.Single(Translate(facts, Shape()).Events, e => e.Type == DomainEventTypes.BuildSucceeded);
 
-        Assert.Equal(["Security Scan"], rerun.StepCoverage?.Skipped);
-        Assert.Empty(rerun.StepCoverage?.Missing ?? ["none"]);
+        Assert.NotNull(rerun.StepCoverage);
+        Assert.Equal(["Security Scan"], rerun.StepCoverage.Skipped);
+        Assert.Empty(rerun.StepCoverage.Missing);
     }
 
     [Fact]
@@ -372,7 +373,7 @@ public sealed class StepCoverageTests
 
     private static ObservedEvent Attempt2(ObservedEvent fact)
     {
-        fact.PayloadJson = (fact.PayloadJson ?? "").Replace("\"run_attempt\":1", "\"run_attempt\":2", StringComparison.Ordinal);
+        fact.PayloadJson = fact.PayloadJson.Replace("\"run_attempt\":1", "\"run_attempt\":2", StringComparison.Ordinal);
         if (fact.SubjectId.EndsWith(":1", StringComparison.Ordinal))
         {
             fact.SubjectId = fact.SubjectId[..^1] + "2";
