@@ -356,3 +356,15 @@ Following the domain research in the prompt's prior-art references:
   - **Budget guard:** `POST /api/admin/rebuild` refuses with 409 when the projected peak exceeds `Twin:Storage:RebuildPeakBudgetMb` (1,500 MB). The projection is the live database plus a copy of every rebuilt table. `force=true` overrides. Deploys refuse the same way: the health gate in tdd, uat and prod and the GitHub deploy job check `/api/storage` `rebuild.withinBudget`. `TWIN_ALLOW_OVER_BUDGET=true` overrides it, for example to ship the fix that frees space.
 - **Trade-off**: a lifecycle event that arrived after its day was archived, and that the next retention run has not merged yet, is dropped from SQL by a rebuild's compaction. It is still in the raw archive, which a rebuild replays.
 
+
+## ADR-037: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
+
+- **Context**: on Nov 29 the Basic-tier database reached 2,046.5 of 2,048 MB (raw intake 1,219 MB, journal 767 MB). At the quota even deletes fail (row versions and ghost records need pages), so retention could not prune, webhook capture returned 503, and every startup recreated `ix_raw_intake_received` if it was missing.
+- **Decision**:
+  - **Shed:** `RawIntakeIndexShedder` drops `ix_raw_intake_received` when less than `Twin:IndexShedding:ShedBelowFreePercent` (5%) of the cap is free. Its pages give retention the room to start deleting.
+  - **Read without it:** retention's received_at lookups use the covering `ix_raw_intake_pending` index while it is shed (a narrow scan, no payload reads). No reader requires the shed index.
+  - **Prune in small batches:** 100-row deletes, and a delete that hits the quota (40544, 1105) waits 15 s to 2 min for cleanup and retries instead of abandoning the run. While shed, retention runs every `ReliefInterval` (15 min) instead of daily.
+  - **Restore:** the index is recreated (online where the edition allows) only once at least `RestoreAtFreePercent` (25%) is free. Startup no longer recreates it on an existing table. The gap between 5% and 25% keeps it from flapping.
+  - **Visible:** `/api/storage` reports `rawIndex` (present, last action, free percent, MB freed).
+- **Trade-off**: while shed, day discovery and paging scan the narrow pending index instead of seeking. That costs seconds on the Basic tier, not the payload scans the earlier retention fixes removed.
+- **Verified by** `IndexSheddingTests` (decisions, hysteresis, idempotence, quota backoff) and `RetentionArchiveTests.WithTheReceivedIndexShedRetentionStillPrunesAndTheShedderRestoresIt` (SQL Server).

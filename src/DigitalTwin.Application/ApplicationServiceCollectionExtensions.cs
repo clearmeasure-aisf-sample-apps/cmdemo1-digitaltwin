@@ -6,6 +6,7 @@ using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.Projections;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DigitalTwin.Application;
 
@@ -41,6 +42,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<MaintenanceLock>();
         services.AddSingleton<RawIntakeHistory>();
         services.AddSingleton<RawIntakeRetentionService>();
+        services.Configure<IndexSheddingOptions>(configuration.GetSection("Twin:IndexShedding"));
+        services.TryAddSingleton<IRawIntakeIndexMaintenance, NoRawIntakeIndexMaintenance>();
+        services.AddSingleton<RawIntakeIndexShedder>();
         services.AddHostedService<RawIntakeRetentionHostedService>();
         services.AddSingleton<RebuildPreflight>();
         services.AddSingleton<IntakeRebuildService>();

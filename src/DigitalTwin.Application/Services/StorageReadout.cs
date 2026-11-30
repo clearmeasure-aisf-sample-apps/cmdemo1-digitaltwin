@@ -23,8 +23,11 @@ public sealed record StorageJournalDto(long Rows, long StateRows, long DriftRows
 /// <param name="ProjectedPeakMb">Live database plus a shadow copy of every rebuilt table.</param>
 public sealed record StorageRebuildDto(double ProjectedPeakMb, double BudgetMb, bool WithinBudget);
 
+/// <param name="Present">Whether the optional raw intake index exists right now (shed at the size quota, restored once there is room).</param>
+public sealed record StorageRawIndexDto(string Name, bool Present, string LastAction, double? FreePercent, double FreedMb, DateTimeOffset? At, string? LastError);
+
 public sealed record StorageReadoutDto(DateTimeOffset At, StorageDatabaseDto Database, StorageRawDto RawIntake, StorageJournalDto Journal, StorageRebuildDto Rebuild, bool ArchiveEnabled,
-    IReadOnlyDictionary<string, long>? TimingsMs = null);
+    IReadOnlyDictionary<string, long>? TimingsMs = null, StorageRawIndexDto? RawIndex = null);
 
 /// <summary>
 /// Database, raw intake, journal and archive sizes, and whether a rebuild would fit the budget. Computed in the background
@@ -35,6 +38,8 @@ public sealed class StorageReadout(
     IRawIntakeStore rawStore,
     IRawIntakeArchive archive,
     IJournalArchive journalArchive,
+    IRawIntakeIndexMaintenance rawIndex,
+    RawIntakeIndexShedder shedder,
     IOptions<RetentionOptions> retention,
     IOptions<JournalRetentionOptions> journalRetention,
     IOptions<StorageOptions> options,
@@ -84,6 +89,12 @@ public sealed class StorageReadout(
         }
     }
 
+    private StorageRawIndexDto RawIndexDto(bool present)
+    {
+        var s = shedder.Status;
+        return new StorageRawIndexDto(rawIndex.IndexName, present, s.LastAction.ToString(), s.FreePercent, s.FreedMb, s.At, s.LastError);
+    }
+
     private async Task<StorageReadoutDto> ComputeAsync(bool detail, CancellationToken ct)
     {
         var now = timeProvider.GetUtcNow();
@@ -99,6 +110,7 @@ public sealed class StorageReadout(
         var database = await Timed("database", () => store.GetDatabaseUsageAsync(ct));
         var raw = await Timed("rawStats", () => rawStore.GetStatsAsync(ct));
         var rawMb = await Timed("rawSize", () => rawStore.GetSizeMbAsync(ct));
+        var indexPresent = await Timed("rawIndex", () => rawIndex.ExistsAsync(ct));
         var days = await Timed("archiveDays", () => archive.ListDaysAsync(ct));
         var journal = await Timed("journal", () => store.GetJournalUsageAsync(detail, ct));
         var journalDays = await Timed("journalArchiveDays", () => journalArchive.ListDaysAsync(ct));
@@ -113,7 +125,8 @@ public sealed class StorageReadout(
                 journalDays.Count, journalMeta?.ArchivedThrough ?? (journalDays.Count > 0 ? JournalArchiveFormat.StartOf(journalDays[^1].AddDays(1)) : null), journal.Kinds),
             new StorageRebuildDto(peak, options.Value.RebuildPeakBudgetMb, peak <= options.Value.RebuildPeakBudgetMb),
             archive.IsEnabled,
-            timings);
+            timings,
+            RawIndexDto(indexPresent));
         return readout;
     }
 }
