@@ -429,6 +429,23 @@ public static partial class DomainTranslator
         /// One finished deployment step from Octopus task details (#82). Its kind is the discovered process step's kind (#80).
         /// A passed sign-off step is the sign-off answer itself, so it shares that event (and its "answered by").
         /// </summary>
+        private static string DeploymentStepOutcome(EventOutcome outcome) => outcome switch
+        {
+            EventOutcome.Success => StepOutcomes.Passed,
+            EventOutcome.Failure or EventOutcome.Error => StepOutcomes.Failed,
+            EventOutcome.Skipped => StepOutcomes.Skipped,
+            EventOutcome.Canceled => StepOutcomes.Canceled,
+            _ => StepOutcomes.Running
+        };
+
+        /// <summary>How a step's outcome reads ("passed with warnings") and its number and warning, when task details report them.</summary>
+        private static (string Shown, DeploymentStepMetrics? Metrics) StepMetricsOf(FactKeys keys, string outcome)
+        {
+            var warning = keys.StepWarning == true;
+            var shown = warning && outcome == StepOutcomes.Passed ? "passed with warnings" : outcome;
+            return (shown, keys.StepNumber is null && keys.StepWarning is null ? null : new DeploymentStepMetrics(keys.StepNumber, warning));
+        }
+
         private (DomainEvent, string)? DeploymentStep(TranslationInput input, PlatformDefinition system)
         {
             var fact = input.Fact;
@@ -444,24 +461,16 @@ public static partial class DomainTranslator
             {
                 return SignOff(input, system, TranslationRules.SignOffAnswered);
             }
-            var outcome = fact.Outcome switch
-            {
-                EventOutcome.Success => StepOutcomes.Passed,
-                EventOutcome.Failure or EventOutcome.Error => StepOutcomes.Failed,
-                EventOutcome.Skipped => StepOutcomes.Skipped,
-                EventOutcome.Canceled => StepOutcomes.Canceled,
-                _ => StepOutcomes.Running
-            };
+            var outcome = DeploymentStepOutcome(fact.Outcome);
             var stage = Stage(fact.StageName, system);
             var version = VersionOf(fact);
             var logical = $"deploystep:{deploymentId}:{AfterLast(fact.SourceEventId, '/')}";
             var keys = input.Keys;
-            var warning = keys.StepWarning == true;
-            var shown = warning && outcome == StepOutcomes.Passed ? "passed with warnings" : outcome;
+            var (shown, metrics) = StepMetricsOf(keys, outcome);
             return (Base(input, system, TranslationRules.DeploymentStep, DomainEventTypes.DeploymentStepCompleted, logical) with
             {
                 Title = $"{deployable.Label} {version ?? "release"} deployment to {Label(stage)}: step '{name}' {shown}",
-                DeploymentMetrics = keys.StepNumber is null && keys.StepWarning is null ? null : new DeploymentStepMetrics(keys.StepNumber, warning),
+                DeploymentMetrics = metrics,
                 PipelineId = deployable.PipelineId,
                 Deployable = deployable.Name,
                 Stage = stage,

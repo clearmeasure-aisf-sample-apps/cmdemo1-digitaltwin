@@ -6,7 +6,7 @@ using DigitalTwin.Core.Ports;
 namespace DigitalTwin.GitHub;
 
 /// <summary>Pure parsing of GitHub Actions workflows and the jobs of their latest default-branch run into build shapes.</summary>
-public static partial class GitHubShapeParser
+public static class GitHubShapeParser
 {
     public const string SourceName = "github";
 

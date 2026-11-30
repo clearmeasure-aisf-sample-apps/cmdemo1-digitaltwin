@@ -97,7 +97,8 @@ public sealed class StepCoverageTests
             TranslationFixtures.Run(107, "success", T0.AddMinutes(4))]);
 
         var build = Assert.Single(result.Events, e => e.Type == DomainEventTypes.BuildSucceeded);
-        Assert.Equal(2, build.StepMetrics!.Count);
+        Assert.NotNull(build.StepMetrics);
+        Assert.Equal(2, build.StepMetrics.Count);
         Assert.Equal(new TestCounts(1200, 0, 0), Assert.Single(build.StepMetrics, m => m.Tests is not null).Tests);
         Assert.Equal(new CoverageMeasure(82, 81), Assert.Single(build.StepMetrics, m => m.Coverage is not null).Coverage);
         Assert.Contains("1,200 passed", build.Title, StringComparison.Ordinal);
@@ -142,7 +143,10 @@ public sealed class StepCoverageTests
         Assert.Equal(["Record database schema", "Update deployable", "Verify deployable"], coverage.NotReached);
         Assert.DoesNotContain("Update deployable", coverage.Missing);
         Assert.Equal(1, deployment.StepTotals!.Failed);
-        Assert.Contains("Migrate database", deployment.DecidingSteps!);
+        Assert.Contains("Migrate database", deployment.DecidingSteps ?? []);
+        Assert.Equal(6, deployment.StepTotals.Skipped); // the three not reached and the three revert steps
+        Assert.Equal(0, deployment.StepTotals.Canceled);
+        Assert.True(deployment.StepTotals.StepSeconds > 0);
     }
 
     [Fact]
@@ -164,7 +168,7 @@ public sealed class StepCoverageTests
         var warned = TaskDetailsFixtures.WithStatus("details-ui-prod-success.json", "Verify deployable", "SuccessWithWarning");
         var result = Translate([.. UiProdSteps("Deployments-72", warned), ProdSucceeded("Deployments-72")], Shape());
 
-        var verify = Assert.Single(result.Events, e => e.Type == DomainEventTypes.DeploymentStepCompleted && e.StepName == "Verify deployable");
+        var verify = Assert.Single(result.Events, e => e is { Type: DomainEventTypes.DeploymentStepCompleted, StepName: "Verify deployable" });
         Assert.Equal(DeploymentStepKinds.HealthCheck, verify.StepKind);
         Assert.True(verify.DeploymentMetrics!.Warning);
         Assert.NotNull(verify.DeploymentMetrics.StepNumber);
@@ -198,7 +202,7 @@ public sealed class StepCoverageTests
         Assert.Equal(forward.Select(e => (e.Id, e.Title)), backward.Select(e => (e.Id, e.Title)));
         Assert.Equal(forward.Select(Coverage), backward.Select(Coverage));
         Assert.All(forward.Where(e => e.StepCoverage is not null), e => Assert.Equal(Shape().Fingerprint, e.StepCoverage!.ShapeFingerprint));
-        Assert.Contains(forward, e => e.Type == DomainEventTypes.BuildSucceeded && e.StepCoverage is not null);
+        Assert.Contains(forward, e => e is { Type: DomainEventTypes.BuildSucceeded, StepCoverage: not null });
     }
 
     [Fact]
@@ -340,10 +344,39 @@ public sealed class StepCoverageTests
         Assert.EndsWith("; expected steps not run: Acceptance Tests, Integration Build (SQLite), Security Scan and 1 more", build.Title, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ARerunCarriesOverJobsSkippedInTheEarlierAttempt()
+    {
+        var facts = BuildJobs.Select((j, i) => TranslationFixtures.Job(7500 + i, 170, j,
+                j == "Unit tests" ? "failure" : j == "Security Scan" ? "skipped" : "success", T0.AddMinutes(i)))
+            .Append(TranslationFixtures.Run(170, "failure", T0.AddMinutes(9)))
+            .Append(Attempt2(TranslationFixtures.Job(7600, 170, "Unit tests", "success", T0.AddHours(1))))
+            .Append(Attempt2(TranslationFixtures.Run(170, "success", T0.AddHours(1).AddMinutes(2))));
+
+        var rerun = Assert.Single(Translate(facts, Shape()).Events, e => e.Type == DomainEventTypes.BuildSucceeded);
+
+        Assert.Equal(["Security Scan"], rerun.StepCoverage?.Skipped);
+        Assert.Empty(rerun.StepCoverage?.Missing ?? ["none"]);
+    }
+
+    [Fact]
+    public void AStepScopedToAnotherEnvironmentThatRanIsUnexpected()
+    {
+        // "Acceptance tests" is scoped to tdd only; seen running in Prod it is drift.
+        var json = TaskDetailsFixtures.Read("details-ui-prod-success.json").Replace("Step 6: Seed demo employees", "Step 6: Acceptance tests", StringComparison.Ordinal);
+        var deployment = Assert.Single(Translate([.. UiProdSteps("Deployments-85", json), ProdSucceeded("Deployments-85")], Shape()).Events,
+            e => e.Type == DomainEventTypes.DeploymentSucceeded);
+
+        Assert.Equal(["Acceptance tests"], deployment.StepCoverage?.Unexpected);
+    }
+
     private static ObservedEvent Attempt2(ObservedEvent fact)
     {
-        fact.PayloadJson = fact.PayloadJson!.Replace("\"run_attempt\":1", "\"run_attempt\":2", StringComparison.Ordinal);
-        fact.SubjectId = fact.SubjectId.Replace(":1", ":2", StringComparison.Ordinal);
+        fact.PayloadJson = (fact.PayloadJson ?? "").Replace("\"run_attempt\":1", "\"run_attempt\":2", StringComparison.Ordinal);
+        if (fact.SubjectId.EndsWith(":1", StringComparison.Ordinal))
+        {
+            fact.SubjectId = fact.SubjectId[..^1] + "2";
+        }
         fact.IdempotencyKey += ":attempt2";
         fact.EventId += "-a2";
         return fact;

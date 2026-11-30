@@ -7,10 +7,10 @@ namespace DigitalTwin.Core.Translation;
 public static partial class DomainTranslator
 {
     /// <summary>Octopus's built-in package acquisition: a step in task details, never one in the deployment process.</summary>
-    public const string AcquirePackagesStep = "Acquire packages";
+    private const string AcquirePackagesStep = "Acquire packages";
 
     /// <summary>Names listed in a title before "and N more"; the structured fields hold every name.</summary>
-    public const int TitleNames = 3;
+    private const int TitleNames = 3;
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
@@ -35,7 +35,7 @@ public static partial class DomainTranslator
             {
                 return null;
             }
-            var key = (system.SystemSlug, pipelineId.ToLowerInvariant());
+            var key = (system.SystemSlug.ToLowerInvariant(), pipelineId.ToLowerInvariant());
             if (_projects.TryGetValue(key, out var cached))
             {
                 return cached;
@@ -158,37 +158,40 @@ public static partial class DomainTranslator
             }
             var all = _order.Select(id => _events[id]).ToList();
             var jobs = all.Where(e => e is { RuleId: TranslationRules.BuildStepStarted or TranslationRules.BuildStepCompleted, BuildId: not null })
-                .ToLookup(e => RunOf(e.BuildId!)?.Run);
+                .ToLookup(e => (e.SystemId, RunOf(e.BuildId!)?.Run));
             var deploySteps = all.Where(e => e is { RuleId: TranslationRules.DeploymentStep or TranslationRules.SignOffAnswered or TranslationRules.SignOffWaiting, DeploymentId: not null })
                 .ToLookup(e => (e.SystemId, e.DeploymentId));
             foreach (var ev in all)
             {
-                var coverage = ev.Type switch
+                if (CoverageOf(ev, jobs, deploySteps) is { } coverage)
                 {
-                    DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed or DomainEventTypes.BuildCanceled when ev.BuildId is not null
-                        => BuildCoverage(ev, jobs[RunOf(ev.BuildId)?.Run]),
-                    _ when IsDeploymentTerminal(ev) && ev.StepKind is null => DeploymentCoverage(ev, deploySteps[(ev.SystemId, ev.DeploymentId)].ToList()),
-                    _ => null
-                };
-                if (coverage is null)
-                {
-                    continue;
+                    var current = _events[ev.Id];
+                    _events[ev.Id] = current with { StepCoverage = coverage, Title = current.Title + CoverageSuffix(coverage) };
                 }
-                var current = _events[ev.Id];
-                _events[ev.Id] = current with { StepCoverage = coverage, Title = current.Title + CoverageSuffix(coverage) };
             }
         }
 
-        /// <summary>
-        /// A re-run of failed jobs (attempt 2+) runs only those jobs, so jobs that passed in an earlier attempt of the same run count as run.
-        /// </summary>
-        private StepCoverage? BuildCoverage(DomainEvent build, IEnumerable<DomainEvent> runJobs)
+        private StepCoverage? CoverageOf(DomainEvent ev, ILookup<(string, string?), DomainEvent> jobs, ILookup<(string, string?), DomainEvent> deploySteps)
         {
-            var attempt = RunOf(build.BuildId!)!.Value.Attempt;
-            var jobs = runJobs.Select(j => (Job: j, Attempt: RunOf(j.BuildId!)!.Value.Attempt))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Job.StepName) && (x.Attempt == attempt || (x.Attempt < attempt && x.Job.Outcome == StepOutcomes.Passed)))
+            if (ev.Type is DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed or DomainEventTypes.BuildCanceled)
+            {
+                return ev.BuildId is not null && RunOf(ev.BuildId) is { } run ? BuildCoverage(ev, run.Attempt, jobs[(ev.SystemId, run.Run)]) : null;
+            }
+            return IsDeploymentTerminal(ev) && ev.StepKind is null ? DeploymentCoverage(ev, deploySteps[(ev.SystemId, ev.DeploymentId)].ToList()) : null;
+        }
+
+        /// <summary>
+        /// A re-run of failed jobs (attempt 2+) runs only those jobs, so jobs that passed, or were skipped by their condition, in an
+        /// earlier attempt of the same run carry over.
+        /// </summary>
+        private StepCoverage? BuildCoverage(DomainEvent build, int attempt, IEnumerable<DomainEvent> runJobs)
+        {
+            var jobs = runJobs.Select(j => (Job: j, RunOf(j.BuildId!)?.Attempt ?? 1))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Job.StepName)
+                    && (x.Item2 == attempt || (x.Item2 < attempt && x.Job.Outcome is StepOutcomes.Passed or StepOutcomes.Skipped)))
+                .Select(x => (x.Job, Attempt: x.Item2))
                 .ToList();
-            if (!jobs.Any(x => x.Attempt == attempt) || BuildShapeOf(build) is not { } shape)
+            if (jobs.TrueForAll(x => x.Attempt != attempt) || BuildShapeOf(build) is not { } shape)
             {
                 return null;
             }

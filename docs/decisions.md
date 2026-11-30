@@ -572,7 +572,7 @@ Following the domain research in the prompt's prior-art references:
 - **Decision** (rules 1.5.0):
   - **Shapes are a translator input**, like provenance: `DomainEventQueryService` passes each system's current discovered shape from `PipelineShapeService`. The translator stays pure, and without a shape it adds nothing.
   - **`StepCoverage`** on terminal `BuildSucceeded`/`BuildFailed`/`BuildCanceled` and on terminal deployment events: the shape fingerprint, `expected`, `ran`, `missing`, `unexpected`, `notReached` and `skipped`. Names compare ignoring case.
-    - Builds: expected is the shape's jobs for the build's repository and workflow. Ran is the build's job step events, with matrix shards collapsed by the same rule discovery uses (`StepNames.Collapse`). A job seen only as started ran. On a re-run of failed jobs (attempt 2+), jobs that passed in an earlier attempt of the same run count as run.
+    - Builds: expected is the shape's jobs for the build's repository and workflow. Ran is the build's job step events, with matrix shards collapsed by the same rule discovery uses (`StepNames.Collapse`). A job seen only as started ran. On a re-run of failed jobs (attempt 2+), jobs that passed, or were skipped by their condition, in an earlier attempt of the same run carry over.
     - Deployments: expected is the release project's enabled, non-rollback steps that run in the deployment's environment. A sign-off gate step is satisfied by a sign-off answer. Octopus's own "Acquire packages" is ignored. Unexpected is a step that ran but is not in the process for that environment.
     - A step skipped by its condition (a skipped job, an Octopus step whose condition was not met) is `skipped`, not `missing`, and stays out of the title. On a failed or canceled deployment, expected steps after the first failed or canceled step that did not run are `notReached`, so an always-run step at the end does not turn them into missing ones.
     - Only when at least one of the run's own step facts was observed (a job event, or a task-details step), so a run seen only by the poll, or only through sign-off webhooks, is not shown with every step missing.
@@ -583,5 +583,6 @@ Following the domain research in the prompt's prior-art references:
 - **Not done**:
   - Shapes are not versioned in history, so a build is compared with the current shape, not the shape when it ran. The fingerprint on each coverage says which shape was used.
   - A deployment is matched to its project through its pipeline, not its own Octopus project id, which is why a pipeline with several projects gets no coverage.
+  - One sign-off answer satisfies every sign-off gate step of the process in that environment; a process with two gates in one environment is not told apart.
   - Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
 - **Trade-offs**: a shape change changes how past runs read, as rule changes do (ADR-040). Every domain event id changes with the version bump.
