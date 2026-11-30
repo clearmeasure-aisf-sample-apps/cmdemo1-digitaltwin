@@ -51,10 +51,11 @@ echo "== Deferring while a twin rebuild is running"
 FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv 2>/dev/null || true)
 if [ -n "$FQDN" ]; then
   for i in $(seq 1 120); do
-    RUNNING=$(curl -fsS -m 20 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" | jq -r '.running' 2>/dev/null || echo unknown)
+    # A twin scaled to zero takes over a minute to start (#1384), so allow 150 s; a failed read is "unknown", not a log error.
+    RUNNING=$(curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null | jq -r '.running' 2>/dev/null || echo unknown)
     if [ "$RUNNING" != "true" ]; then echo "No rebuild running (${RUNNING}); deploying."; break; fi
     if [ "$i" -eq 120 ]; then echo "A rebuild has been running for an hour; deploy blocked. Cancel it with POST /api/admin/rebuild/cancel or wait." >&2; exit 1; fi
-    [ $((i % 4)) -eq 1 ] && curl -fsS -m 20 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" | jq -c '{running, phase, rawEventsReplayedSoFar}'
+    [ $((i % 4)) -eq 1 ] && curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null | jq -c '{running, phase, rawEventsReplayedSoFar}'
     sleep 30
   done
 else
@@ -178,8 +179,9 @@ echo "== Waiting for the new revision to be ready and serving ${VERSION}"
 az extension add --name containerapp --upgrade --only-show-errors --output none
 READY_OK=false
 for i in $(seq 1 60); do
-  LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
-  READY=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestReadyRevisionName -o tsv)
+  # --only-show-errors: the containerapp extension's "behavior altered" warning goes to stderr and marks the step with a warning.
+  LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv --only-show-errors)
+  READY=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestReadyRevisionName -o tsv --only-show-errors)
   SERVED=$(curl -fsS "${TWIN_URL}/health" 2>/dev/null | jq -r '.version // "unknown"')
   echo "$(date -u +%T) latest=${LATEST} ready=${READY} served=${SERVED} expected=${VERSION}"
   if [ "$LATEST" = "$READY" ] && [ "$SERVED" = "$VERSION" ]; then READY_OK=true; break; fi
