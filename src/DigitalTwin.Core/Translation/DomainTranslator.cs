@@ -560,9 +560,13 @@ public static partial class DomainTranslator
 
         private static Deployable OctopusDeployable(ObservedEvent fact, PlatformDefinition system)
         {
-            var project = OctopusProjects(system)
-                .FirstOrDefault(k => fact.Summary.Contains(k.Project, StringComparison.OrdinalIgnoreCase));
-            var pipelineId = project.PipelineId ?? (Declares(system, fact.PipelineId) ? fact.PipelineId : null);
+            // Step 1 resolved the project from its document id when the fact names one; prefer that over the message.
+            var resolved = Declares(system, fact.PipelineId) && !string.Equals(fact.PipelineId, system.DefaultPipelineId, StringComparison.OrdinalIgnoreCase)
+                ? fact.PipelineId
+                : null;
+            var pipelineId = resolved
+                ?? OctopusProjects(system).FirstOrDefault(k => NamesProject(fact.Summary, k.Project)).PipelineId
+                ?? (Declares(system, fact.PipelineId) ? fact.PipelineId : null);
             return Named(system, pipelineId, fact.DeployableName);
         }
 
@@ -573,6 +577,22 @@ public static partial class DomainTranslator
                 .DistinctBy(x => x.Item1, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(x => x.Item1.Length)
                 .ThenBy(x => x.Item1, StringComparer.Ordinal);
+
+        /// <summary>The slug appears as a whole token: "cmdemo1-ui" does not match "cmdemo1-ui-runtime" or "xcmdemo1-ui".</summary>
+        private static bool NamesProject(string text, string slug)
+        {
+            for (var at = text.IndexOf(slug, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(slug, at + 1, StringComparison.OrdinalIgnoreCase))
+            {
+                var end = at + slug.Length;
+                if ((at == 0 || !IsSlugChar(text[at - 1])) && (end == text.Length || !IsSlugChar(text[end])))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsSlugChar(char c) => char.IsLetterOrDigit(c) || c is '-' or '_';
 
         private static Deployable Named(PlatformDefinition system, string? pipelineId, string? fallback)
         {

@@ -11,7 +11,7 @@ namespace DigitalTwin.Core.Normalization;
 /// </summary>
 public static class ObservedFactKeys
 {
-    private const int MaxPayloadChars = 256 * 1024;
+    private const int MaxPayloadChars = 1024 * 1024;
 
     public static FactKeys Extract(ObservedEvent fact)
     {

@@ -81,9 +81,9 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
             return null;
         }
         var byKey = facts.GroupBy(f => f.IdempotencyKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var dispositions = result.Dispositions.ToDictionary(d => d.IdempotencyKey, StringComparer.Ordinal);
+        var dispositions = result.Dispositions.GroupBy(d => d.IdempotencyKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var evidence = ev.EvidenceKeys
-            .Where(byKey.ContainsKey)
+            .Where(k => byKey.ContainsKey(k) && dispositions.ContainsKey(k))
             .Select(k =>
             {
                 var f = byKey[k];
@@ -115,10 +115,24 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
 
     private async Task<(TranslationResult Result, IReadOnlyList<ObservedEvent> Facts, bool ScanLimitReached)> TranslateAsync(DateTimeOffset from, CancellationToken ct)
     {
+        // One translation per window start is reused briefly, so an agent's query-then-explain does not scan twice.
+        var now = clock.GetUtcNow();
+        var cached = _cache;
+        if (cached is not null && cached.From == from && now - cached.At < CacheFor)
+        {
+            return cached.Value;
+        }
         var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
         var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
-        return (DomainTranslator.Translate(inputs, router.Registry), facts, facts.Count >= MaxScan);
+        var value = (DomainTranslator.Translate(inputs, router.Registry), facts, facts.Count >= MaxScan);
+        _cache = new CachedTranslation(from, now, value);
+        return value;
     }
+
+    private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(15);
+    private CachedTranslation? _cache;
+
+    private sealed record CachedTranslation(DateTimeOffset From, DateTimeOffset At, (TranslationResult, IReadOnlyList<ObservedEvent>, bool) Value);
 
     private static bool Matches(string? value, string? filter)
         => string.IsNullOrWhiteSpace(filter) || string.Equals(value, filter, StringComparison.OrdinalIgnoreCase);

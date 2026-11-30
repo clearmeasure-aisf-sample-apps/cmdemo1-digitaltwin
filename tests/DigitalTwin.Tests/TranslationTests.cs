@@ -139,6 +139,16 @@ public sealed class TranslationTests
         Assert.Equal(["Sign-off"], succeeded.DecidingSteps);
     }
 
+    [Fact]
+    public void AProjectSlugOnlyMatchesAsAWholeToken()
+    {
+        var registry = SystemFixtures.TwoSystems();
+        var fact = TranslationFixtures.Fact(EventSourceKind.Octopus, "dev.cdevents.service.deployed", "Deployments-81", T0,
+            summary: "Deploy to dev succeeded for contoso-web-beta release 1.0.0 to dev", stage: "dev");
+        var ev = Assert.Single(DomainTranslator.Translate([new TranslationInput(fact, FactRoute.ForSystem("contoso", null, null, "contoso"), FactKeys.None)], registry).Events);
+        Assert.NotEqual("Storefront", ev.Deployable);
+    }
+
     // ---------------- Promotion ----------------
 
     [Fact]
