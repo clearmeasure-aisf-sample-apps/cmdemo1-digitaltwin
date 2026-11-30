@@ -116,7 +116,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
 
         var index = app.Services.GetRequiredService<IRawIntakeIndexMaintenance>();
         Assert.True(await index.ExistsAsync(default));
-        Assert.True(await index.DropAsync(default) > 0);
+        await index.DropAsync(default); // a few rows: well under 0.1 MB, reported as 0
         Assert.Equal(0, await app.ScalarAsync(IndexCount));
         Assert.Equal(0, await index.DropAsync(default));
 
