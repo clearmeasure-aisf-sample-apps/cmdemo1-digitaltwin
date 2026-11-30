@@ -239,6 +239,7 @@ Everything specific to cmdemo1 comes from one platform definition, [`docs/platfo
 - Write a definition (example: [`docs/platforms/contoso.platform.json`](docs/platforms/contoso.platform.json)).
 - Set `Twin:Platform:File` or `Twin:Platform:Json`.
 - To mirror several systems at once, set `Twin:Systems:File` or `Twin:Systems:Json` to a JSON array of definitions instead (ADR-037). `GET /api/systems` and the MCP tool `list_systems` show what the twin mirrors, and `GET /api/platform/unrecognized` lists events no system claims.
+- `GET /api/domain-events` (MCP `query_domain_events`) answers in each system's language: builds, deployments per stage, sign-offs, promotions and unrecognized infrastructure changes, each with its evidence (ADR-039).
 - Set the repository variables `TWIN_SYSTEM_SLUG`, `TWIN_RESOURCE_GROUP`, `TWIN_ACR_NAME`, `TWIN_PLATFORM_FILE`, `TWIN_GITHUB_ORG` and `TWIN_OCTOPUS_SPACE`. They name the twin's resources and drive hook registration.
 
 The setup guide is [docs/setup/README.md](docs/setup/README.md). [docs/teaching/README.md](docs/teaching/README.md) is a teaching guide to the twin's concepts, with hands-on exercises that run locally.

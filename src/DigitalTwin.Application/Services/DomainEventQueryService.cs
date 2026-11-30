@@ -1,0 +1,127 @@
+using DigitalTwin.Core.Normalization;
+using DigitalTwin.Core.Observation;
+using DigitalTwin.Core.Ports;
+using DigitalTwin.Core.Systems;
+using DigitalTwin.Core.Translation;
+
+namespace DigitalTwin.Application.Services;
+
+/// <remarks><c>ScanLimitReached</c>: the window held more facts than one scan reads, so older events may be missing; narrow <c>since</c>.</remarks>
+public sealed record DomainEventsDto(
+    DateTimeOffset Since,
+    string TranslatorVersion,
+    int Count,
+    IReadOnlyList<DomainEvent> Events,
+    int UnrecognizedCount,
+    bool ScanLimitReached);
+
+/// <summary>A journal fact behind a domain event, without its vendor payload.</summary>
+public sealed record EvidenceFactDto(
+    long Id,
+    string IdempotencyKey,
+    EventSourceKind Source,
+    string EventType,
+    DateTimeOffset OccurredAt,
+    string Summary,
+    string? Actor,
+    string? SourceUrl,
+    TranslationOutcome Disposition,
+    string RuleId,
+    string? Reason);
+
+public sealed record DomainEventExplanationDto(DomainEvent Event, IReadOnlyList<EvidenceFactDto> Evidence);
+
+public sealed record UnrecognizedChangesDto(
+    DateTimeOffset Since,
+    int Count,
+    IReadOnlyList<DomainEvent> Changes,
+    int UnclaimedFactCount,
+    bool ScanLimitReached);
+
+public sealed record TranslationRulesDto(string TranslatorVersion, int SchemaVersion, IReadOnlyList<string> EventTypes, IReadOnlyList<TranslationRule> Rules);
+
+/// <summary>
+/// Domain events (#75) derived on read: scans the journal window (plus a look-back for correlation), routes each fact
+/// (#79), extracts step-1 keys and runs the pure <see cref="DomainTranslator"/>. No table and no write path, so a
+/// translator change applies to history immediately and replays are identical by construction.
+/// </summary>
+public sealed class DomainEventQueryService(ITwinStore store, SystemRouter router, TimeProvider clock)
+{
+    public const int MaxLimit = 500;
+    private const int MaxScan = 5000;
+
+    /// <summary>Facts this far before <c>since</c> are translated too, so promotions and deployments that began earlier still correlate.</summary>
+    private static readonly TimeSpan LookBack = TimeSpan.FromHours(24);
+
+    public async Task<DomainEventsDto> QueryAsync(DateTimeOffset? since, string? systemId, string? deployable, string? stage, string? type, int limit, CancellationToken ct)
+    {
+        var from = since ?? clock.GetUtcNow().AddHours(-24);
+        var (result, _, scanLimit) = await TranslateAsync(from, ct);
+        var events = result.Events
+            .Where(e => e.OccurredAt >= from)
+            .Where(e => Matches(e.SystemId, systemId))
+            .Where(e => Matches(e.Deployable, deployable) || Matches(e.PipelineId, deployable))
+            .Where(e => Matches(e.Stage, stage))
+            .Where(e => Matches(e.Type, type))
+            .OrderByDescending(e => e.OccurredAt)
+            .ThenBy(e => e.Id, StringComparer.Ordinal)
+            .Take(Clamp(limit))
+            .ToList();
+        var unrecognized = result.Events.Count(e => e.OccurredAt >= from && e.Type == DomainEventTypes.UnrecognizedInfrastructureChange && Matches(e.SystemId, systemId));
+        return new DomainEventsDto(from, TranslationRules.Version, events.Count, events, unrecognized, scanLimit);
+    }
+
+    public async Task<DomainEventExplanationDto?> ExplainAsync(string id, DateTimeOffset? since, CancellationToken ct)
+    {
+        var from = since ?? clock.GetUtcNow().AddDays(-7);
+        var (result, facts, _) = await TranslateAsync(from, ct);
+        var ev = result.Events.FirstOrDefault(e => e.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (ev is null)
+        {
+            return null;
+        }
+        var byKey = facts.ToDictionary(f => f.IdempotencyKey, StringComparer.Ordinal);
+        var dispositions = result.Dispositions.ToDictionary(d => d.IdempotencyKey, StringComparer.Ordinal);
+        var evidence = ev.EvidenceKeys
+            .Where(byKey.ContainsKey)
+            .Select(k =>
+            {
+                var f = byKey[k];
+                var d = dispositions[k];
+                return new EvidenceFactDto(f.Id, f.IdempotencyKey, f.Source, f.EventType, f.OccurredAt, f.Summary, f.Actor, f.SourceUrl, d.Outcome, d.RuleId, d.Reason);
+            })
+            .OrderBy(e => e.OccurredAt)
+            .ToList();
+        return new DomainEventExplanationDto(ev, evidence);
+    }
+
+    public async Task<UnrecognizedChangesDto> GetUnrecognizedAsync(DateTimeOffset? since, string? systemId, int limit, CancellationToken ct)
+    {
+        var from = since ?? clock.GetUtcNow().AddDays(-7);
+        var (result, facts, scanLimit) = await TranslateAsync(from, ct);
+        var changes = result.Events
+            .Where(e => e.OccurredAt >= from && e.Type == DomainEventTypes.UnrecognizedInfrastructureChange && Matches(e.SystemId, systemId))
+            .OrderByDescending(e => e.OccurredAt)
+            .ThenBy(e => e.Id, StringComparer.Ordinal)
+            .Take(Clamp(limit))
+            .ToList();
+        var inWindow = facts.Where(f => f.OccurredAt >= from).Select(f => f.IdempotencyKey).ToHashSet(StringComparer.Ordinal);
+        var unclaimed = result.Dispositions.Count(d => d.RuleId == TranslationRules.UnclaimedRuleId && inWindow.Contains(d.IdempotencyKey));
+        return new UnrecognizedChangesDto(from, changes.Count, changes, unclaimed, scanLimit);
+    }
+
+    public static TranslationRulesDto GetRules()
+        => new(TranslationRules.Version, DomainEvent.CurrentSchemaVersion, DomainEventTypes.All, TranslationRules.All);
+
+    private async Task<(TranslationResult Result, IReadOnlyList<ObservedEvent> Facts, bool ScanLimitReached)> TranslateAsync(DateTimeOffset from, CancellationToken ct)
+    {
+        var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
+        var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
+        return (DomainTranslator.Translate(inputs, router.Registry), facts, facts.Count >= MaxScan);
+    }
+
+    private static bool Matches(string? value, string? filter)
+        => string.IsNullOrWhiteSpace(filter) || string.Equals(value, filter, StringComparison.OrdinalIgnoreCase);
+
+    private static int Clamp(int limit) => Math.Clamp(limit, 1, MaxLimit);
+}

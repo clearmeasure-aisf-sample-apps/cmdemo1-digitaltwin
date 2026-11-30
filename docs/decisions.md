@@ -381,3 +381,24 @@ Following the domain research in the prompt's prior-art references:
     - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
     - A failing poll is now recorded as connector health as well as logged.
 - **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
+
+## ADR-039: Infrastructure Events Are Translated into Each System's Language on Read
+
+- **Context**: the journal holds vendor-shaped facts (CDEvents and `twin.*` types). cmdemo1 meaning was mixed into them with string heuristics, and nothing said "Work Orders UI 1.0.166 promoted to Prod" or flagged a change no one explained (#75).
+- **Decision**: an anti-corruption layer in two steps.
+  - **Step 1, Observe:** the normalizers write facts, as today. `ObservedFactKeys` (Core/Normalization) reads the neutral keys the fact row does not carry from the stored payload: run id and attempt, job name and times, PR number, commit, Azure resource id. It is the only translation code that touches vendor JSON.
+  - **Step 2, Translate:** `DomainTranslator` (Core/Translation, BCL only) is a pure function from routed facts (#79) and each system's `PlatformDefinition` to `DomainEvent`s. Deployables come from the system's pipeline names, and stages from its stages. An architecture test keeps `System.Text.Json` and the normalizers out of Core/Translation.
+  - **Every fact gets exactly one disposition:** Translated, Correlated, Ignored by an explicit rule with a reason, or Unrecognized. `TranslationRules` holds a decision for every journaled fact type, and a test fails when a new source type has none.
+    - Azure writes inside a deployment to the same stage (from 2 minutes before it starts to 15 minutes after it ends) are correlated to that deployment. Any other Azure write is an `UnrecognizedInfrastructureChange` naming the resource, actor and time.
+    - Octopus process, variable and project edits stay unrecognized until pipeline-shape discovery (#80) explains them.
+    - Facts no system claims stay in the platform-level unrecognized bucket and are never translated into a system.
+  - **Ids:** a hash of the translator version, the rule, the system and the event's logical key (for example `build:{repo}:run:{id}:{attempt}:finished`). The same occurrence delivered by webhook and by poll gives one event with both facts as evidence. Replays and rebuilds give identical lists.
+  - **Derived on read:** `DomainEventQueryService` scans the window plus a 24-hour look-back for correlation (at most 5,000 facts) and translates in memory. There is no table, so nothing is written to a database at its size cap, and a rule change applies to history at once. A persisted projection, rebuilt by the shadow rebuild, can follow once storage allows.
+  - **Surfaces:**
+    - REST: `GET /api/domain-events`, `/api/domain-events/{id}` (with evidence facts), `/api/translation/unrecognized`, `/api/translation/rules`.
+    - MCP: `query_domain_events`, `explain_domain_event`, `get_unrecognized_changes`.
+- **Slice 1 scope:** the Change, Build (with steps and deciding steps), Release, Deploy (with the sign-off gate step) and Promote phases.
+- **Next:**
+  - Slice 2: `RolledOut` correlation (deployment + revision + healthy probe, with partial confidence), the health window, the Work and Done phases, `DriftCategory.UnexplainedChange` and the dashboard ticker.
+  - Slice 3: expected vs actual steps from the discovered shape (#80) and step metrics (#82, #83).
+- **Trade-off**: answers scan a bounded window, so a very busy window can miss older correlations; responses say so with `scanLimitReached`. Octopus release versions are read from the event message ("release X") until task details (#82) give them structurally.
