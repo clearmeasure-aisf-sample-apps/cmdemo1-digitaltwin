@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Pipelines;
 using DigitalTwin.Application.Connectors;
 using DigitalTwin.Core.Connectors;
 using DigitalTwin.Application.Intake;
@@ -62,6 +63,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<ITwinConnector, AzureConnector>();
         services.AddSingleton<ITwinConnector, ProbeConnector>();
         services.AddSingleton<ConnectorHost>();
+        services.TryAddSingleton(new PipelineBaselineCatalog([]));
+        services.AddSingleton<PipelineShapeService>();
+        services.AddHostedService<PipelineShapeDiscoveryService>();
         services.AddSingleton<IBackfillCoordinator, BackfillCoordinator>();
         services.AddHostedService<TwinPollingHostedService>();
         return services;

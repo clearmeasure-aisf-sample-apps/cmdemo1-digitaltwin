@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Pipelines;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -114,6 +115,23 @@ public static class TwinApiEndpoints
             => Results.Ok(await domain.GetUnrecognizedAsync(since, system, limit ?? 100, ct)));
 
         protectedApi.MapGet("/translation/rules", () => Results.Ok(DomainEventQueryService.GetRules()));
+
+        // Discovered pipeline shapes and pipeline drift (#80).
+        protectedApi.MapGet("/pipeline-shapes", (PipelineShapeService shapes) => Results.Ok(shapes.List()));
+
+        protectedApi.MapGet("/pipeline-shapes/{systemId}", (string systemId, PipelineShapeService shapes)
+            => shapes.Get(systemId) is { } view ? Results.Ok(view) : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
+
+        protectedApi.MapGet("/pipeline-shapes/{systemId}/baseline-candidate", (string systemId, PipelineShapeService shapes)
+            => shapes.BaselineCandidate(systemId) is { } candidate
+                ? Results.Ok(candidate)
+                : Results.NotFound(new { error = $"No discovered shape for '{systemId}' yet." }));
+
+        protectedApi.MapPost("/admin/pipeline-shapes/discover", async (string? system, PipelineShapeService shapes, CancellationToken ct) =>
+        {
+            await shapes.DiscoverAsync(system, ct);
+            return Results.Ok(shapes.List());
+        });
 
         // Connector instances and their health (#78).
         protectedApi.MapGet("/connectors", (ConnectorHost connectors) => Results.Ok(connectors.GetHealth()));
@@ -339,6 +357,10 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/domain-events/{id}?since= — One domain event with its evidence facts [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/unrecognized?since=&system=&limit= — Infrastructure changes no translation rule explains (kept, never dropped) [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/rules — Active translation rule set, its version and the domain event catalog [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes — Every system's discovered pipeline shape: environments in order, builds, release projects, pipeline drift counts [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes/{systemId} — One system's shape, approved baseline, pipeline drift (e.g. "Prod sign-off gate removed") and recent shape changes [X-Twin-Key]
+            - GET {{baseUrl}}/api/pipeline-shapes/{systemId}/baseline-candidate — The current shape as baseline JSON to commit (Twin:PipelineBaselines); committing it is the approval [X-Twin-Key]
+            - POST {{baseUrl}}/api/admin/pipeline-shapes/discover?system= — Rediscover now (read-only calls to GitHub and Octopus) [X-Twin-Key]
             - GET {{baseUrl}}/api/connectors — Every connector instance (GitHub, Octopus, Azure, probes) with its system, scope and health [X-Twin-Key]
             - GET {{baseUrl}}/api/pipelines — Pipeline definitions, stage versions, latest CI runs, open PRs [X-Twin-Key]
             - GET {{baseUrl}}/api/environments/{env} — Stage details (tdd|uat|prod|pool), workloads, revisions, probes, drift [X-Twin-Key]
@@ -374,7 +396,7 @@ public static class TwinApiEndpoints
 
             ## MCP Server (Streamable HTTP)
             Endpoint: {{baseUrl}}/mcp (requires `X-Twin-Key` header)
-            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, query_domain_events, explain_domain_event, get_unrecognized_changes
+            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, query_domain_events, explain_domain_event, get_unrecognized_changes, get_pipeline_shape, get_pipeline_drift
             """);
     }
 }

@@ -1,0 +1,20 @@
+{
+ "Items": [
+  {
+   "Id": "Projects-1035",
+   "Slug": "cmdemo1-dashboard",
+   "Name": "cmdemo1-dashboard",
+   "LifecycleId": "Lifecycles-675",
+   "DeploymentProcessId": "deploymentprocess-Projects-1035",
+   "IsDisabled": false
+  },
+  {
+   "Id": "Projects-981",
+   "Slug": "cmdemo1-ui",
+   "Name": "cmdemo1-ui",
+   "LifecycleId": "Lifecycles-675",
+   "DeploymentProcessId": "deploymentprocess-Projects-981",
+   "IsDisabled": false
+  }
+ ]
+}
