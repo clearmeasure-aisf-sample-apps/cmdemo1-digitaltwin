@@ -68,8 +68,8 @@ curl -s -H 'X-Twin-Key: $TWIN_API_KEY' http://localhost:5000/api/twin/summary | 
 
 The twin deploys itself to a resource group of its own; it is not one of the platform's deployables.
 
-1. **Repository secrets** (names are the same for every platform): `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `OCTOPUS_URL`, `OCTOPUS_API_KEY`, `GH_PAT`, `WEBHOOK_SECRET`, `TWIN_API_KEY`.
-2. **Repository variables**, which override cmdemo1's defaults in `.github/workflows/ci-deploy.yml`:
+1. **Repository secrets** (names are the same for every platform): `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `OCTOPUS_API_KEY`, `GH_PAT`, `WEBHOOK_SECRET`, `TWIN_API_KEY`.
+2. **Repository variables**: `OCTOPUS_URL`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` (identifiers, not secrets), plus these, which override cmdemo1's defaults in `.github/workflows/ci-deploy.yml`:
 
 | Variable | Example | Used by |
 | --- | --- | --- |
