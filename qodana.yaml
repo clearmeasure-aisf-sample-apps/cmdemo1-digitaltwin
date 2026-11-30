@@ -2,6 +2,6 @@
 # installs the SDK global.json names into .dotnet/ in the project folder, where global.json "paths" finds it.
 version: "1.0"
 linter: jetbrains/qodana-cdnet:latest
-bootstrap: (command -v curl >/dev/null && curl -sSfL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh || wget -qO /tmp/dotnet-install.sh https://dot.net/v1/dotnet-install.sh) && bash /tmp/dotnet-install.sh --jsonfile global.json --install-dir .dotnet --no-path
+bootstrap: bash scripts/qodana-bootstrap.sh
 dotnet:
   solution: cmdemo1-digitaltwin.sln
