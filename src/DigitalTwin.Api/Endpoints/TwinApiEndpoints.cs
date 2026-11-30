@@ -101,6 +101,20 @@ public static class TwinApiEndpoints
         protectedApi.MapGet("/platform/unrecognized", async (DateTimeOffset? since, int? limit, SystemQueryService systems, CancellationToken ct)
             => Results.Ok(await systems.GetUnrecognizedEventsAsync(since, limit ?? 100, ct)));
 
+        // Domain events (#75): journal facts translated into each system's language.
+        protectedApi.MapGet("/domain-events", async (DateTimeOffset? since, string? system, string? deployable, string? stage, string? type, int? limit, DomainEventQueryService domain, CancellationToken ct)
+            => Results.Ok(await domain.QueryAsync(since, system, deployable, stage, type, limit ?? 100, ct)));
+
+        protectedApi.MapGet("/domain-events/{id}", async (string id, DateTimeOffset? since, DomainEventQueryService domain, CancellationToken ct)
+            => await domain.ExplainAsync(id, since, ct) is { } explained
+                ? Results.Ok(explained)
+                : Results.NotFound(new { error = $"No domain event '{id}' in the window; pass an earlier since." }));
+
+        protectedApi.MapGet("/translation/unrecognized", async (DateTimeOffset? since, string? system, int? limit, DomainEventQueryService domain, CancellationToken ct)
+            => Results.Ok(await domain.GetUnrecognizedAsync(since, system, limit ?? 100, ct)));
+
+        protectedApi.MapGet("/translation/rules", () => Results.Ok(DomainEventQueryService.GetRules()));
+
         // Connector instances and their health (#78).
         protectedApi.MapGet("/connectors", (ConnectorHost connectors) => Results.Ok(connectors.GetHealth()));
 
@@ -321,6 +335,10 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (BuildFailed, DeploymentSucceeded, ReleasePromoted, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events/{id}?since= — One domain event with its evidence facts [X-Twin-Key]
+            - GET {{baseUrl}}/api/translation/unrecognized?since=&system=&limit= — Infrastructure changes no translation rule explains (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/translation/rules — Active translation rule set, its version and the domain event catalog [X-Twin-Key]
             - GET {{baseUrl}}/api/connectors — Every connector instance (GitHub, Octopus, Azure, probes) with its system, scope and health [X-Twin-Key]
             - GET {{baseUrl}}/api/pipelines — Pipeline definitions, stage versions, latest CI runs, open PRs [X-Twin-Key]
             - GET {{baseUrl}}/api/environments/{env} — Stage details (tdd|uat|prod|pool), workloads, revisions, probes, drift [X-Twin-Key]
@@ -356,7 +374,7 @@ public static class TwinApiEndpoints
 
             ## MCP Server (Streamable HTTP)
             Endpoint: {{baseUrl}}/mcp (requires `X-Twin-Key` header)
-            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`)
+            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, query_domain_events, explain_domain_event, get_unrecognized_changes
             """);
     }
 }
