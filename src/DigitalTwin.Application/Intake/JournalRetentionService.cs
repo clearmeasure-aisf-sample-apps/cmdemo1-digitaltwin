@@ -203,7 +203,7 @@ public sealed class JournalRetentionService(
     /// <summary>
     /// Archives the days in [the day of <paramref name="through"/>, <paramref name="target"/>), at most
     /// <see cref="JournalRetentionOptions.MaxDaysPerRun"/> on a scheduled run. Returns how far it got: the target, or the
-    /// start of the first day left over (the next run resumes there).
+    /// start of the first day left over (the next run resumes there; always before the target).
     /// </summary>
     private async Task<DateTimeOffset> ArchiveBacklogAsync(RunState run, DateTimeOffset through, DateTimeOffset target, string reason, CancellationToken ct)
     {

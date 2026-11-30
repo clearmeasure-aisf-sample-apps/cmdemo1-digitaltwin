@@ -26,8 +26,11 @@ public sealed partial class RawIntakeRetentionHostedService(
     [LoggerMessage(Level = LogLevel.Information, Message = "Raw intake retention: archived {Days} day(s), {Events} event(s); skipped: {Skipped}")]
     private partial void LogRun(int days, int events, string? skipped);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Journal retention: archived {Days} day(s), removed {State} superseded state and {Lifecycle} lifecycle row(s); skipped: {Skipped}; days left over: {Backlog}; statistics refresh error (not fatal): {StatisticsError}")]
-    private partial void LogJournal(int days, int state, int lifecycle, string? skipped, bool backlog, string? statisticsError);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Journal retention: archived {Days} day(s), removed {State} superseded state and {Lifecycle} lifecycle row(s); skipped: {Skipped}; days left over: {Backlog}")]
+    private partial void LogJournal(int days, int state, int lifecycle, string? skipped, bool backlog);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention: index statistics refresh failed (not fatal; asynchronous auto-update statistics catches up): {Error}")]
+    private partial void LogJournalStatisticsFailed(string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Journal retention failed; next attempt at the next interval")]
     private partial void LogJournalFailed(Exception ex);
@@ -83,7 +86,11 @@ public sealed partial class RawIntakeRetentionHostedService(
             var journal = await journalRetention.StartOrJoin(null).WaitAsync(ct);
             var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
             var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
-            LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog, journal.StatisticsError);
+            LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog);
+            if (journal.StatisticsError is not null)
+            {
+                LogJournalStatisticsFailed(journal.StatisticsError);
+            }
             return journal.Backlog;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
