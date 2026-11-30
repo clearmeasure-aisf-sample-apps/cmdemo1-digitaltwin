@@ -74,6 +74,7 @@ builder.Services.AddMcpServer(opts =>
 .WithTools<TwinMcpTools>()
 .WithTools<SystemMcpTools>()
 .WithTools<ConnectorMcpTools>()
+.WithTools<DomainEventMcpTools>()
 .WithTools<PipelineShapeMcpTools>();
 
 var app = builder.Build();

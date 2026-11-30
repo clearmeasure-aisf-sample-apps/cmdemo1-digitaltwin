@@ -36,6 +36,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddHostedService<StorageReadoutHostedService>();
         services.AddSingleton<TwinQueryService>();
         services.AddSingleton<SystemQueryService>();
+        services.AddSingleton<DomainEventQueryService>();
 
         services.AddSingleton<IntakeEventApplier>();
         services.AddSingleton<IIntakeEventApplier>(sp => sp.GetRequiredService<IntakeEventApplier>());

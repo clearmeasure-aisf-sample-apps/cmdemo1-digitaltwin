@@ -102,6 +102,20 @@ public static class TwinApiEndpoints
         protectedApi.MapGet("/platform/unrecognized", async (DateTimeOffset? since, int? limit, SystemQueryService systems, CancellationToken ct)
             => Results.Ok(await systems.GetUnrecognizedEventsAsync(since, limit ?? 100, ct)));
 
+        // Domain events (#75): journal facts translated into each system's language.
+        protectedApi.MapGet("/domain-events", async (DateTimeOffset? since, string? system, string? deployable, string? stage, string? type, int? limit, DomainEventQueryService domain, CancellationToken ct)
+            => Results.Ok(await domain.QueryAsync(since, system, deployable, stage, type, limit ?? 100, ct)));
+
+        protectedApi.MapGet("/domain-events/{id}", async (string id, DateTimeOffset? since, DomainEventQueryService domain, CancellationToken ct)
+            => await domain.ExplainAsync(id, since, ct) is { } explained
+                ? Results.Ok(explained)
+                : Results.NotFound(new { error = $"No domain event '{id}' in the window; pass an earlier since." }));
+
+        protectedApi.MapGet("/translation/unrecognized", async (DateTimeOffset? since, string? system, int? limit, DomainEventQueryService domain, CancellationToken ct)
+            => Results.Ok(await domain.GetUnrecognizedAsync(since, system, limit ?? 100, ct)));
+
+        protectedApi.MapGet("/translation/rules", () => Results.Ok(DomainEventQueryService.GetRules()));
+
         // Discovered pipeline shapes and pipeline drift (#80).
         protectedApi.MapGet("/pipeline-shapes", (PipelineShapeService shapes) => Results.Ok(shapes.List()));
 
@@ -339,6 +353,10 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (BuildFailed, DeploymentSucceeded, ReleasePromoted, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events/{id}?since= — One domain event with its evidence facts [X-Twin-Key]
+            - GET {{baseUrl}}/api/translation/unrecognized?since=&system=&limit= — Infrastructure changes no translation rule explains (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/translation/rules — Active translation rule set, its version and the domain event catalog [X-Twin-Key]
             - GET {{baseUrl}}/api/pipeline-shapes — Every system's discovered pipeline shape: environments in order, builds, release projects, pipeline drift counts [X-Twin-Key]
             - GET {{baseUrl}}/api/pipeline-shapes/{systemId} — One system's shape, approved baseline, pipeline drift (e.g. "Prod sign-off gate removed") and recent shape changes [X-Twin-Key]
             - GET {{baseUrl}}/api/pipeline-shapes/{systemId}/baseline-candidate — The current shape as baseline JSON to commit (Twin:PipelineBaselines); committing it is the approval [X-Twin-Key]
@@ -378,7 +396,7 @@ public static class TwinApiEndpoints
 
             ## MCP Server (Streamable HTTP)
             Endpoint: {{baseUrl}}/mcp (requires `X-Twin-Key` header)
-            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, get_pipeline_shape, get_pipeline_drift
+            Tools: get_summary, get_alerts, get_dora_metrics, get_change_chain, get_config_changes, get_reconciliation, get_state_at, query_events, get_environment, get_drift, get_pipeline, explain_item, get_intake_queue (read tools accept `asOf`), list_systems, get_system_events, get_unrecognized_events, get_connector_health, query_domain_events, explain_domain_event, get_unrecognized_changes, get_pipeline_shape, get_pipeline_drift
             """);
     }
 }

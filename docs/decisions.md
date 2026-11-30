@@ -395,6 +395,27 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-off**: while shed, day discovery and paging scan the narrow pending index instead of seeking. That costs seconds on the Basic tier, not the payload scans the earlier retention fixes removed.
 - **Verified by** `IndexSheddingTests` (decisions, hysteresis, idempotence, quota backoff) and `RetentionArchiveTests.WithTheReceivedIndexShedRetentionStillPrunesAndTheShedderRestoresIt` (SQL Server).
 
+## ADR-040: Infrastructure Events Are Translated into Each System's Language on Read
+
+- **Context**: the journal holds vendor-shaped facts (CDEvents and `twin.*` types). cmdemo1 meaning was mixed into them with string heuristics, and nothing said "Work Orders UI 1.0.166 promoted to Prod" or flagged a change no one explained (#75).
+- **Decision**: an anti-corruption layer in two steps.
+  - **Step 1, Observe:** the normalizers write facts, as today. `ObservedFactKeys` (Core/Normalization) reads the neutral keys the fact row does not carry from the stored payload: run id and attempt, job name and times, PR number, commit, Azure resource id. It is the only translation code that touches vendor JSON.
+  - **Step 2, Translate:** `DomainTranslator` (Core/Translation, BCL only) is a pure function from routed facts (#79) and each system's `PlatformDefinition` to `DomainEvent`s. Deployables come from the system's pipeline names, and stages from its stages. An architecture test keeps `System.Text.Json` and the normalizers out of Core/Translation.
+  - **Every fact gets exactly one disposition:** Translated, Correlated, Ignored by an explicit rule with a reason, or Unrecognized. `TranslationRules` holds a decision for every journaled fact type, and a test fails when a new source type has none.
+    - Azure writes inside a deployment to the same stage (from 2 minutes before it starts to 15 minutes after it ends) are correlated to that deployment. Any other Azure write is an `UnrecognizedInfrastructureChange` naming the resource, actor and time.
+    - Octopus process, variable and project edits stay unrecognized until pipeline-shape discovery (#80) explains them.
+    - Facts no system claims stay in the platform-level unrecognized bucket and are never translated into a system.
+  - **Ids:** a hash of the translator version, the rule, the system and the event's logical key (for example `build:{repo}:run:{id}:{attempt}:finished`). The same occurrence delivered by webhook and by poll gives one event with both facts as evidence. Replays and rebuilds give identical lists.
+  - **Derived on read:** `DomainEventQueryService` scans the window plus a 24-hour look-back for correlation (at most 5,000 facts) and translates in memory. There is no table, so nothing is written to a database at its size cap, and a rule change applies to history at once. A persisted projection, rebuilt by the shadow rebuild, can follow once storage allows.
+  - **Surfaces:**
+    - REST: `GET /api/domain-events`, `/api/domain-events/{id}` (with evidence facts), `/api/translation/unrecognized`, `/api/translation/rules`.
+    - MCP: `query_domain_events`, `explain_domain_event`, `get_unrecognized_changes`.
+- **Slice 1 scope:** the Change, Build (with steps and deciding steps), Release, Deploy (with the sign-off gate step) and Promote phases.
+- **Next:**
+  - Slice 2: `RolledOut` correlation (deployment + revision + healthy probe, with partial confidence), the health window, the Work and Done phases, `DriftCategory.UnexplainedChange` and the dashboard ticker.
+  - Slice 3: expected vs actual steps from the discovered shape (#80) and step metrics (#82, #83).
+- **Trade-off**: answers scan a bounded window, so a very busy window can miss older correlations; responses say so with `scanLimitReached`. Octopus release versions are read from the event message ("release X") until task details (#82) give them structurally.
+
 ## ADR-041: Pipeline Shape Is Discovered from the Real Tools and Compared with an Approved Baseline
 
 - **Context**: the twin assumed one pipeline shape (build, then TDD, UAT, Prod). Mirroring many systems (#76) means each system's build steps, environments, promotion order, gates and deployment steps must come from its own tools, and any change from the agreed pipeline (a removed sign-off, a skipped environment) must be visible (#80).
