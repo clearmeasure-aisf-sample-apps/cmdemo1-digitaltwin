@@ -6,6 +6,7 @@
 # tdd and uat have their own small database (no polling), so the rebuild is quick and never touches prod.
 # Needs TWIN_URL, TWIN_API_KEY and WEBHOOK_SECRET (that environment's own values). Secrets are never echoed.
 set -euo pipefail
+exec 3>&1  # the step log, for reports printed inside captured functions
 : "${TWIN_URL:?}" "${TWIN_API_KEY:?}" "${WEBHOOK_SECRET:?}"
 TWIN_URL="${TWIN_URL%/}"
 LABEL="${REPLAY_LABEL:-$(date -u +%Y%m%d%H%M%S)}"
@@ -48,7 +49,8 @@ rebuild() {
     if [ "$i" -eq 180 ]; then echo "Rebuild did not finish within 15 minutes" >&2; exit 1; fi
     sleep 5
   done
-  echo "$status" | jq -c '{lastError, report: (.lastReport | {swapped, identical, readModelsIdentical, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences})}' >&2
+  # The function's stdout is captured, so the report goes to the step log through fd 3, not stderr (stderr marks the step with a warning).
+  echo "$status" | jq -c '{lastError, report: (.lastReport | {swapped, identical, readModelsIdentical, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences})}' >&3
   printf '%s' "$status"
 }
 FIRST=$(rebuild "")
