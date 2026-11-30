@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using DigitalTwin.Api.Auth;
 using DigitalTwin.Api.Realtime;
+using DigitalTwin.Application.Connectors;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Application.Services;
@@ -99,6 +100,9 @@ public static class TwinApiEndpoints
 
         protectedApi.MapGet("/platform/unrecognized", async (DateTimeOffset? since, int? limit, SystemQueryService systems, CancellationToken ct)
             => Results.Ok(await systems.GetUnrecognizedEventsAsync(since, limit ?? 100, ct)));
+
+        // Connector instances and their health (#78).
+        protectedApi.MapGet("/connectors", (ConnectorHost connectors) => Results.Ok(connectors.GetHealth()));
 
         protectedApi.MapGet("/events", async (
             DateTimeOffset? since,
@@ -317,6 +321,7 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
+            - GET {{baseUrl}}/api/connectors — Every connector instance (GitHub, Octopus, Azure, probes) with its system, scope and health [X-Twin-Key]
             - GET {{baseUrl}}/api/pipelines — Pipeline definitions, stage versions, latest CI runs, open PRs [X-Twin-Key]
             - GET {{baseUrl}}/api/environments/{env} — Stage details (tdd|uat|prod|pool), workloads, revisions, probes, drift [X-Twin-Key]
             - GET {{baseUrl}}/api/drift?includeResolved=false — Desired vs observed drift findings [X-Twin-Key]

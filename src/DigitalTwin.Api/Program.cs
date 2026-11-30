@@ -69,7 +69,8 @@ builder.Services.AddMcpServer(opts =>
 })
 .WithHttpTransport(httpOpts => httpOpts.Stateless = true)
 .WithTools<TwinMcpTools>()
-.WithTools<SystemMcpTools>();
+.WithTools<SystemMcpTools>()
+.WithTools<ConnectorMcpTools>();
 
 var app = builder.Build();
 
