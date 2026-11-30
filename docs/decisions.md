@@ -533,4 +533,6 @@ Following the domain research in the prompt's prior-art references:
   
   Today every default resolves to `rg-cmdemo1-nonprod`, so nothing changes until the variables do.
 - **Not done**: no group was created and nothing moved. The move waits on Jeffrey's go-ahead, on an Owner applying `twin-rg.bicep`, and on the prod database leaving its quota state.
-- **Trade-off**: ARM locks writes on both groups while the move runs, usually minutes, so cmdemo1 nonprod promotions are held for the window. A read-only runtime identity, which the "read only" acceptance criterion needs, is a new credential and stays a separate decision.
+- **Trade-offs**:
+  - ARM locks writes on both groups while the move runs (usually minutes, up to four hours), so cmdemo1 nonprod promotions are held for the window.
+  - Each container app's environment reference and the Event Grid watch on the twin's own group need a redeploy right after the move. The runbook does both in step 6. A read-only runtime identity is still a separate decision: the "read only" acceptance criterion needs it, and it is a new credential.

@@ -112,6 +112,10 @@ jq -n \
 # twin's resources to another group (#74) does not make the next deploy create new ones. No vault yet: Bicep derives it.
 COMPACT_SLUG=$(echo "$SLUG" | tr -d '-' | tr '[:upper:]' '[:lower:]')
 NAME_SUFFIX="${TWIN_NAME_SUFFIX:-}"
+if [ -n "$NAME_SUFFIX" ] && ! [[ "$NAME_SUFFIX" =~ ^[a-z0-9]{5}$ ]]; then
+  echo "TWIN_NAME_SUFFIX must be 5 lowercase letters or digits (the existing resources' suffix); a wrong one would create new resources" >&2
+  exit 1
+fi
 if [ -z "$NAME_SUFFIX" ] && [ -n "$KV_EXISTING" ]; then
   candidate="${KV_EXISTING#kv${COMPACT_SLUG}twin}"
   if [ "$candidate" != "$KV_EXISTING" ] && [[ "$candidate" =~ ^[a-z0-9]{5}$ ]]; then NAME_SUFFIX="$candidate"; fi

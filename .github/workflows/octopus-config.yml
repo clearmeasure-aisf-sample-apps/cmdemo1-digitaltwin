@@ -33,7 +33,7 @@ jobs:
       TWIN_RESOURCE_GROUP: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
       # Octopus variable Twin.ResourceGroup follows the repository variable (#74); today both are rg-cmdemo1-nonprod.
       TF_VAR_resource_group: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
-      # Terraform state moves on its own step (terraform init -migrate-state), so it has its own group (#74).
+      # The state's group is its own variable (#74): an in-place move keeps the same storage account, and CI inits fresh each run.
       TWIN_STATE_RESOURCE_GROUP: ${{ vars.TWIN_STATE_RESOURCE_GROUP || vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
       TF_VAR_octopus_url: ${{ secrets.OCTOPUS_URL }}
       TF_VAR_octopus_api_key: ${{ secrets.OCTOPUS_API_KEY }}

@@ -31,7 +31,12 @@ in-place move keeps:
 second Basic database, Service Bus namespace and storage account during the soak, about USD 20 a month, and copying the
 full prod database is risky while it sits at quota.)
 
-What changes is each resource's ARM id. The IaC in this pull request makes the twin's pipeline follow the move through
+What changes is each resource's ARM id. Two references need repair after the move, and the runbook covers both:
+
+- **Container app to environment:** each app's `environmentId` holds the environment's full ARM id. Move the environment and its three apps **in one request**, then redeploy `main.bicep` into the new group right away (step 6), which rewrites `environmentId`. If step 2's validation rejects moving the apps, use the fallback for the compute only: a new environment in the new group means new FQDNs, so the hooks must be re-registered.
+- **Event Grid on the twin's own group:** `eg-twin-rg-cmdemo1-nonprod` watches only `rg-cmdemo1-nonprod`. The CI release gate "Verify a real Azure change flows through Event Grid" tags the twin's own `log-<slug>-twin` in `TWIN_RESOURCE_GROUP`. After the move, that workspace is outside every watched group, so the gate would fail. Step 6 therefore deploys `infra/eventgrid.bicep` into `rg-cmdemo1-twin` as well, pointing at the twin's webhook. The twin then also sees changes in its own group. Step 7 points the `cae-cmdemo1-twin` hosting boundary at the new group, so those changes count as the twin's own.
+
+The IaC in this pull request makes the twin's pipeline follow the move through variables alone. In the Octopus path, `deploy-twin.sh` finds the registry in `rg-<slug>-nonprod` unless `ACR_RESOURCE_GROUP` is set, which is right for cmdemo1. A platform whose registry lives elsewhere sets it. The IaC in this pull request makes the twin's pipeline follow the move through
 variables alone:
 
 | Piece | Today | After the move |
@@ -51,20 +56,23 @@ release proves it: the Bicep what-if and the Terraform plan show no changes.
 0. **Preconditions:** the prod database is out of its quota state (Jeffrey's S0 decision); no cmdemo1 release is mid-flight; Jeffrey picks a window.
 1. **Approve and grant** (an Owner, once): `az deployment sub create -l southcentralus -f infra/twin-rg.bicep -p deployerPrincipalId=<deploy SP object id>`. The deploy identity today is Contributor on `rg-cmdemo1-nonprod` and `rg-cmdemo1-prod` only, so it can't create a group or assign roles itself.
 2. **Validate, with no change:** `az resource invoke-action --action validateMoveResources --ids /subscriptions/<sub>/resourceGroups/rg-cmdemo1-nonprod --request-body '{"resources":[<ids>],"targetResourceGroup":"/subscriptions/<sub>/resourceGroups/rg-cmdemo1-twin"}'`. This proves no deployment-stack deny assignment or lock blocks the move.
-3. **Hold:** put a `Hold` label on cmdemo1 promotions for the window. ARM locks writes on **both** groups while the move runs, usually minutes, so a cmdemo1 nonprod deploy in that window would fail. Twin intake needs no pause: a resource move changes metadata only, and the apps, database, queues and storage keep serving. Hold twin releases too (no merge to `main` in the window), because a twin deploy is a write.
+3. **Hold:** put a `Hold` label on cmdemo1 promotions for the window. ARM locks writes on **both** groups while the move runs. The lock usually lasts minutes but can last **up to four hours**, so a cmdemo1 nonprod deploy in that window would fail. Twin intake needs no pause: a resource move changes metadata only, and the apps, database, queues and storage keep serving. Hold twin releases too (no merge to `main` in the window), because a twin deploy is a write.
 4. **Snapshot for verification:** for each twin, record `/api/storage`, `/api/intake/status`, `/api/dora`, the `/api/events` and `/api/domain-events` counts, and `/api/state-at` for one instant before the move and one inside an archived day.
 5. **Move (one request):** `az resource move --destination-group rg-cmdemo1-twin --ids <cae> <3 apps> <sql server> <kv> <storage> <service bus> <log analytics>`. The Event Grid system topic stays.
-6. **Point the pipeline:** set repository variables `TWIN_RESOURCE_GROUP=rg-cmdemo1-twin` and `TWIN_STATE_RESOURCE_GROUP=rg-cmdemo1-twin`, then run `octopus-config.yml`. The plan changes only `Twin.ResourceGroup`; the backend uses the same storage account, so `terraform init -reconfigure` is enough and nothing needs migrating.
+6. **Repair and point the pipeline (right after the move):**
+   - Redeploy `main.bicep` into `rg-cmdemo1-twin` for prod, tdd and uat (`deploy-twin.sh` with `TWIN_RESOURCE_GROUP=rg-cmdemo1-twin`; it keeps the `ykxnp` names). This rewrites each app's `environmentId`. Check that each app serves `/_build` again.
+   - Deploy `infra/eventgrid.bicep` into `rg-cmdemo1-twin` with the twin's webhook URL.
+   - Set repository variables `TWIN_RESOURCE_GROUP=rg-cmdemo1-twin` and `TWIN_STATE_RESOURCE_GROUP=rg-cmdemo1-twin`, then run `octopus-config.yml`. The plan changes only `Twin.ResourceGroup`. The backend stays in the same storage account; CI initializes fresh each run, so nothing needs migrating.
 7. **Update the twin's own map:** `docs/platforms/cmdemo1.platform.json` hosting boundary `cae-cmdemo1-twin`, whose `resourceGroup` becomes `rg-cmdemo1-twin`. The move's own Activity Log events in `rg-cmdemo1-nonprod` are the twin's resources, so they stay classified as platform-own.
 8. **Verify** (acceptance criteria): release one twin build through tdd → uat → prod and check that the what-if shows no new resources. Compare the step 4 snapshot, check that webhooks arrive (the URLs didn't change, so nothing needs re-registering), and confirm `az resource list -g rg-cmdemo1-nonprod` shows no twin resource except the Event Grid topic.
 9. **Unhold:** remove the `Hold` label.
 
-**Rollback:** the same `az resource move` back to `rg-cmdemo1-nonprod`, then restore the two repository variables. Nothing was copied, so there is nothing to reconcile.
+**Rollback:** the same `az resource move` back to `rg-cmdemo1-nonprod`, then redeploy `main.bicep` there to rewrite `environmentId` again, and restore the two repository variables. Nothing was copied, so there is nothing to reconcile.
 
 ## Fallback: rebuild and copy (the issue's original plan)
 
 Use this only if step 2 refuses the move, for example because a stack deny assignment covers a twin resource. Deploy
-`main.bicep` into the new group with an empty `TWIN_NAME_SUFFIX`, which gives new global names. Then copy the database
+`main.bicep` into the new group. With no vault there yet and `TWIN_NAME_SUFFIX` unset, Bicep derives new global names. Then copy the database
 (`az sql db copy`, which keeps Basic), the archive and state blobs (`azcopy`), and the vault secrets (names only in logs).
 Re-register hooks to the new FQDN, soak, and delete the old resources with sign-off. This costs about USD 20 a month during
 the soak and needs the prod database below its quota first.
