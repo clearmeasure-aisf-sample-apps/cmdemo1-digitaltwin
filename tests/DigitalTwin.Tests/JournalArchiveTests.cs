@@ -1,6 +1,9 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Application.Services;
+using DigitalTwin.Application.Workers;
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
@@ -10,6 +13,7 @@ using DigitalTwin.Core.Work;
 using DigitalTwin.Persistence;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.Tracking;
 using Xunit;
@@ -328,7 +332,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
             Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
         ], default);
-        var hosted = app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<DigitalTwin.Application.Workers.RawIntakeRetentionHostedService>().Single();
+        var hosted = app.Services.GetServices<IHostedService>().OfType<RawIntakeRetentionHostedService>().Single();
 
         Assert.True(await hosted.RunJournalRetentionAsync(default));
         Assert.False(await hosted.RunJournalRetentionAsync(default));
@@ -464,7 +468,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
 }
 
 /// <summary>The real store, except that the statistics refresh times out.</summary>
-public class StatisticsTimeoutStore : System.Reflection.DispatchProxy
+public class StatisticsTimeoutStore : DispatchProxy
 {
     // DispatchProxy calls the parameterless constructor inside Create: hand it the inner store on this thread.
     [ThreadStatic]
@@ -485,7 +489,7 @@ public class StatisticsTimeoutStore : System.Reflection.DispatchProxy
         }
     }
 
-    protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         if (targetMethod!.Name == nameof(ITwinStore.RefreshJournalStatisticsAsync))
         {
@@ -495,9 +499,9 @@ public class StatisticsTimeoutStore : System.Reflection.DispatchProxy
         {
             return targetMethod.Invoke(_inner, args);
         }
-        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is not null)
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
         {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
             throw;
         }
     }

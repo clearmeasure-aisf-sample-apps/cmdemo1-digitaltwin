@@ -37,7 +37,7 @@ public sealed class JournalRetentionOptions
     public int MaxLateDaysPerRun { get; set; } = 2;
 
     /// <summary>How soon the next run starts while a capped run left days behind (instead of the daily interval).</summary>
-    public TimeSpan BacklogInterval { get; set; } = TimeSpan.FromHours(3);
+    public TimeSpan BacklogInterval { get; init; } = TimeSpan.FromHours(3);
 
     /// <summary>Rows a run must remove before it refreshes the journal's index statistics.</summary>
     public int StatisticsRefreshThreshold { get; set; } = 1000;
