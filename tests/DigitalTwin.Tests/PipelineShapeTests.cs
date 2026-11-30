@@ -104,6 +104,17 @@ public sealed class PipelineShapeDiscoveryParsingTests
     }
 
     [Fact]
+    public void DuplicateEnvironmentOrLifecycleIdsDoNotBreakParsing()
+    {
+        var environments = """{"Items":[{"Id":"Environments-621","Name":"tdd","SortOrder":1},{"Id":"Environments-621","Name":"tdd","SortOrder":1},{"Id":"Environments-622","Name":"uat","SortOrder":2},{"Id":"Environments-623","Name":"prod","SortOrder":3}]}""";
+        var lifecycles = """{"Items":[{"Id":"Lifecycles-675","Name":"Default","Phases":[]},{"Id":"Lifecycles-675","Name":"Default","Phases":[]}]}""";
+        var fragment = OctopusShapeParser.Parse(PipelineFixtures.Read("projects.json"), lifecycles, environments,
+            new Dictionary<string, string> { ["deploymentprocess-Projects-981"] = """{"Steps":[]}""" }, ["cmdemo1-ui"]);
+
+        Assert.Equal(["tdd", "uat", "prod"], Assert.Single(fragment.Projects).PromotionOrder);
+    }
+
+    [Fact]
     public void ALifecycleWithoutPhasesDeploysToEveryEnvironmentByHand()
     {
         var fragment = OctopusShapeParser.Parse(PipelineFixtures.Read("projects.json"), """{"Items":[{"Id":"Lifecycles-675","Name":"Default","Phases":[]}]}""",
@@ -353,6 +364,42 @@ public sealed class PipelineShapeServiceTests
     }
 
     [Fact]
+    public async Task AnIncompleteOctopusReadKeepsItsEnvironmentsWithItsProjects()
+    {
+        var clock = new ManualClock(T0);
+        var octopus = Octopus();
+        using var service = Service(clock, null, GitHub(), octopus);
+        await service.DiscoverAsync(null, default);
+        var fingerprint = service.Get("cmdemo1")!.Current!.Fingerprint;
+
+        octopus.Next = () => PipelineFixtures.Octopus() with { Complete = false, Environments = ["tdd"], Notes = ["process unreadable"] };
+        await service.DiscoverAsync(null, default);
+
+        var view = service.Get("cmdemo1")!;
+        Assert.Equal(fingerprint, view.Current!.Fingerprint);
+        Assert.Equal(["tdd", "uat", "prod"], view.Current.Environments);
+        Assert.Empty(view.Drift);
+    }
+
+    [Fact]
+    public async Task ADiscoveryThatFailsStillCountsAsAnAttemptForBackOff()
+    {
+        var clock = new ManualClock(T0);
+        using var cts = new CancellationTokenSource();
+        var octopus = Octopus(() =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        using var service = Service(clock, null, GitHub(), octopus);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DiscoverAsync(null, cts.Token));
+
+        Assert.Null(service.LastDiscoveryAt);
+        Assert.Equal(T0, service.LastDiscoveryAttemptAt);
+    }
+
+    [Fact]
     public async Task AnIncompleteFirstDiscoveryIsNotTakenAsTheBaseline()
     {
         var clock = new ManualClock(T0);
@@ -455,6 +502,13 @@ public sealed class PipelineBaselinesConfigurationTests
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Twin:PipelineBaselines:File"] = "/nope/baselines.json" }).Build();
         Assert.Throws<InvalidOperationException>(() => PipelineBaselinesConfiguration.Load(config, Registry));
+    }
+
+    [Fact]
+    public void AnEntryWithoutAShapeStopsStartUpWithItsSystemNamed()
+    {
+        var missing = Assert.Throws<InvalidOperationException>(() => PipelineBaselinesConfiguration.Parse("""[{"systemId":"cmdemo1","approvedBy":"x"}]""", Registry));
+        Assert.Contains("no shape: cmdemo1", missing.Message, StringComparison.Ordinal);
     }
 
     [Fact]
