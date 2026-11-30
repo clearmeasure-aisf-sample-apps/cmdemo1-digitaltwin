@@ -48,7 +48,7 @@ public sealed partial class RawIntakeRetentionHostedService(
         }
         await ShedOrRestoreAsync(stoppingToken);
         // While relieving a full database there is nothing to wait for: start pruning right after startup settles.
-        await Task.Delay(shedder.Relieving ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
+        await Task.Delay(shedder.UnderPressure ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(10), timeProvider, stoppingToken);
         while (true)
         {
             try
@@ -79,7 +79,7 @@ public sealed partial class RawIntakeRetentionHostedService(
             }
 
             await ShedOrRestoreAsync(stoppingToken);
-            await Task.Delay(shedder.Relieving ? sheddingOptions.Value.ReliefInterval : retentionOptions.Value.Interval, timeProvider, stoppingToken);
+            await Task.Delay(shedder.UnderPressure ? sheddingOptions.Value.ReliefInterval : retentionOptions.Value.Interval, timeProvider, stoppingToken);
         }
     }
 

@@ -15,6 +15,12 @@ public sealed class IndexSheddingOptions
     /// <summary>Restore it only once at least this share is free again (hysteresis: no drop/create flapping).</summary>
     public double RestoreAtFreePercent { get; set; } = 25;
 
+    /// <summary>
+    /// Below this share free (or while the index is shed) retention runs on <see cref="ReliefInterval"/> instead of daily, so
+    /// a day of intake can never outgrow the database between runs again.
+    /// </summary>
+    public double PressureBelowFreePercent { get; set; } = 40;
+
     /// <summary>Retention cadence while the index is shed, so pruning continues in small runs until there is room.</summary>
     public TimeSpan ReliefInterval { get; set; } = TimeSpan.FromMinutes(15);
 }
@@ -54,6 +60,9 @@ public sealed class RawIntakeIndexShedder(
 
     /// <summary>True while the index is shed: retention should run on the short relief cadence.</summary>
     public bool Relieving => _status is { Present: false };
+
+    /// <summary>True while relieving or while free space is under the pressure threshold: retention runs on the short cadence.</summary>
+    public bool UnderPressure => Relieving || _status is { FreePercent: { } free } && free < options.Value.PressureBelowFreePercent;
 
     public static IndexSheddingAction Decide(DatabaseUsage usage, bool present, IndexSheddingOptions options)
     {

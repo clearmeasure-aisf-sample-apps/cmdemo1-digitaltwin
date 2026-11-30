@@ -69,6 +69,28 @@ public sealed class IndexSheddingTests
     }
 
     [Fact]
+    public async Task UnderFortyPercentFreeRetentionStaysOnTheShortCadenceWithoutShedding()
+    {
+        var index = new FakeIndex();
+        var usage = Used(2046.5, maxMb: 5120); // S0 with 5 GB: 60% free, nothing to shed
+        using var maintenance = new MaintenanceLock();
+        var shedder = new RawIntakeIndexShedder(FakeStore.Returning(() => usage), index, maintenance, Options.Create(new IndexSheddingOptions()), TimeProvider.System);
+        await shedder.EvaluateAsync(default);
+        Assert.False(shedder.UnderPressure);
+
+        usage = Used(1500); // Basic 2 GB: 26.8% free
+        var status = await shedder.EvaluateAsync(default);
+        Assert.True(status.Present);
+        Assert.True(shedder.UnderPressure);
+        Assert.False(shedder.Relieving);
+
+        usage = Used(1000); // 51% free
+        await shedder.EvaluateAsync(default);
+        Assert.False(shedder.UnderPressure);
+        Assert.Equal(0, index.Drops);
+    }
+
+    [Fact]
     public async Task SkipsWhileOtherMaintenanceRuns()
     {
         var index = new FakeIndex();
