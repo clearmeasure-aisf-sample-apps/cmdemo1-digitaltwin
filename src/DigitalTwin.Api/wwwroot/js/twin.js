@@ -143,6 +143,58 @@
     if (res.ok) renderIntake(await res.json());
   }
 
+  // Platform view (#79): one card per mirrored system; selecting a card lists that system's recent events. Always live.
+  let selectedSystem = null;
+  const httpUrl = url => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null);
+
+  async function fetchSystems() {
+    const res = await fetch('/api/dashboard/systems', { cache: 'no-store' });
+    if (res.ok) renderSystems(await res.json());
+  }
+
+  function renderSystems(p) {
+    const count = p.systems.length;
+    document.getElementById('systems-meta').textContent =
+      `LIVE · ${count} system${count === 1 ? '' : 's'} · twin ${p.platformEventsLast24Hours} · unrecognized ${p.unrecognizedEventsLast24Hours} events (24h)${p.scanLimitReached ? ' · partial count' : ''}`;
+    document.getElementById('systems-cards').innerHTML = p.systems.map(s => {
+      const versions = Object.entries(s.productionVersions || {}).map(([d, v]) => `${d} ${v}`).join(' · ') || 'no production deployment seen';
+      const drift = s.activeDriftCount == null ? '' : ` · <span class="${s.activeDriftCount ? 'system-drift' : ''}">drift ${s.activeDriftCount}</span>`;
+      return `<button type="button" class="system-card${selectedSystem === s.id ? ' active' : ''}" data-system="${esc(s.id)}">
+          <strong>${esc(s.name)}</strong>
+          <span class="system-line">${esc(s.id)} · ${esc((s.stages || []).join(' → '))}</span>
+          <span class="system-line">${esc(s.productionStage)}: ${esc(versions)}</span>
+          <span class="system-line">${s.eventsLast24Hours} events (24h)${drift}</span>
+        </button>`;
+    }).join('');
+  }
+
+  async function openSystemEvents(id) {
+    const res = await fetch(`/api/dashboard/systems/${encodeURIComponent(id)}/events`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const d = await res.json();
+    selectedSystem = d.systemId;
+    document.getElementById('system-events-title').textContent = `${d.name.toUpperCase()} · LAST 24H`;
+    document.getElementById('system-events-list').innerHTML = d.events.length
+      ? d.events.map(ev => {
+          const url = httpUrl(ev.sourceUrl);
+          const summary = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(ev.summary)}</a>` : esc(ev.summary);
+          return `<li class="outcome-${esc(String(ev.outcome).toLowerCase())}"><span class="ev-time">${esc(relTime(ev.occurredAt))}</span><span class="ev-stage">${esc(ev.stageName || '')}</span>${summary}</li>`;
+        }).join('')
+      : '<li class="empty">No events in the last 24 hours.</li>';
+    document.getElementById('system-events').classList.remove('hidden');
+    document.querySelectorAll('.system-card').forEach(c => c.classList.toggle('active', c.dataset.system === selectedSystem));
+  }
+
+  document.getElementById('systems-cards').addEventListener('click', e => {
+    const card = e.target.closest('.system-card');
+    if (card) openSystemEvents(card.dataset.system).catch(() => {});
+  });
+  document.getElementById('system-events-close').addEventListener('click', () => {
+    selectedSystem = null;
+    document.getElementById('system-events').classList.add('hidden');
+    document.querySelectorAll('.system-card').forEach(c => c.classList.remove('active'));
+  });
+
   // One dashboard refresh in flight at a time; signals arriving meanwhile collapse into one follow-up refresh.
   let stateFetch = null;
   let stateRefetch = false;
@@ -1135,6 +1187,8 @@
   setInterval(() => fetchAccuracy().catch(() => {}), 60000);
   setInterval(() => fetchAlerts().catch(() => {}), 60000);
   setInterval(() => fetchStorage().catch(() => {}), 300000);
+  setInterval(() => fetchSystems().then(() => (selectedSystem ? openSystemEvents(selectedSystem) : null)).catch(() => {}), 60000);
+  fetchSystems().catch(() => {});
   fetchStorage().catch(() => {});
   fetchAlerts().catch(() => {});
   fetchAccuracy().catch(() => {});

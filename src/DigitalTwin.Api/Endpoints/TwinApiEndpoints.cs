@@ -30,6 +30,16 @@ public static class TwinApiEndpoints
         app.MapGet("/api/dashboard/state", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.GetDashboardStateAsync(asOf, ct)));
 
+        // Platform view (#79): every mirrored system at a glance, and one system's recent events. Public like the dashboard
+        // state; repositories, Octopus and Azure addresses stay on the keyed /api/systems.
+        app.MapGet("/api/dashboard/systems", async (SystemQueryService systems, CancellationToken ct)
+            => Results.Ok(await systems.GetDashboardSystemsAsync(ct)));
+
+        app.MapGet("/api/dashboard/systems/{systemId}/events", async (string systemId, SystemQueryService systems, CancellationToken ct)
+            => await systems.GetDashboardSystemEventsAsync(systemId, ct) is { } events
+                ? Results.Ok(events)
+                : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
+
         app.MapGet("/api/twin/summary", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.GetSummaryAsync(asOf, ct)))
             .AddEndpointFilter(TwinKeyAuth.ValidateOptionalTwinKey());
@@ -343,7 +353,7 @@ public static class TwinApiEndpoints
             Every webhook and poller observation is durably captured in a raw intake table plus a Wolverine queue (transactional outbox) before it is acknowledged, then applied idempotently by a separate processor.
 
             ## Authentication
-            - Dashboard (`/`, `/api/dashboard/state`, `/api/twin/summary`, `/api/twin/graph`, `/llms.txt`) is public read.
+            - Dashboard (`/`, `/api/dashboard/state`, `/api/dashboard/systems`, `/api/dashboard/systems/{id}/events`, `/api/twin/summary`, `/api/twin/graph`, `/llms.txt`) is public read.
             - Protected Query API and MCP endpoints require header `X-Twin-Key: <TWIN_API_KEY>` (or `Authorization: Bearer <TWIN_API_KEY>`).
 
             ## REST Endpoints

@@ -126,6 +126,22 @@
       <div class="compare-body" id="compare-body"></div>
     </section>
 
+    <!-- Platform view (#79): every mirrored system; select one for its recent events -->
+    <section class="systems-strip" id="systems-strip" aria-label="Mirrored systems">
+      <div class="systems-head">
+        <span class="section-tag">PLATFORM &middot; SYSTEMS</span>
+        <span class="systems-meta" id="systems-meta">--</span>
+      </div>
+      <div class="systems-cards" id="systems-cards"></div>
+      <div class="system-events hidden" id="system-events">
+        <header class="chain-head">
+          <span class="section-tag" id="system-events-title">SYSTEM</span>
+          <button type="button" class="tt-btn" id="system-events-close" aria-label="Close system events">&times;</button>
+        </header>
+        <ul class="system-events-list" id="system-events-list"></ul>
+      </div>
+    </section>
+
     <!-- Multi-Pipeline Animated Value Stream Canvas -->
     <section class="flow-board" aria-label="Multi-pipeline delivery flow">
       <div class="observer-tier" id="observer-tier">
