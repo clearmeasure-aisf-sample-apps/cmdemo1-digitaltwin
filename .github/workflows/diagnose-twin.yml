@@ -40,6 +40,5 @@ jobs:
         run: |
           RG=rg-cmdemo1-nonprod; APP=ca-cmdemo1-twin
           LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
-          az containerapp logs show -g "$RG" -n "$APP" --revision "$LATEST" --type console --tail 1000 --format text 2>&1 \
-            | grep -viE "password|secret|pwd=|key=" | grep -vE "^\s+\[|^\s+[a-z_]+\s+(varchar|nvarchar|int|bigint|datetimeoffset|uniqueidentifier|varbinary|bit)" | grep -iE "shed|quota|Startup|fail|exception" | tail -120 || true
-
+          az containerapp logs show -g "$RG" -n "$APP" --revision "$LATEST" --type console --tail 600 --format text 2>&1 \
+            | grep -viE "password|secret|pwd=|key=" | grep -iE "warn:|fail:|crit:|shed|quota|Startup" -A3 | cut -c1-400 | tail -200 || true
