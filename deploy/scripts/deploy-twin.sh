@@ -61,7 +61,10 @@ if [ -n "$FQDN" ]; then
     rm -f "$PROBE_ERR"
     if [ "$RUNNING" != "true" ]; then echo "No rebuild running (${RUNNING}); deploying."; break; fi
     if [ "$i" -eq 120 ]; then echo "A rebuild has been running for an hour; deploy blocked. Cancel it with POST /api/admin/rebuild/cancel or wait." >&2; exit 1; fi
-    [ $((i % 4)) -eq 1 ] && curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null | jq -c '{running, phase, rawEventsReplayedSoFar}' || echo "Rebuild status read failed; still waiting."
+    if [ $((i % 4)) -eq 1 ]; then
+      curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null \
+        | jq -c '{running, phase, rawEventsReplayedSoFar}' || echo "Rebuild status read failed; still waiting."
+    fi
     sleep 30
   done
 else
@@ -188,7 +191,7 @@ for i in $(seq 1 60); do
   # --only-show-errors: the containerapp extension's "behavior altered" warning goes to stderr and marks the step with a warning.
   LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv --only-show-errors)
   READY=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestReadyRevisionName -o tsv --only-show-errors)
-  SERVED=$(curl -fsS "${TWIN_URL}/health" 2>/dev/null | jq -r '.version // "unknown"' || echo unknown)
+  SERVED=$(curl -fsS -m 30 "${TWIN_URL}/health" 2>/dev/null | jq -r '.version // "unknown"' || echo unknown)
   echo "$(date -u +%T) latest=${LATEST} ready=${READY} served=${SERVED} expected=${VERSION}"
   if [ "$LATEST" = "$READY" ] && [ "$SERVED" = "$VERSION" ]; then READY_OK=true; break; fi
   sleep 10
