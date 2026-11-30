@@ -126,12 +126,20 @@ if [ -n "$NAME_SUFFIX" ]; then
 fi
 # Keep the database's current service objective and max size when an operator scaled it above Basic (e.g. S0 while a full
 # database is pruned, Nov 29): redeploying the Bicep default would shrink it back to Basic 2 GB mid-recovery.
+# Keep the S0-S2 list in step with sqlSkuName's @allowed values in infra/main.bicep.
 DB_SUFFIX=""; [ "$TWIN_ENVIRONMENT" != "prod" ] && [ -n "$TWIN_ENVIRONMENT" ] && DB_SUFFIX="-${TWIN_ENVIRONMENT}"
-SQL_SERVER_EXISTING=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-${SLUG}-twin-')].name | [0]" -o tsv 2>/dev/null || echo "")
+# Fail closed: a lookup error must not fall through to the Basic default (the server name carries a 5-char suffix).
+SQL_SERVER_EXISTING=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-${SLUG}-twin-')].name | [0]" -o tsv)
 if [ -n "$SQL_SERVER_EXISTING" ]; then
-  read -r CUR_SKU CUR_MAX < <(az sql db show -g "$RG" -s "$SQL_SERVER_EXISTING" -n "sqldb-${SLUG}-twin${DB_SUFFIX}" \
-    --query "[currentServiceObjectiveName, maxSizeBytes]" -o tsv 2>/dev/null | tr '\t' ' ' || true) || true
-  if [ -n "${CUR_SKU:-}" ] && [ "$CUR_SKU" != "Basic" ] && [[ "$CUR_SKU" =~ ^S[012]$ ]]; then
+  if DB_INFO=$(az sql db show -g "$RG" -s "$SQL_SERVER_EXISTING" -n "sqldb-${SLUG}-twin${DB_SUFFIX}" --query "[currentServiceObjectiveName, maxSizeBytes]" -o tsv 2>&1); then
+    read -r CUR_SKU CUR_MAX <<< "$(echo "$DB_INFO" | tr '\t\n' '  ')" || true
+  elif echo "$DB_INFO" | grep -qiE "ResourceNotFound|was not found"; then
+    CUR_SKU=""   # first deploy of this environment's database
+  else
+    echo "Could not read the current database tier; refusing to deploy a possible downgrade" >&2
+    exit 1
+  fi
+  if [[ "${CUR_SKU:-}" =~ ^S[012]$ ]] && [[ "${CUR_MAX:-}" =~ ^[0-9]+$ ]]; then
     echo "Database is on ${CUR_SKU} (${CUR_MAX} bytes max): keeping it"
     jq --arg s "$CUR_SKU" --argjson m "$CUR_MAX" '.parameters.sqlSkuName = { value: $s } | .parameters.sqlMaxSizeBytes = { value: $m }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
     chmod 600 "$PARAMS_FILE"
