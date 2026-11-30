@@ -9,9 +9,9 @@ namespace DigitalTwin.Octopus;
 /// Octopus versus the twin: the version currently deployed per project and environment (the Octopus dashboard) and the
 /// most recent releases (read-only, two requests). Drift triggers a regular Octopus sync.
 /// </summary>
-public sealed class OctopusReconciler(IHttpClientFactory httpClientFactory, IOptions<OctopusOptions> options, IOctopusSyncService sync) : ISourceReconciler
+public sealed class OctopusReconciler(IHttpClientFactory httpClientFactory, IOptions<OctopusOptions> options, IOctopusSyncService sync, PlatformDefinition platform) : ISourceReconciler
 {
-    private static IReadOnlyList<string> Stages => PlatformCatalog.DeliveryStages;
+    private IReadOnlyList<string> Stages => platform.DeliveryStageNames;
 
     public string Source => "Octopus";
 
@@ -19,12 +19,12 @@ public sealed class OctopusReconciler(IHttpClientFactory httpClientFactory, IOpt
     {
         if (string.IsNullOrWhiteSpace(options.Value.ApiKey))
         {
-            return [new ReconciliationCheck(Source, "deployed versions", PlatformCatalog.OctopusSpaceId, 0, 0, [], [], "OCTOPUS_API_KEY not configured")];
+            return [new ReconciliationCheck(Source, "deployed versions", platform.Octopus.SpaceId, 0, 0, [], [], "OCTOPUS_API_KEY not configured")];
         }
         using var client = httpClientFactory.CreateClient("octopus");
         client.BaseAddress = new Uri(options.Value.Url.TrimEnd('/'));
         client.DefaultRequestHeaders.Add("X-Octopus-ApiKey", options.Value.ApiKey);
-        var space = PlatformCatalog.OctopusSpaceId;
+        var space = platform.Octopus.SpaceId;
         var checks = new List<ReconciliationCheck>
         {
             await DeployedVersionsAsync(client, space, twin, ct),
@@ -59,7 +59,7 @@ public sealed class OctopusReconciler(IHttpClientFactory httpClientFactory, IOpt
                 projects.TryGetValue(item.GetProperty("ProjectId").GetString() ?? "", out var project) &&
                 environments.TryGetValue(item.GetProperty("EnvironmentId").GetString() ?? "", out var stage) &&
                 Stages.Contains(stage) &&
-                PlatformCatalog.ResolveDeployableFromOctopusProject(project) is { } deployable)
+                platform.ResolveDeployableFromOctopusProject(project) is { } deployable)
             {
                 source[$"{deployable}@{stage}"] = item.GetProperty("ReleaseVersion").GetString() ?? "";
             }

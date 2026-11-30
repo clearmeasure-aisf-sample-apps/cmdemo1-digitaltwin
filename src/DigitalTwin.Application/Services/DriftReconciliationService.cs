@@ -19,7 +19,7 @@ public sealed class DriftReconciliationService(
     ObservedEventIntake intake,
     StateObservationPublisher state,
     IRealtimeEventPublisher realtime,
-    TimeProvider timeProvider) : IDriftReconciliation
+    TimeProvider timeProvider, PlatformDefinition platform) : IDriftReconciliation
 {
     public async Task<IReadOnlyList<DriftFinding>> EvaluateAsync(CancellationToken ct)
     {
@@ -34,8 +34,8 @@ public sealed class DriftReconciliationService(
             .Select(d => d.DriftKey)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var evaluated = DriftEvaluator.Evaluate(desired, workloads, probes, resources, repos, now);
-        await state.PublishSetAsync(StateKinds.Drift, PlatformCatalog.SystemSlug, evaluated, EventSourceKind.Twin, ct);
+        var evaluated = DriftEvaluator.Evaluate(desired, workloads, probes, resources, repos, now, platform);
+        await state.PublishSetAsync(StateKinds.Drift, platform.SystemSlug, evaluated, EventSourceKind.Twin, ct);
 
         var opened = evaluated
             .Where(f => !previousActive.Contains(f.DriftKey))

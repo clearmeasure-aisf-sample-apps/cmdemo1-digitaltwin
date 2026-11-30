@@ -16,7 +16,8 @@ public static class ObservedFactKeys
     public static FactKeys Extract(ObservedEvent fact)
     {
         ArgumentNullException.ThrowIfNull(fact);
-        if (fact.Source is not (EventSourceKind.GitHub or EventSourceKind.Azure)
+        var octopusStep = fact.Source == EventSourceKind.Octopus && fact.SubjectType == OctopusTaskDetailsParser.StepSubjectType;
+        if (fact.Source is not (EventSourceKind.GitHub or EventSourceKind.Azure) && !octopusStep
             || string.IsNullOrWhiteSpace(fact.PayloadJson)
             || fact.PayloadJson.Length > MaxPayloadChars)
         {
@@ -30,7 +31,7 @@ public static class ObservedFactKeys
             {
                 return FactKeys.None;
             }
-            return fact.Source == EventSourceKind.GitHub ? GitHub(fact, root) : Azure(root);
+            return octopusStep ? OctopusStep(root) : fact.Source == EventSourceKind.GitHub ? GitHub(fact, root) : Azure(root);
         }
         catch (JsonException)
         {
@@ -92,6 +93,14 @@ public static class ObservedFactKeys
                 return FactKeys.None;
         }
     }
+
+    /// <summary>Octopus deployment step facts (#82) carry their step name and times in the compact payload.</summary>
+    private static FactKeys OctopusStep(JsonElement root) => new()
+    {
+        StepName = Str(root, "stepName"),
+        StepStartedAt = Date(root, "stepStartedAt"),
+        StepCompletedAt = Date(root, "stepCompletedAt")
+    };
 
     private static FactKeys Azure(JsonElement root)
     {

@@ -20,8 +20,10 @@ public static class DriftEvaluator
         IReadOnlyList<HealthProbeSnapshot> probes,
         IReadOnlyList<AzureResourceSnapshot> azureResources,
         IReadOnlyList<RepositorySnapshot> repositories,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        PlatformDefinition? system = null)
     {
+        var platform = system ?? PlatformDefinition.Default;
         var findings = new List<DriftFinding>();
 
         if (desiredConfig is null || string.IsNullOrWhiteSpace(desiredConfig.SystemJson))
@@ -44,7 +46,7 @@ public static class DriftEvaluator
 
         var pinnedByStage = ParsePinnedVersions(desiredConfig.PinnedVersionsJson);
         var specs = ParseDeployableSpecs(desiredConfig.SystemJson);
-        var activeStages = PlatformCatalog.DeliveryStages;
+        var activeStages = platform.DeliveryStageNames;
 
         // 1. Compare pinned versions (GitOps versions.json) vs observed running versions (Container App image tag / SWA build-facts)
         foreach (var stage in activeStages)
@@ -163,8 +165,8 @@ public static class DriftEvaluator
             }
 
             // Pending promotion check (uat/prod behind tdd)
-            if (!stage.Equals(PlatformCatalog.FirstStage, StringComparison.OrdinalIgnoreCase) &&
-                pinnedByStage.TryGetValue(PlatformCatalog.FirstStage, out var tddPins))
+            if (!stage.Equals(platform.FirstStage, StringComparison.OrdinalIgnoreCase) &&
+                pinnedByStage.TryGetValue(platform.FirstStage, out var tddPins))
             {
                 foreach (var (depName, tddVersion) in tddPins)
                 {

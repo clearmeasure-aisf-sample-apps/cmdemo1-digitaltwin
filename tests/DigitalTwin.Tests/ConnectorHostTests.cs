@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -142,14 +143,14 @@ public sealed class SourceConnectorTests
     public void TheCmdemo1InstancesKeepThePollingIntervalsAndFloorsTheTwinAlwaysUsed()
     {
         var drift = new FakeDrift();
-        var github = new GitHubConnector(new FakeGitHub(), new FakeRateLimits(), drift, Options());
+        var github = new GitHubConnector(new FakeGitHub(), new FakeRateLimits(), drift, Options(), PlatformDefinition.Default);
         Assert.Equal("github:cmdemo1", github.Descriptor.InstanceId);
         Assert.Equal("clearmeasure-aisf-sample-apps", github.Descriptor.Scope);
         Assert.Equal([("repositories", 600), ("board", 180)], github.Schedules.Select(s => (s.Name, (int)s.Interval.TotalSeconds)));
-        Assert.Equal(20, new OctopusConnector(new FakeOctopus(), drift, Options()).Schedules.Single().Interval.TotalSeconds);
-        Assert.Equal(30, new AzureConnector(new FakeAzure(), drift, Options()).Schedules.Single().Interval.TotalSeconds);
-        Assert.Equal(20, new ProbeConnector(new FakeProbes(), drift, Options()).Schedules.Single().Interval.TotalSeconds);
-        Assert.Equal("https://clearmeasure.octopus.app/Spaces-355", new OctopusConnector(new FakeOctopus(), drift, Options()).Descriptor.Scope);
+        Assert.Equal(20, new OctopusConnector(new FakeOctopus(), drift, Options(), PlatformDefinition.Default).Schedules.Single().Interval.TotalSeconds);
+        Assert.Equal(30, new AzureConnector(new FakeAzure(), drift, Options(), PlatformDefinition.Default).Schedules.Single().Interval.TotalSeconds);
+        Assert.Equal(20, new ProbeConnector(new FakeProbes(), drift, Options(), PlatformDefinition.Default).Schedules.Single().Interval.TotalSeconds);
+        Assert.Equal("https://clearmeasure.octopus.app/Spaces-355", new OctopusConnector(new FakeOctopus(), drift, Options(), PlatformDefinition.Default).Descriptor.Scope);
     }
 
     [Fact]
@@ -157,7 +158,7 @@ public sealed class SourceConnectorTests
     {
         var drift = new FakeDrift();
         var octopus = new FakeOctopus();
-        var connector = new OctopusConnector(octopus, drift, Options());
+        var connector = new OctopusConnector(octopus, drift, Options(), PlatformDefinition.Default);
         await connector.PollAsync("poll", default);
         Assert.Equal([false], octopus.Syncs);
         Assert.Equal(1, drift.Evaluations);
@@ -166,8 +167,8 @@ public sealed class SourceConnectorTests
         Assert.Equal(1, drift.Evaluations);
 
         var probes = new FakeProbes();
-        await new ProbeConnector(probes, drift, Options()).PollAsync("probe", default);
-        await new AzureConnector(new FakeAzure(), drift, Options()).PollAsync("poll", default);
+        await new ProbeConnector(probes, drift, Options(), PlatformDefinition.Default).PollAsync("probe", default);
+        await new AzureConnector(new FakeAzure(), drift, Options(), PlatformDefinition.Default).PollAsync("poll", default);
         Assert.Equal(1, probes.Runs);
         Assert.Equal(3, drift.Evaluations);
     }
@@ -176,7 +177,7 @@ public sealed class SourceConnectorTests
     public async Task GitHubBackoffSkipsTwoOfEveryThreePolls()
     {
         var gitHub = new FakeGitHub();
-        var connector = new GitHubConnector(gitHub, new FakeRateLimits { Backoff = true }, new FakeDrift(), Options());
+        var connector = new GitHubConnector(gitHub, new FakeRateLimits { Backoff = true }, new FakeDrift(), Options(), PlatformDefinition.Default);
         for (var i = 0; i < 6; i++)
         {
             await connector.PollAsync(GitHubConnector.Repositories, default);
@@ -189,7 +190,7 @@ public sealed class SourceConnectorTests
     {
         var gitHub = new FakeGitHub();
         var limits = new FakeRateLimits { Paused = true };
-        var connector = new GitHubConnector(gitHub, limits, new FakeDrift(), Options());
+        var connector = new GitHubConnector(gitHub, limits, new FakeDrift(), Options(), PlatformDefinition.Default);
 
         await connector.PollAsync(GitHubConnector.Repositories, default);
         Assert.Empty(gitHub.Syncs);
@@ -205,7 +206,7 @@ public sealed class SourceConnectorTests
     {
         var gitHub = new FakeGitHub();
         var drift = new FakeDrift();
-        await new GitHubConnector(gitHub, new FakeRateLimits(), drift, Options()).PollAsync(GitHubConnector.Board, default);
+        await new GitHubConnector(gitHub, new FakeRateLimits(), drift, Options(), PlatformDefinition.Default).PollAsync(GitHubConnector.Board, default);
         Assert.Equal(1, gitHub.BoardSyncs);
         Assert.Empty(gitHub.Syncs);
         Assert.Equal(0, drift.Evaluations);
@@ -217,10 +218,10 @@ public sealed class SourceConnectorTests
         var drift = new FakeDrift();
         var host = new ConnectorHost(
         [
-            new GitHubConnector(new FakeGitHub(), new FakeRateLimits(), drift, Options()),
-            new OctopusConnector(new FakeOctopus { Fail = "Octopus answered 503" }, drift, Options()),
-            new AzureConnector(new FakeAzure(), drift, Options()),
-            new ProbeConnector(new FakeProbes(), drift, Options())
+            new GitHubConnector(new FakeGitHub(), new FakeRateLimits(), drift, Options(), PlatformDefinition.Default),
+            new OctopusConnector(new FakeOctopus { Fail = "Octopus answered 503" }, drift, Options(), PlatformDefinition.Default),
+            new AzureConnector(new FakeAzure(), drift, Options(), PlatformDefinition.Default),
+            new ProbeConnector(new FakeProbes(), drift, Options(), PlatformDefinition.Default)
         ], TimeProvider.System, NullLogger<ConnectorHost>.Instance);
         using var coordinator = new BackfillCoordinator(host, drift, new NullRealtime(), TimeProvider.System);
 

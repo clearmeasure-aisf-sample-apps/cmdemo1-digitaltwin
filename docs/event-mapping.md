@@ -295,7 +295,7 @@ Typed as `twin.octopus.{area}.{verb}` with the category as the domain event. Ins
 | `WebhookTriggerRejected` | - | `twin.octopus.webhookTrigger.rejected` | Release & Delivery | yes |
 | `WebhookTriggeredRunbookRunFailed` | - | `twin.octopus.webhookTrigger.failed` | Release & Delivery | yes |
 
-### Azure (Event Grid resource-group events, Resource Graph changes) and twin-internal events
+### Azure (Event Grid resource-group events, Resource Graph changes), Octopus task details and twin-internal events
 
 | Source | Source event | Twin event type | Domain event | Bounded context |
 |---|---|---|---|---|
@@ -312,6 +312,7 @@ Typed as `twin.octopus.{area}.{verb}` with the category as the domain event. Ins
 | AzureResourceGraph | `resourcechanges` `changeType = Update` | `twin.azure.resource.update` | ResourceChanged | Runtime & Platform |
 | AzureResourceGraph | `resourcechanges` `changeType = Delete` | `twin.azure.resource.delete` | ResourceDeleted | Runtime & Platform |
 | AzureResourceGraph | `Container App revision poll` | `twin.azure.revision.changed` | WorkloadRevisionChanged | Runtime & Platform |
+| OctopusTaskDetails | `task details poll` | `twin.octopus.step.finished` | DeploymentStepFinished | Release & Delivery |
 | Twin | `drift evaluation` | `twin.drift.detected` | DriftDetected | Reliability & Drift |
 | Twin | `poller observation` | `twin.state.observed` | StateObserved | Observation |
 

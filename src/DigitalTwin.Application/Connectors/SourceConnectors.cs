@@ -20,7 +20,7 @@ public sealed class GitHubConnector(
     IGitHubSyncService gitHub,
     IGitHubRateLimitProvider rateLimits,
     IDriftReconciliation drift,
-    IOptions<PollingOptions> options) : ITwinConnector
+    IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
 {
     public const string Repositories = "repositories";
     public const string Board = "board";
@@ -28,7 +28,7 @@ public sealed class GitHubConnector(
     private bool? _needsFullBackfill;
     private int _backoffCounter;
 
-    public ConnectorDescriptor Descriptor { get; } = new($"github:{PlatformCatalog.SystemSlug}", ConnectorKind.GitHub, PlatformCatalog.SystemSlug, PlatformCatalog.GitHubOrg);
+    public ConnectorDescriptor Descriptor { get; } = new($"github:{platform.SystemSlug}", ConnectorKind.GitHub, platform.SystemSlug, platform.GitHub.Org);
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } =
     [
@@ -80,17 +80,29 @@ public sealed class GitHubConnector(
     }
 }
 
-public sealed class OctopusConnector(IOctopusSyncService octopus, IDriftReconciliation drift, IOptions<PollingOptions> options) : ITwinConnector
+/// <remarks>The default instance observes the primary system; an extra instance (#78) observes its own system's Octopus and skips the
+/// drift evaluation, which covers the primary system only.</remarks>
+public sealed class OctopusConnector(
+    IOctopusSyncService octopus,
+    IDriftReconciliation drift,
+    IOptions<PollingOptions> options,
+    PlatformDefinition platform,
+    ConnectorInstanceDefinition? instance = null) : ITwinConnector
 {
-    public ConnectorDescriptor Descriptor { get; } = new($"octopus:{PlatformCatalog.SystemSlug}", ConnectorKind.Octopus, PlatformCatalog.SystemSlug,
-        $"{PlatformCatalog.OctopusUrl.TrimEnd('/')}/{PlatformCatalog.OctopusSpaceId}");
+    private readonly bool _evaluatesDrift = instance is null || instance.IsDefault;
+
+    public ConnectorDescriptor Descriptor { get; } = new(instance?.Id ?? $"octopus:{platform.SystemSlug}", ConnectorKind.Octopus, platform.SystemSlug,
+        $"{platform.Octopus.Url.TrimEnd('/')}/{platform.Octopus.SpaceId}");
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("poll", SourceConnectorSchedules.Seconds(options.Value.OctopusPollSeconds, 20))];
 
     public async Task<ConnectorPollResult> PollAsync(string scheduleName, CancellationToken ct)
     {
         await octopus.SyncAsync(fullBackfill: false, ct);
-        await drift.EvaluateAsync(ct);
+        if (_evaluatesDrift)
+        {
+            await drift.EvaluateAsync(ct);
+        }
         return ConnectorPollResult.Done;
     }
 
@@ -101,10 +113,10 @@ public sealed class OctopusConnector(IOctopusSyncService octopus, IDriftReconcil
     }
 }
 
-public sealed class AzureConnector(IAzureSyncService azure, IDriftReconciliation drift, IOptions<PollingOptions> options) : ITwinConnector
+public sealed class AzureConnector(IAzureSyncService azure, IDriftReconciliation drift, IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
 {
-    public ConnectorDescriptor Descriptor { get; } = new($"azure:{PlatformCatalog.SystemSlug}", ConnectorKind.Azure, PlatformCatalog.SystemSlug,
-        $"{PlatformCatalog.SubscriptionId}/{string.Join(",", PlatformCatalog.ResourceGroups)}");
+    public ConnectorDescriptor Descriptor { get; } = new($"azure:{platform.SystemSlug}", ConnectorKind.Azure, platform.SystemSlug,
+        $"{platform.Azure.SubscriptionId}/{string.Join(",", platform.Azure.ResourceGroups)}");
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("poll", SourceConnectorSchedules.Seconds(options.Value.AzurePollSeconds, 30))];
 
@@ -122,10 +134,10 @@ public sealed class AzureConnector(IAzureSyncService azure, IDriftReconciliation
     }
 }
 
-public sealed class ProbeConnector(IHealthProbeService probes, IDriftReconciliation drift, IOptions<PollingOptions> options) : ITwinConnector
+public sealed class ProbeConnector(IHealthProbeService probes, IDriftReconciliation drift, IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
 {
-    public ConnectorDescriptor Descriptor { get; } = new($"probes:{PlatformCatalog.SystemSlug}", ConnectorKind.Probe, PlatformCatalog.SystemSlug,
-        string.Join(",", PlatformCatalog.DeliveryStages));
+    public ConnectorDescriptor Descriptor { get; } = new($"probes:{platform.SystemSlug}", ConnectorKind.Probe, platform.SystemSlug,
+        string.Join(",", platform.DeliveryStageNames));
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("probe", SourceConnectorSchedules.Seconds(options.Value.ProbeIntervalSeconds, 20))];
 

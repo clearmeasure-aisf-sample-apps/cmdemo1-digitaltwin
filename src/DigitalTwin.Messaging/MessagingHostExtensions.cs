@@ -17,7 +17,7 @@ namespace DigitalTwin.Messaging;
 
 public static class MessagingHostExtensions
 {
-    public static IHostApplicationBuilder AddTwinMessaging(this IHostApplicationBuilder builder)
+    public static IHostApplicationBuilder AddTwinMessaging(this IHostApplicationBuilder builder, PlatformDefinition platform)
     {
         var messaging = ReadOptions(builder.Configuration);
 
@@ -38,7 +38,7 @@ public static class MessagingHostExtensions
 
         builder.UseWolverine(opts =>
         {
-            opts.ServiceName = PlatformCatalog.TwinServiceName;
+            opts.ServiceName = platform.TwinServiceName;
             opts.Discovery.IncludeAssembly(typeof(TwinIntakeCapturedHandler).Assembly);
             ConfigureTransport(opts, messaging);
 

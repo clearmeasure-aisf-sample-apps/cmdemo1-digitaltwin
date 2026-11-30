@@ -3,9 +3,12 @@ using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Translation;
 
-/// <summary>Domain event names in the system's ubiquitous language (#75 catalog v1). Slice 1 emits the Change, Build, Release, Deploy and Promote phases.</summary>
+/// <summary>Domain event names in the system's ubiquitous language (#75 catalog v1): the Work, Change, Build, Release, Deploy, Promote, Rollout and Health phases.</summary>
 public static class DomainEventTypes
 {
+    public const string WorkItemOpened = nameof(WorkItemOpened);
+    public const string WorkItemClosed = nameof(WorkItemClosed);
+
     public const string ChangeProposed = nameof(ChangeProposed);
     public const string ChangeUpdated = nameof(ChangeUpdated);
     public const string ChangeReviewed = nameof(ChangeReviewed);
@@ -31,19 +34,32 @@ public static class DomainEventTypes
     public const string DeploymentCanceled = nameof(DeploymentCanceled);
 
     public const string ReleasePromoted = nameof(ReleasePromoted);
+    public const string RolledOut = nameof(RolledOut);
+
+    public const string StageUnhealthy = nameof(StageUnhealthy);
+    public const string StageRecovered = nameof(StageRecovered);
 
     /// <summary>ACL catch-all: an observed change in a system's infrastructure that no rule explains. Never dropped.</summary>
     public const string UnrecognizedInfrastructureChange = nameof(UnrecognizedInfrastructureChange);
 
     public static IReadOnlyList<string> All { get; } =
     [
+        WorkItemOpened, WorkItemClosed,
         ChangeProposed, ChangeUpdated, ChangeReviewed, ChangeMerged, ChangeAbandoned,
         BuildStarted, BuildStepStarted, BuildStepCompleted, BuildSucceeded, BuildFailed, BuildCanceled, ArtifactPublished,
         ReleaseCreated,
         DeploymentQueued, DeploymentStarted, DeploymentStepStarted, DeploymentStepCompleted, DeploymentSucceeded, DeploymentFailed, DeploymentCanceled,
-        ReleasePromoted,
+        ReleasePromoted, RolledOut,
+        StageUnhealthy, StageRecovered,
         UnrecognizedInfrastructureChange
     ];
+}
+
+/// <summary>How sure the twin is that a release is running: confirmed (deployment, new revision, healthy window) or partial (no revision observed).</summary>
+public static class RolloutConfidence
+{
+    public const string Confirmed = "confirmed";
+    public const string Partial = "partial";
 }
 
 /// <summary>Kinds of build and deployment steps (gate ids from the pipeline standard).</summary>
@@ -103,6 +119,9 @@ public sealed record DomainEvent
     public string? Outcome { get; init; }
     public string? Actor { get; init; }
     public double? DurationSeconds { get; init; }
+
+    /// <summary>RolledOut only: <see cref="RolloutConfidence"/>.</summary>
+    public string? Confidence { get; init; }
     public IReadOnlyList<string> DecidingSteps { get; init; } = [];
     public IReadOnlyList<string> EvidenceKeys { get; init; } = [];
     public IReadOnlyList<long> EvidenceEventIds { get; init; } = [];

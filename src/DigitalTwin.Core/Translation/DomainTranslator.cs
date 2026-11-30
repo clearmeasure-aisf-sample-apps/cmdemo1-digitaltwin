@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
+using DigitalTwin.Core.Pipelines;
 using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Translation;
@@ -22,17 +23,22 @@ public static partial class DomainTranslator
     private static readonly TimeSpan OpenDeploymentHorizon = TimeSpan.FromHours(2);
     private static readonly TimeSpan EarlyChangeAllowance = TimeSpan.FromMinutes(2);
 
-    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null)
+    /// <param name="asOf">
+    /// The moment the answer is for (the query's clock). Rollouts and recoveries are only concluded once their health
+    /// window has passed by then. Null uses the latest fact's time, so the same facts always give the same events.
+    /// </param>
+    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(registry);
-        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow);
         var ordered = inputs
             .GroupBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .Select(g => g.OrderBy(i => i.Fact.OccurredAt).ThenBy(i => i.Fact.Id).First())
             .OrderBy(i => i.Fact.OccurredAt)
             .ThenBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .ToList();
+        var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
+        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now);
         return session.Run(ordered);
     }
 
@@ -52,7 +58,7 @@ public static partial class DomainTranslator
     [GeneratedRegex(@"\brelease\s+(?<v>[0-9][0-9A-Za-z.\-+_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseVersion();
 
-    private sealed class Session(SystemRegistry registry, TimeSpan window)
+    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf)
     {
         private readonly Dictionary<string, DomainEvent> _events = new(StringComparer.Ordinal);
         private readonly List<string> _order = [];
@@ -70,7 +76,7 @@ public static partial class DomainTranslator
                 {
                     continue;
                 }
-                if (rule.Id is TranslationRules.RevisionChanged or TranslationRules.AzureChange)
+                if (rule.Id is TranslationRules.RevisionChanged or TranslationRules.AzureChange or TranslationRules.HealthIncident)
                 {
                     deferred.Add((i, input, system, rule));
                     continue;
@@ -80,12 +86,14 @@ public static partial class DomainTranslator
 
             // Infrastructure changes are explained by deployments, so they wait until every deployment is known.
             var deployments = DeploymentWindows();
-            foreach (var (index, input, system, rule) in deferred)
+            foreach (var (index, input, system, rule) in deferred.Where(d => d.Rule.Id != TranslationRules.HealthIncident))
             {
                 ExplainInfrastructure(index, input, system, rule, deployments);
             }
 
             AddPromotions();
+            var episodes = AddHealthEpisodes([.. deferred.Where(d => d.Rule.Id == TranslationRules.HealthIncident).Select(d => (d.Index, d.Input, d.System))]);
+            AddRollouts(episodes);
             AddDecidingSteps();
 
             var events = _order.Select(id => _events[id]).OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
@@ -148,6 +156,9 @@ public static partial class DomainTranslator
                 TranslationRules.DeploymentFailed => Deployment(input, system, rule.Id, DomainEventTypes.DeploymentFailed, "failed", "terminal"),
                 TranslationRules.DeploymentCanceled => DeploymentCanceled(input, system, rule.Id),
                 TranslationRules.SignOffWaiting or TranslationRules.SignOffAnswered => SignOff(input, system, rule.Id),
+                TranslationRules.DeploymentStep => DeploymentStep(input, system),
+                TranslationRules.WorkItemOpened => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemOpened, "opened"),
+                TranslationRules.WorkItemClosed => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemClosed, "closed"),
                 _ => null
             };
             if (draft is null)
@@ -363,6 +374,52 @@ public static partial class DomainTranslator
             }, logical);
         }
 
+        /// <summary>
+        /// One finished deployment step from Octopus task details (#82). Its kind is the discovered process step's kind (#80).
+        /// A passed sign-off step is the sign-off answer itself, so it shares that event (and its "answered by").
+        /// </summary>
+        private static (DomainEvent, string)? DeploymentStep(TranslationInput input, PlatformDefinition system)
+        {
+            var fact = input.Fact;
+            var deploymentId = DeploymentIdOf(fact);
+            var name = input.Keys.StepName;
+            if (deploymentId is null || string.IsNullOrWhiteSpace(name))
+            {
+                return null;
+            }
+            var kind = DeploymentStepKinds.Classify(name, null, null);
+            if (kind == DeploymentStepKinds.SignOffGate && fact.Outcome == EventOutcome.Success)
+            {
+                return SignOff(input, system, TranslationRules.SignOffAnswered);
+            }
+            var outcome = fact.Outcome switch
+            {
+                EventOutcome.Success => StepOutcomes.Passed,
+                EventOutcome.Failure or EventOutcome.Error => StepOutcomes.Failed,
+                EventOutcome.Skipped => StepOutcomes.Skipped,
+                EventOutcome.Canceled => StepOutcomes.Canceled,
+                _ => StepOutcomes.Running
+            };
+            var deployable = OctopusDeployable(fact, system);
+            var stage = Stage(fact.StageName, system);
+            var version = VersionOf(fact);
+            var logical = $"deploystep:{deploymentId}:{AfterLast(fact.SourceEventId, '/')}";
+            var keys = input.Keys;
+            return (Base(input, system, TranslationRules.DeploymentStep, DomainEventTypes.DeploymentStepCompleted, logical) with
+            {
+                Title = $"{deployable.Label} {version ?? "release"} deployment to {Label(stage)}: step '{name}' {outcome}",
+                PipelineId = deployable.PipelineId,
+                Deployable = deployable.Name,
+                Stage = stage,
+                Version = version,
+                DeploymentId = deploymentId,
+                StepName = name,
+                StepKind = kind,
+                Outcome = outcome,
+                DurationSeconds = keys.StepStartedAt is { } s && keys.StepCompletedAt is { } c && c >= s ? (c - s).TotalSeconds : null
+            }, logical);
+        }
+
         // ---------------- Infrastructure ----------------
 
         private sealed record DeploymentWindow(string SystemId, string? PipelineId, string? Stage, DateTimeOffset From, DateTimeOffset Until, string EventId);
@@ -404,6 +461,10 @@ public static partial class DomainTranslator
             }
             var ev = _events[match.EventId];
             _events[match.EventId] = WithEvidence(ev, fact);
+            if (rule.Id == TranslationRules.RevisionChanged)
+            {
+                _revisionSeen.Add(match.EventId);
+            }
             Dispose(index, fact, TranslationOutcome.Correlated, rule.Id, $"Part of deployment {ev.DeploymentId}", match.EventId);
         }
 
@@ -492,7 +553,7 @@ public static partial class DomainTranslator
                 var names = steps?.Select(s => s.StepName!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
                 if (names is { Count: > 0 })
                 {
-                    var title = ev.Type == DomainEventTypes.BuildFailed ? $"{ev.Title} at {string.Join(", ", names)}" : ev.Title;
+                    var title = ev.Type is DomainEventTypes.BuildFailed or DomainEventTypes.DeploymentFailed ? $"{ev.Title} at {string.Join(", ", names)}" : ev.Title;
                     _events[ev.Id] = ev with { DecidingSteps = names, Title = title };
                 }
             }
@@ -504,7 +565,11 @@ public static partial class DomainTranslator
         {
             if (_events.TryGetValue(draft.Id, out var existing))
             {
-                _events[draft.Id] = WithEvidence(existing, fact);
+                // The sign-off answer names who answered; the sign-off step from task details does not. Keep the named one.
+                var keep = existing.RuleId == TranslationRules.SignOffAnswered && IsAutomationActor(existing.Actor) && !IsAutomationActor(draft.Actor)
+                    ? draft with { EvidenceKeys = existing.EvidenceKeys, EvidenceEventIds = existing.EvidenceEventIds }
+                    : existing;
+                _events[draft.Id] = WithEvidence(keep, fact);
                 Dispose(index, fact, outcome == TranslationOutcome.Unrecognized ? outcome : TranslationOutcome.Correlated, draft.RuleId,
                     reason ?? $"Further evidence of {logicalKey}", draft.Id);
                 return;
@@ -513,6 +578,8 @@ public static partial class DomainTranslator
             _order.Add(draft.Id);
             Dispose(index, fact, outcome, draft.RuleId, reason, draft.Id);
         }
+
+        private static bool IsAutomationActor(string? actor) => string.IsNullOrWhiteSpace(actor) || actor == "system";
 
         private static DomainEvent WithEvidence(DomainEvent ev, ObservedEvent fact)
             => ev.EvidenceKeys.Contains(fact.IdempotencyKey, StringComparer.Ordinal) ? ev : ev with

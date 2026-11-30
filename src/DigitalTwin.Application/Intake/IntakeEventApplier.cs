@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
@@ -24,7 +25,7 @@ public sealed class IntakeEventApplier(
     FollowUpRefreshScheduler followUps,
     ProjectionGate gate,
     IEnumerable<IIntakeApplyInterceptor> interceptors,
-    TimeProvider timeProvider) : IIntakeEventApplier
+    TimeProvider timeProvider, IntakeSystemResolver systems) : IIntakeEventApplier
 {
     private const int ReplayAppendChunk = 1000;
 
@@ -66,7 +67,7 @@ public sealed class IntakeEventApplier(
                 {
                     await interceptor.BeforeApplyAsync(raw, ct);
                 }
-                normalized.AddRange(IntakeNormalizer.Normalize(raw));
+                normalized.AddRange(IntakeNormalizer.Normalize(raw, systems.For(raw)));
                 replayed++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -97,7 +98,7 @@ public sealed class IntakeEventApplier(
             await interceptor.BeforeApplyAsync(raw, ct);
         }
 
-        var normalized = IntakeNormalizer.Normalize(raw);
+        var normalized = IntakeNormalizer.Normalize(raw, systems.For(raw));
         var applied = await store.AppendEventsReturnNewAsync(normalized.OrderBy(e => e.OccurredAt), ct);
 
         // Idempotent (latest-wins per entity), so re-applying after a crash or redelivery is harmless.

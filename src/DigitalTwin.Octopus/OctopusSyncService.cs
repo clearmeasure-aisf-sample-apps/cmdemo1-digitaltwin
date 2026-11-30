@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Connectors;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -22,9 +23,22 @@ public sealed partial class OctopusSyncService(
     ObservedEventIntake intake,
     IOptions<OctopusOptions> options,
     TimeProvider timeProvider,
-    ILogger<OctopusSyncService> logger) : IOctopusSyncService
+    ILogger<OctopusSyncService> logger, PlatformDefinition platform,
+    OctopusInstanceScope? instanceScope = null) : IOctopusSyncService
 {
-    private static string TwinSubscriptionName => PlatformCatalog.TwinServiceName;
+    /// <summary>Read models are keyed by Octopus ids, which repeat across instances, so only the default instance writes them (#78).</summary>
+    private bool WritesReadModels => instanceScope is null;
+
+    private string TwinSubscriptionName => platform.TwinServiceName;
+
+    /// <summary>Tasks whose step details were already read by this process (bounded; the journal dedupes after a restart).</summary>
+    private const int StepsReadCapacity = 2000;
+    private readonly HashSet<string> _stepsRead = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _stepsReadOrder = new();
+    private readonly Lock _stepsLock = new();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Octopus task details for {TaskId} could not be read; its steps are retried next poll")]
+    private partial void LogStepDetailsUnavailable(string taskId, Exception? ex);
 
     [GeneratedRegex(@"\b(?<sha>[0-9a-f]{40})\b", RegexOptions.Compiled)]
     private static partial Regex CommitShaRegex();
@@ -40,13 +54,18 @@ public sealed partial class OctopusSyncService(
         var now = timeProvider.GetUtcNow();
         var cursor = new IngestionCursor
         {
-            SourceKey = "octopus",
+            SourceKey = instanceScope?.InstanceId ?? "octopus",
             LastAttemptAt = now,
             Status = "running"
         };
 
         try
         {
+            if (string.IsNullOrWhiteSpace(options.Value.ApiKey) && instanceScope is not null)
+            {
+                // An extra instance without its credential is a broken connector, shown as unhealthy with this reason.
+                throw new InvalidOperationException($"{instanceScope.InstanceId}: its credential secret is not configured.");
+            }
             if (string.IsNullOrWhiteSpace(options.Value.ApiKey))
             {
                 cursor.Status = "skipped";
@@ -56,7 +75,7 @@ public sealed partial class OctopusSyncService(
             }
 
             using var client = CreateClient();
-            var space = PlatformCatalog.OctopusSpaceId;
+            var space = platform.Octopus.SpaceId;
             var baseUri = options.Value.Url.TrimEnd('/');
 
             var projectsJson = await GetRequiredAsync(client, $"/api/{space}/projects?take=100", ct);
@@ -130,8 +149,8 @@ public sealed partial class OctopusSyncService(
                     {
                         ReleaseId = rid,
                         ProjectSlug = projSlug,
-                        DeployableName = PlatformCatalog.ResolveDeployableFromOctopusProject(projSlug),
-                        PipelineId = PlatformCatalog.ResolvePipelineIdFromOctopusProject(projSlug),
+                        DeployableName = platform.ResolveDeployableFromOctopusProject(projSlug),
+                        PipelineId = platform.ResolvePipelineIdFromOctopusProject(projSlug),
                         ChannelName = cid is not null && channelById.TryGetValue(cid, out var cn) ? cn : "Default",
                         Version = version,
                         GitCommitSha = sha,
@@ -142,7 +161,7 @@ public sealed partial class OctopusSyncService(
                     };
                 }
             }
-            await state.PublishAsync(StateKinds.Release, releaseMap.Values.ToList(), EventSourceKind.Octopus, ct);
+            if (WritesReadModels) await state.PublishAsync(StateKinds.Release, releaseMap.Values.ToList(), EventSourceKind.Octopus, ct);
 
             // Tasks (Deploy + RunbookRun) + Interruptions
             var taskById = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -188,6 +207,8 @@ public sealed partial class OctopusSyncService(
 
             // Deployments
             var deliverySnapshots = new List<DeliveryExecutionSnapshot>();
+            var stepCandidates = new List<(OctopusDeploymentContext Context, DateTimeOffset FinishedAt)>();
+            var stepLookback = TimeSpan.FromHours(Math.Max(0, options.Value.StepDetailsLookbackHours));
             using (var dDoc = JsonDocument.Parse(deploymentsJson))
             {
                 foreach (var d in dDoc.RootElement.GetProperty("Items").EnumerateArray())
@@ -210,6 +231,11 @@ public sealed partial class OctopusSyncService(
                     var hasPending = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("HasPendingInterruptions", out var hp) && hp.ValueKind == JsonValueKind.True;
                     DateTimeOffset? startedAt = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("StartTime", out var st) && st.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(st.GetString(), out var sdt) ? sdt.ToUniversalTime() : null;
                     DateTimeOffset? finishedAt = taskEl.ValueKind == JsonValueKind.Object && taskEl.TryGetProperty("CompletedTime", out var ft) && ft.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(ft.GetString(), out var fdt) ? fdt.ToUniversalTime() : null;
+
+                    if (finishedAt is { } done && taskState is "Success" or "Failed" or "Canceled" or "TimedOut" && done >= now - stepLookback)
+                    {
+                        stepCandidates.Add((new OctopusDeploymentContext(taskId, depId, releaseId, projSlug, stageName, rel?.Version, baseUri, space), done));
+                    }
 
                     interruptionByTask.TryGetValue(taskId, out var intrs);
                     var pendingHold = intrs?.FirstOrDefault(x => x.TryGetProperty("IsPending", out var ip) && ip.ValueKind == JsonValueKind.True);
@@ -249,8 +275,8 @@ public sealed partial class OctopusSyncService(
                         DeploymentId = depId,
                         TaskId = taskId,
                         ProjectSlug = projSlug,
-                        DeployableName = PlatformCatalog.ResolveDeployableFromOctopusProject(projSlug),
-                        PipelineId = PlatformCatalog.ResolvePipelineIdFromOctopusProject(projSlug),
+                        DeployableName = platform.ResolveDeployableFromOctopusProject(projSlug),
+                        PipelineId = platform.ResolvePipelineIdFromOctopusProject(projSlug),
                         StageName = stageName,
                         ReleaseVersion = rel?.Version ?? releaseId,
                         ChannelName = channelId is not null && channelById.TryGetValue(channelId, out var cn) ? cn : rel?.ChannelName ?? "Default",
@@ -261,7 +287,7 @@ public sealed partial class OctopusSyncService(
                         StartedBy = SanitizeUser(deployedBy),
                         SignedOffBy = signOffReason is not null ? SanitizeUser(deployedBy) : null,
                         SignOffReason = signOffReason,
-                        IsPersonSignOff = signOffReason is not null && !PlatformCatalog.Current.Octopus.AutomationUsers.Contains(deployedBy ?? "", StringComparer.OrdinalIgnoreCase),
+                        IsPersonSignOff = signOffReason is not null && !platform.Octopus.AutomationUsers.Contains(deployedBy ?? "", StringComparer.OrdinalIgnoreCase),
                         HasPendingInterruption = hasPending,
                         HasGuidedFailure = hasGuided,
                         WaitsForKind = pendingHold is { ValueKind: JsonValueKind.Object } ph ? ph.GetProperty("Type").GetString() : null,
@@ -273,7 +299,7 @@ public sealed partial class OctopusSyncService(
                     });
                 }
             }
-            await state.PublishAsync(StateKinds.Delivery, deliverySnapshots, EventSourceKind.Octopus, ct);
+            if (WritesReadModels) await state.PublishAsync(StateKinds.Delivery, deliverySnapshots, EventSourceKind.Octopus, ct);
 
             // Runbooks
             if (!string.IsNullOrWhiteSpace(runbooksJson) && !string.IsNullOrWhiteSpace(runbookRunsJson))
@@ -313,7 +339,7 @@ public sealed partial class OctopusSyncService(
                         TaskUrl = $"{baseUri}/app#/{space}/tasks/{taskId}"
                     });
                 }
-                await state.PublishAsync(StateKinds.Runbook, runbookSnapshots, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishAsync(StateKinds.Runbook, runbookSnapshots, EventSourceKind.Octopus, ct);
             }
 
             // Packages
@@ -333,11 +359,11 @@ public sealed partial class OctopusSyncService(
                         Name = pkgId,
                         Version = ver,
                         RegistryOrFeed = "octopus-builtin-feed",
-                        PipelineId = PlatformCatalog.ResolvePipelineIdFromOctopusProject(pkgId),
+                        PipelineId = platform.ResolvePipelineIdFromOctopusProject(pkgId),
                         PublishedAt = pub
                     });
                 }
-                await state.PublishAsync(StateKinds.Artifact, pkgs, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishAsync(StateKinds.Artifact, pkgs, EventSourceKind.Octopus, ct);
             }
 
             // Freezes
@@ -379,7 +405,7 @@ public sealed partial class OctopusSyncService(
                         });
                     }
                 }
-                await state.PublishSetAsync(StateKinds.Freeze, "octopus", freezes, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishSetAsync(StateKinds.Freeze, "octopus", freezes, EventSourceKind.Octopus, ct);
             }
 
             // Subscription status
@@ -405,7 +431,7 @@ public sealed partial class OctopusSyncService(
                     {
                         Id = $"octopus:{sub.GetProperty("Id").GetString()}",
                         Source = "octopus",
-                        Target = PlatformCatalog.OctopusSpaceId,
+                        Target = platform.Octopus.SpaceId,
                         EndpointUrl = hookUri,
                         IsActive = !disabled,
                         ExternalId = sub.GetProperty("Id").GetString(),
@@ -414,7 +440,7 @@ public sealed partial class OctopusSyncService(
                         CheckedAt = now
                     });
                 }
-                await state.PublishSetAsync(StateKinds.WebhookStatus, "octopus", subStatuses, EventSourceKind.Octopus, ct);
+                if (WritesReadModels) await state.PublishSetAsync(StateKinds.WebhookStatus, "octopus", subStatuses, EventSourceKind.Octopus, ct);
             }
 
             // Audit events -> Normalized Domain Events
@@ -436,11 +462,13 @@ public sealed partial class OctopusSyncService(
                         projNameMap,
                         envById,
                         fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll,
-                        now);
+                        now,
+                        system: platform);
                     normalizedEvents.Add(normalized);
                 }
             }
-            var ingested = await intake.PublishAsync(normalizedEvents, EventSourceKind.Octopus, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
+            normalizedEvents.AddRange(await ReadDeploymentStepsAsync(client, space, stepCandidates, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, now, ct));
+            var ingested = await intake.PublishAsync(ConnectorFactScope.Apply(normalizedEvents, instanceScope?.InstanceId), EventSourceKind.Octopus, fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
 
             cursor.LastSuccessAt = timeProvider.GetUtcNow();
             cursor.Status = "ok";
@@ -462,7 +490,7 @@ public sealed partial class OctopusSyncService(
     {
         var now = timeProvider.GetUtcNow();
         var endpointUrl = $"{twinPublicBaseUrl.TrimEnd('/')}/hooks/octopus";
-        var space = PlatformCatalog.OctopusSpaceId;
+        var space = platform.Octopus.SpaceId;
 
         if (string.IsNullOrWhiteSpace(options.Value.ApiKey) || string.IsNullOrWhiteSpace(options.Value.WebhookSecret))
         {
@@ -585,6 +613,64 @@ public sealed partial class OctopusSyncService(
         client.BaseAddress = new Uri(options.Value.Url.TrimEnd('/'));
         client.DefaultRequestHeaders.Add("X-Octopus-ApiKey", options.Value.ApiKey);
         return client;
+    }
+
+    /// <summary>
+    /// Step facts for recently finished deployments (#82): newest first, at most <see cref="OctopusOptions.StepDetailsMaxTasksPerPoll"/>
+    /// task details per poll, each read optional. Log text is never requested (<c>tail=0</c>).
+    /// </summary>
+    private async Task<List<ObservedEvent>> ReadDeploymentStepsAsync(
+        HttpClient client,
+        string space,
+        List<(OctopusDeploymentContext Context, DateTimeOffset FinishedAt)> candidates,
+        IngestionChannel channel,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        List<OctopusDeploymentContext> due;
+        lock (_stepsLock)
+        {
+            due = [.. candidates
+                .Where(c => !_stepsRead.Contains(c.Context.TaskId))
+                .OrderByDescending(c => c.FinishedAt)
+                .Take(Math.Max(0, options.Value.StepDetailsMaxTasksPerPoll))
+                .Select(c => c.Context)];
+        }
+        var facts = new List<ObservedEvent>();
+        foreach (var context in due)
+        {
+            try
+            {
+                var json = await GetOptionalAsync(client, $"/api/{space}/tasks/{context.TaskId}/details?verbose=false&tail=0", ct);
+                if (json is null)
+                {
+                    LogStepDetailsUnavailable(context.TaskId, null);
+                    continue;
+                }
+                facts.AddRange(OctopusTaskDetailsParser.Parse(json, context, channel, now, platform));
+                MarkStepsRead(context.TaskId);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                LogStepDetailsUnavailable(context.TaskId, ex);
+            }
+        }
+        return facts;
+    }
+
+    private void MarkStepsRead(string taskId)
+    {
+        lock (_stepsLock)
+        {
+            if (_stepsRead.Add(taskId))
+            {
+                _stepsReadOrder.Enqueue(taskId);
+                while (_stepsReadOrder.Count > StepsReadCapacity)
+                {
+                    _stepsRead.Remove(_stepsReadOrder.Dequeue());
+                }
+            }
+        }
     }
 
     private static async Task<string> GetRequiredAsync(HttpClient client, string path, CancellationToken ct)

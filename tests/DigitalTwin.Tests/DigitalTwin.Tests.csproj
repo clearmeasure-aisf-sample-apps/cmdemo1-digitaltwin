@@ -33,6 +33,7 @@
   <ItemGroup>
     <None Include="..\..\docker\servicebus-emulator\config.json" Link="servicebus-emulator-config.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="TestData\pipelines\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestData\octopus\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

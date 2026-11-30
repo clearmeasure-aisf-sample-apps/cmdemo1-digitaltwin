@@ -26,7 +26,10 @@ public sealed record RawIntakeEvent
         "X-GitHub-Hook-Installation-Target-Type",
         "aeg-event-type",
         "Content-Type",
-        "User-Agent"
+        "User-Agent",
+        // Set by the twin itself for webhooks received on an extra connector instance's route (#78); never taken from the sender.
+        IntakeSystemResolver.ConnectorHeader,
+        IntakeSystemResolver.SystemHeader
     ];
 
     public required Guid Id { get; init; }
@@ -92,6 +95,13 @@ public sealed record RawIntakeEvent
         };
 
     private static string? DeriveDedupeKey(IntakeKind kind, string body, Dictionary<string, string> headers)
+    {
+        var key = DeriveSourceDedupeKey(kind, body, headers);
+        // Event ids repeat across instances of one tool, so an extra instance's deliveries are deduplicated within that instance.
+        return key is not null && headers.TryGetValue(IntakeSystemResolver.ConnectorHeader, out var connector) ? $"{connector}|{key}" : key;
+    }
+
+    private static string? DeriveSourceDedupeKey(IntakeKind kind, string body, Dictionary<string, string> headers)
     {
         switch (kind)
         {

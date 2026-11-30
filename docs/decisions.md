@@ -313,7 +313,7 @@ Following the domain research in the prompt's prior-art references:
   - stages, hosting boundaries, Azure stage rules, GitOps status feeds and automation users.
 
   It is loaded from JSON (`Twin:Platform:Json` or `Twin:Platform:File`) and validated, and the twin refuses to start on an invalid definition. Without one, the twin observes cmdemo1; `docs/platforms/cmdemo1.platform.json` is that default, and a test keeps them identical.
-- **Static, chosen once**: normalizers, the chain builder and drift rules are static, pure functions. They read the definition through `PlatformCatalog`, which the composition root sets before the host starts, rather than through DI. Tests that switch platforms run in a non-parallel collection and restore the default afterwards.
+- **Static, chosen once**: normalizers, the chain builder and drift rules are static, pure functions. They read the definition through `PlatformCatalog`, which the composition root sets before the host starts, rather than through DI. Tests that switch platforms run in a non-parallel collection and restore the default afterwards. *Superseded by ADR-045: the system is now passed explicitly and `PlatformCatalog` is gone.*
 - **Stages**: a change chain keeps three delivery slots (first, optional middle, production), mapped from the platform's two or three active stages in order. The API keeps the slot names `Tdd`, `Uat` and `Prod` as stable identifiers; the dashboard shows the platform's own stage names. Production is the last stage, which is where DORA metrics are measured.
 - **Infrastructure**: Bicep names every twin resource from `systemSlug`. The default `cmdemo1` gives exactly today's names and unique suffix, so the live twin is unchanged. The workflow, deploy scripts, hook registration and Octopus Terraform take the same settings from repository variables or Octopus project variables.
 
@@ -369,7 +369,7 @@ Following the domain research in the prompt's prior-art references:
   - **Derived, not stored:** facts are never rewritten, and no column is added. History recorded before the registry routes to cmdemo1 on read, so there is no data migration while the database is at its size cap. A persisted, indexed system id comes with connector-tagged facts (#78, #77).
   - **Surfaces:** REST `GET /api/systems`, `/api/systems/{id}/events`, `/api/platform/events`, `/api/platform/unrecognized`; MCP `list_systems`, `get_system_events`, `get_unrecognized_events`.
 - **Trade-off**: per-system queries scan the journal with a bounded over-fetch (at most 5,000 rows) and filter after routing, so a very quiet system next to a very busy one can return fewer rows than asked for in a long window. Answers say so with `scanLimitReached`. The persisted system id removes that limit.
-- **Next**: `PlatformCatalog` (the process-wide single system) is replaced by per-system context passed explicitly once the normalizers become per-instance connectors (#78). The dashboard then gets its platform and per-system views.
+- **Next**: done in ADR-045. `PlatformCatalog` (the process-wide single system) is replaced by a system passed explicitly. The dashboard's platform and per-system views follow (#79 slice 3).
 
 ## ADR-038: Event Sources Are Connector Instances Run by One Host
 
@@ -380,7 +380,7 @@ Following the domain research in the prompt's prior-art references:
   - **Slice 1 keeps behaviour identical:** the four cmdemo1 instances (`github:cmdemo1`, `octopus:cmdemo1`, `azure:cmdemo1`, `probes:cmdemo1`) wrap the existing sync services unchanged. Facts, idempotency keys, intervals and floors, GitHub backoff and the deferred full backfill, drift after every poll, and the backfill report and its notes all stay the same. Two small differences:
     - GitHub's "REST paused" check, which decides whether the first repository poll after startup is a full backfill, now runs at that first poll rather than just before the timers start.
     - A failing poll is now recorded as connector health as well as logged.
-- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible.
+- **Next (slice 2):** per-instance configuration (endpoint, scope, Key Vault secret reference), `/hooks/{connectorInstanceId}` with a signature secret per instance, and normalizers that stop reading `PlatformCatalog`. That's what makes two Octopus instances at once possible. *Done in ADR-047.*
 
 ## ADR-039: At the Size Quota, Shed the Optional Raw Intake Index So Retention Can Free Space
 
@@ -431,6 +431,18 @@ Following the domain research in the prompt's prior-art references:
 - **Next**: slice 2 adds Azure per environment, dashboard stages from the shape, a persisted drift store and alerts on High drift. Slice 3 moves the baseline into the GitOps config with #77.
 - **Verified by** `PipelineShapeTests` (recorded cmdemo1 Octopus and GitHub responses, comparer cases, service history, baseline round-trip, MCP) and `PipelineShapeApiTests` (SQL Server).
 
+## ADR-042: Deployment Steps Come from Octopus Task Details, Read by the Poll
+
+- **Context**: #75 needs every deployment's steps with outcomes, and `DeploymentFailed` to name the failing step. The Octopus subscription only delivers task-level events, and the poll never read the activity tree (#82).
+- **Decision**:
+  - **Read:** during the existing Octopus poll, deploy tasks that finished (Success, Failed, Canceled, TimedOut) within `Twin:Octopus:StepDetails:LookbackHours` (6) get `GET /tasks/{id}/details?verbose=false&tail=0`. At most `MaxTasksPerPoll` (10) are read per poll, newest first. A task read once is not read again by the same process (bounded to 2,000 ids). A failed read is logged and retried next poll; it never fails the poll. A terminal deployment webhook already triggers a follow-up poll, so steps arrive within that poll.
+  - **No log text:** `tail=0` returns no log lines, and the parser keeps only the activity name, status and times.
+  - **Facts:** `OctopusTaskDetailsParser` gives one `twin.octopus.step.finished` fact per "Step N:" activity, plus "Acquire packages". The fact carries the step name, ordinal, number, status, a warning flag, times and duration in a compact payload (about 400 bytes). The key `octopus:step:{task}:{activity}` makes webhook-triggered and repeated polls idempotent. A new catalog source, `OctopusTaskDetails`, lists the row.
+  - **Translation (rules 1.1.0):** `deployment.step` turns a step fact into `DeploymentStepCompleted`. Its kind comes from the step name with `DeploymentStepKinds` (#80), and its outcome is passed, failed, skipped or canceled. A passed sign-off step shares the sign-off answer's event, keeping who answered. `DeploymentFailed` names its failed steps ("… failed at Migrate database").
+- **Trade-off**: about 15 journal rows per deployment. They go through the normal intake, so they're subject to retention and the size cap like every other fact.
+- **Not yet**: steps of running deployments (live progress), runbook steps, and per-instance spaces (#78 slice 2).
+- **Verified by** `DeploymentStepFactTests` (recorded cmdemo1 task details, the translation, and the poll against a stubbed Octopus with SQLite).
+
 ## ADR-043: The Twin Has Its Own tdd and uat Instances, Promoted on the cmdemo1 Lifecycle
 
 - **Context**: the twin had one instance (prod) and its own all-automatic lifecycle; tdd and uat were only gates that checked prod's health. A bad release reached prod untested, and the twin did not follow the promotion path it observes (#77).
@@ -440,4 +452,60 @@ Following the domain research in the prompt's prior-art references:
   - The Octopus project moves to the shared `cmdemo1-lifecycle` (tdd automatic, uat and prod manual). It deploys and verifies in every environment, and registers hooks only in prod. `octopus-release.sh` promotes each manual phase once the previous one succeeds.
   - tdd and uat must pass `replay-check.sh` (durable intake, then rebuild twice with identical results) before the release moves on.
 - **Trade-off**: about $10–15 a month more (two Basic databases plus Container App time while a release is being proven). A release takes longer (three deploys instead of one). The non-prod instances see synthetic webhooks only, so they prove the release mechanics and replay determinism, not behavior on live data.
+
+## ADR-044: Rollout, Health Episodes and Work Items Are Translated on Read (#75 Slice 2)
+
+- **Context**: slice 1 stopped at "deployment succeeded". Nobody could ask "is 1.0.180 actually running healthy in Prod?", failed health probes were ignored, and issues never showed up as work (#75).
+- **Decision** (rules 1.2.0, still derived on read and written nowhere):
+  - **Health episodes:** failed probes (`dev.cdevents.incident.detected`) for one system, stage and deployable that are less than 10 minutes apart form one episode.
+    - The episode is a `StageUnhealthy` at its first failure, with every probe as evidence. It names the deployment that succeeded in that stage within the 15 minutes before.
+    - It becomes a `StageRecovered` once no probe has failed for 10 minutes.
+  - **Rollout:** a `DeploymentSucceeded` becomes `RolledOut` once its stage has had no unhealthy episode for the 15-minute health window after it.
+    - `Confidence` is `confirmed` when a new Container App revision was correlated inside the deployment, and `partial` when none was seen.
+    - A deployment followed by an unhealthy episode is not rolled out; the episode names it instead.
+  - **Work:** issue opened or closed becomes `WorkItemOpened` / `WorkItemClosed`. Edits and comments stay ignored, with that reason.
+  - **The clock is an input:** windows close against `asOf` (the query service passes its clock). Without one, the translator uses the latest fact's time, so the same facts and clock always give the same events and ids.
+- **Deferred:**
+  - `ChangeDelivered` needs a link from release version to commit, from build information, which is not journaled as keys yet. It comes in slice 3.
+  - `DriftCategory.UnexplainedChange` would write drift rows to a database at its size quota. It waits until the database is resized; until then, `/api/translation/unrecognized` serves the same list.
+  - A dashboard ticker would need a public domain-event endpoint, and that is an exposure decision.
+- **Trade-off**: recovery is inferred from the absence of failed probes, because passing probes are state observations, not facts. A probe outage longer than 10 minutes would therefore read as recovered.
+
+## ADR-045: The System Is Passed Explicitly; There Is No Process-Wide Platform
+- **Context**: before this change, `PlatformCatalog` was a mutable static the composition root set once (ADR-032). One process could observe only one system. Every normalizer, the chain builder, drift rules and each poller read it implicitly, so a second system in the same process would silently take on the first one's repositories, Octopus space and stages (#79).
+- **Decision**: `PlatformCatalog` is deleted. Every rule that depends on a system takes that system as a value.
+  - **Pure Core functions** take an optional `PlatformDefinition` argument. These are the GitHub, Octopus and Azure normalizers, the Octopus task-details parser, the intake normalizer, the drift evaluator and the change-chain signals. `ChangeChainSources.Platform` carries the system for the chain builder, and `DeliveryStageSlots` takes the system on every call.
+    - Without an argument they use `PlatformDefinition.Default`. That is an immutable cmdemo1 value, not ambient state; it keeps tests short.
+    - Production code always passes the system.
+  - **Services** take `PlatformDefinition` through their constructor. These are the pollers, reconcilers, connectors, the query, drift and intake services, and the rebuild preflight. The composition root registers the registry's primary system. Messaging and MCP take the twin's service name from the same value.
+  - **An architecture test** fails if any twin assembly declares a type named `PlatformCatalog`, or holds a static `PlatformDefinition` other than the read-only `Default`.
+- **Not yet**: each running connector still observes the primary system. When connector instances get per-instance configuration (#78 slice 2), each one is built with its own system from the registry, and intake normalization picks the system from the router's locator. Neither step needs another signature change.
+- **Trade-off**: the optional argument could let a new production caller forget the system and get cmdemo1. Two things guard against that: review, and the architecture test against ambient state. The contoso end-to-end test also fails if a path on the request flow falls back to the default.
+
+
+## ADR-046: The Dashboard Shows the Platform and Each System
+- **Context**: #79 asks for a platform view and a per-system view. The keyed `/api/systems` view includes repositories, Octopus URLs, Azure subscriptions and resource groups.
+- **Decision**: the public dashboard gets a systems strip with one card per mirrored system. A card shows its stages, the version in production per deployable, events in the last 24 hours, and active drift. The strip also shows the twin's own and unrecognized event counts. Selecting a card lists that system's 25 latest events from the last 24 hours.
+  - The strip is fed by two public endpoints, `GET /api/dashboard/systems` and `GET /api/dashboard/systems/{id}/events`.
+  - Their shapes leave out addresses and subscription ids, which stay on the keyed `/api/systems`. The event fields are the ones the dashboard's event ticker already shows publicly.
+  - The strip is always live: time travel does not apply to it. Event links open only for `http(s)` URLs.
+- **Trade-off**: the per-system list reads the same bounded journal scan as the keyed query. A quiet system beside a busy one can show fewer than 25 events, and the strip says "partial count" when the scan limit is reached.
+
+## ADR-047: Connector Instances Come from Configuration; Each Verifies Its Own Webhooks
+- **Context**: each system can have its own Octopus instance and space (#78). Before this change the twin ran exactly four instances, all for the primary system, and every webhook used one shared secret.
+- **Decision**:
+  - **Catalog:** `ConnectorInstanceCatalog` (Core) holds the four default instances (`github:`, `octopus:`, `azure:` and `probes:` plus the primary system), which behave exactly as before.
+    - Extra instances come from `Twin:Connectors:Instances`, a JSON array of `{id, kind, system, credentialSecret, webhookSecret}`.
+    - Secrets are named, never inlined. Their values come from `Twin:ConnectorSecrets:{name}`, for example a Container App secret backed by Key Vault.
+    - Startup fails on a duplicate or malformed id, an unknown system, a missing secret name, or a kind that cannot run as an extra yet. Only Octopus can, today. GitHub and Azure follow when their pollers take per-instance settings.
+  - **Extra Octopus pollers:** each extra Octopus instance polls its own system's Octopus URL and space with its own API key, and runs isolated in the connector host. A missing key shows as an unhealthy connector with that reason.
+    - Its facts get idempotency keys scoped by instance (`octopus:contoso|octopus:Events-9`), because Octopus ids repeat across instances. Default keys are unchanged, so the journal does not fork.
+    - It writes no read models (releases, deliveries, runbooks, packages, freezes, webhook status). Those are keyed by Octopus ids, and adding a system key to them is a schema change, held while the database is at its size quota.
+    - It does not evaluate drift, which covers the primary system, and it never manages Octopus subscriptions.
+  - **Per-instance webhooks:** `POST /hooks/{instanceId}` (for example `/hooks/octopus:contoso`). GitHub instances verify with HMAC and Octopus instances with a shared secret, each using its own secret. Default instances keep the twin's secret.
+    - A refused webhook is recorded against the target connector (`webhookRejections`, last time and reason in `/api/connectors`). The legacy `/hooks/github` and `/hooks/octopus` routes also record refusals against their default connectors.
+    - A delivery on an extra instance's route is captured with `X-Twin-Connector` and `X-Twin-System` headers. The twin sets both itself and strips them from senders. `IntakeSystemResolver` normalizes with the system recorded at receipt, so a replay still works after the instance is removed. An extra instance whose secret value is missing refuses every delivery. The header also scopes the raw dedupe key and the fact keys.
+- **Trade-offs**:
+  - Extra instances add facts, which feed per-system questions and domain events, but no read models yet. Change chains and DORA for a second system wait for system-keyed read models.
+  - Nothing in the live twin configures an extra instance, and no credential was created for one.
 

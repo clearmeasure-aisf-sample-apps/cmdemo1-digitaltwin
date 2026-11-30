@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.0.0";
+    public const string Version = "1.2.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";
@@ -44,21 +44,29 @@ public static class TranslationRules
     public const string DeploymentSucceeded = "deployment.succeeded";
     public const string DeploymentFailed = "deployment.failed";
     public const string DeploymentCanceled = "deployment.canceled";
+    public const string DeploymentStep = "deployment.step";
     public const string SignOffWaiting = "signoff.waiting";
     public const string SignOffAnswered = "signoff.answered";
     public const string ReleasePromoted = "release.promoted";
+    public const string RolledOut = "rollout";
+    public const string HealthIncident = "health.incident";
+    public const string StageRecovered = "health.recovered";
+    public const string WorkItemOpened = "work.opened";
+    public const string WorkItemClosed = "work.closed";
     public const string RevisionChanged = "azure.revision";
     public const string AzureChange = "azure.change";
     public const string OctopusConfigChanged = "octopus.config";
     public const string OctopusUnexplained = "octopus.unexplained";
 
-    private const string Slice2 = "reported once rollout and health-window correlation lands (#75 slice 2)";
 
     private static readonly string[] AdministrationAreas =
         ["apiKey", "certificate", "license", "login", "mcpOAuth", "oauth", "signingKey", "usageDeclaration", "usage", "user", "ipAddress"];
 
     public static IReadOnlyList<TranslationRule> All { get; } =
     [
+        // Work
+        T(WorkItemOpened, "dev.cdevents.ticket.created", "Work item (issue) opened"),
+        T(WorkItemClosed, "dev.cdevents.ticket.closed", "Work item (issue) closed"),
         // Change
         T(ChangeProposed, "dev.cdevents.change.created", "Pull request opened or reopened"),
         T(ChangeUpdated, "dev.cdevents.change.updated", "Pull request updated (commits, review requested, ready for review)"),
@@ -84,9 +92,12 @@ public static class TranslationRules
         T(DeploymentFailed, "twin.octopus.interruption.guidedFailure", "Guided failure raised: the deployment failed"),
         T(DeploymentCanceled, "twin.octopus.deployment.canceled", "Deployment canceled"),
         T(DeploymentCanceled, "twin.octopus.task.canceled", "Deployment task canceled"),
+        T(DeploymentStep, "twin.octopus.step.finished", "Deployment step finished (Octopus task details): its outcome and duration; a sign-off step is the same event as the interruption answer"),
         T(SignOffWaiting, "twin.octopus.interruption.manual", "Manual intervention raised: the deployment's sign-off gate step is waiting"),
         T(SignOffAnswered, "twin.octopus.interruption.submitted", "Manual intervention answered: the sign-off gate step completed"),
 
+        // Health: failed probes become unhealthy episodes; a healthy window after a deployment is its rollout
+        T(HealthIncident, "dev.cdevents.incident.detected", "Failed health probe: part of a StageUnhealthy episode (StageRecovered once probes stop failing)"),
         // Infrastructure: explained by a deployment of the same stage, otherwise unrecognized
         T(RevisionChanged, "twin.azure.revision.changed", "Container App revision activated: part of a deployment, else unrecognized"),
         T(AzureChange, "dev.cdevents.environment.modified", "Azure resource write: part of a deployment, else unrecognized"),
@@ -108,14 +119,13 @@ public static class TranslationRules
         I("twin.drift.detected", "The twin's own drift finding, not an infrastructure fact"),
         I("twin.github.webhook.ping", "Webhook delivery check"),
         I("dev.cdevents.repository.modified", "Pushes are reported through the Change and Build events they trigger"),
-        I("dev.cdevents.ticket.", "Work item events: the Work phase lands in #75 slice 2", prefix: true),
+        I("dev.cdevents.ticket.updated", "Work item edits and comments: the Work phase reports opened and closed"),
         I("dev.cdevents.branch.", "Branch housekeeping", prefix: true),
         I("dev.cdevents.tag.", "Tag housekeeping", prefix: true),
         I("dev.cdevents.build.", "Check runs and suites duplicate workflow jobs; named metric checks arrive with #83", prefix: true),
         I("dev.cdevents.taskRun.queued", "A queued job is reported when it starts"),
         I("dev.cdevents.taskRun.waiting", "A job waiting on a protection rule is reported when it starts"),
         I("dev.cdevents.artifact.deleted", "Package retention"),
-        I("dev.cdevents.incident.detected", "Health probe incident: " + Slice2),
         I("twin.github.", "GitHub activity outside a change's lifecycle (issues, comments, settings)", prefix: true),
         I("twin.octopus.interruption.assigned", "Taking responsibility for a gate does not change it"),
         I("twin.octopus.retention.", "Retention housekeeping", prefix: true),

@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
@@ -14,7 +15,7 @@ public sealed record RebuildPreflightReport(bool CanRebuild, int StateObservatio
 /// Folds every processed raw state observation (archive and SQL) in memory (the same fold as time travel) and compares entity keys with the
 /// live read models. A live row the raw store cannot reproduce would be lost by a rebuild, so the rebuild refuses to start.
 /// </summary>
-public sealed class RebuildPreflight(RawIntakeHistory history, ITwinStore store)
+public sealed class RebuildPreflight(RawIntakeHistory history, ITwinStore store, IntakeSystemResolver systems)
 {
     private const int PageSize = 200;
 
@@ -27,7 +28,7 @@ public sealed class RebuildPreflight(RawIntakeHistory history, ITwinStore store)
         {
             foreach (var raw in page.Where(r => r.ProcessedAt is not null && r.Kind == IntakeKind.ObservedBatch))
             {
-                foreach (var ev in IntakeNormalizer.Normalize(raw).Where(StateObservations.IsStateEvent))
+                foreach (var ev in IntakeNormalizer.Normalize(raw, systems.For(raw)).Where(StateObservations.IsStateEvent))
                 {
                     folded++;
                     if (ev.SubjectType == StateKinds.Drift.Name)

@@ -21,13 +21,24 @@ public static class TwinApiEndpoints
 {
     public static void MapTwinEndpoints(this WebApplication app)
     {
+        var platform = app.Services.GetRequiredService<PlatformDefinition>();
         // Health checks for Container Apps & probes
-        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = PlatformCatalog.TwinServiceName, version = BuildVersion }));
+        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion }));
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));
 
         // Public dashboard hydration + SignalR/SSE stream + public summary/graph
         app.MapGet("/api/dashboard/state", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.GetDashboardStateAsync(asOf, ct)));
+
+        // Platform view (#79): every mirrored system at a glance, and one system's recent events. Public like the dashboard
+        // state; repositories, Octopus and Azure addresses stay on the keyed /api/systems.
+        app.MapGet("/api/dashboard/systems", async (SystemQueryService systems, CancellationToken ct)
+            => Results.Ok(await systems.GetDashboardSystemsAsync(ct)));
+
+        app.MapGet("/api/dashboard/systems/{systemId}/events", async (string systemId, SystemQueryService systems, CancellationToken ct)
+            => await systems.GetDashboardSystemEventsAsync(systemId, ct) is { } events
+                ? Results.Ok(events)
+                : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
 
         app.MapGet("/api/twin/summary", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.GetSummaryAsync(asOf, ct)))
@@ -178,7 +189,7 @@ public static class TwinApiEndpoints
             => Results.Ok(await queries.GetDeploymentsAsync(stage, deployable, limit ?? 100, asOf, ct)));
 
         protectedApi.MapGet("/metrics", async (int? windowDays, string? stage, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? PlatformCatalog.ProductionStage, asOf, ct)));
+            => Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? platform.ProductionStage, asOf, ct)));
 
         protectedApi.MapGet("/explain", async (string q, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.ExplainItemAsync(q, asOf, ct)));
@@ -319,22 +330,22 @@ public static class TwinApiEndpoints
         app.MapGet("/llms.txt", (HttpContext ctx) =>
         {
             var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
-            return Results.Text(BuildLlmsTxt(baseUrl), "text/plain; charset=utf-8");
+            return Results.Text(BuildLlmsTxt(baseUrl, platform), "text/plain; charset=utf-8");
         });
     }
 
     private static readonly string BuildVersion =
         typeof(TwinApiEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
 
-    private static string BuildLlmsTxt(string baseUrl)
+    private static string BuildLlmsTxt(string baseUrl, PlatformDefinition platform)
     {
         return string.Create(CultureInfo.InvariantCulture, $$"""
             # cmdemo1-digitaltwin — Platform DevOps Digital Twin
 
-            Platform: {{PlatformCatalog.PlatformName}}
-            Observed System: {{PlatformCatalog.SystemSlug}} ({{PlatformCatalog.SystemName}})
-            GitOps Repository: https://github.com/{{PlatformCatalog.GitHubOrg}}/{{PlatformCatalog.SystemRepository}}
-            Octopus Space: {{PlatformCatalog.OctopusUrl}}/app#/{{PlatformCatalog.OctopusSpaceId}} ({{PlatformCatalog.OctopusSpaceSlug}})
+            Platform: {{platform.PlatformName}}
+            Observed System: {{platform.SystemSlug}} ({{platform.SystemName}})
+            GitOps Repository: https://github.com/{{platform.GitHub.Org}}/{{platform.GitHub.SystemRepository}}
+            Octopus Space: {{platform.Octopus.Url}}/app#/{{platform.Octopus.SpaceId}} ({{platform.Octopus.SpaceSlug}})
 
             ## Architecture Intent
             This digital twin sits ONE LEVEL ABOVE cmdemo1 (it observes cmdemo1 and is not a cmdemo1 deployable).
@@ -342,7 +353,7 @@ public static class TwinApiEndpoints
             Every webhook and poller observation is durably captured in a raw intake table plus a Wolverine queue (transactional outbox) before it is acknowledged, then applied idempotently by a separate processor.
 
             ## Authentication
-            - Dashboard (`/`, `/api/dashboard/state`, `/api/twin/summary`, `/api/twin/graph`, `/llms.txt`) is public read.
+            - Dashboard (`/`, `/api/dashboard/state`, `/api/dashboard/systems`, `/api/dashboard/systems/{id}/events`, `/api/twin/summary`, `/api/twin/graph`, `/llms.txt`) is public read.
             - Protected Query API and MCP endpoints require header `X-Twin-Key: <TWIN_API_KEY>` (or `Authorization: Bearer <TWIN_API_KEY>`).
 
             ## REST Endpoints
@@ -353,7 +364,7 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/systems/{systemId}/events?since=&stage=&limit= — One system's events only [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/events?since=&stage=&limit= — Events grouped by system, plus the twin's own [X-Twin-Key]
             - GET {{baseUrl}}/api/platform/unrecognized?since=&limit= — Events no mirrored system claims (kept, never dropped) [X-Twin-Key]
-            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (BuildFailed, DeploymentSucceeded, ReleasePromoted, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
+            - GET {{baseUrl}}/api/domain-events?since=&system=&deployable=&stage=&type=&limit= — Domain events in each system's language (WorkItemOpened, BuildFailed, DeploymentSucceeded, ReleasePromoted, RolledOut with confidence, StageUnhealthy/StageRecovered, UnrecognizedInfrastructureChange, ...) [X-Twin-Key]
             - GET {{baseUrl}}/api/domain-events/{id}?since= — One domain event with its evidence facts [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/unrecognized?since=&system=&limit= — Infrastructure changes no translation rule explains (kept, never dropped) [X-Twin-Key]
             - GET {{baseUrl}}/api/translation/rules — Active translation rule set, its version and the domain event catalog [X-Twin-Key]
