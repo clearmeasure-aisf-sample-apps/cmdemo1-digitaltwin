@@ -104,6 +104,13 @@ public static partial class PersistenceServiceCollectionExtensions
                 db.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
                 await db.Database.ExecuteSqlRawAsync("ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS_ASYNC ON", ct);
             }
+            // A finished background update waits at low priority for its schema lock instead of queueing intake behind it.
+            var lowPriority = await db.Database.SqlQueryRaw<int>(LowPriorityQuery).ToListAsync(ct);
+            if (lowPriority is [0])
+            {
+                db.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
+                await db.Database.ExecuteSqlRawAsync("ALTER DATABASE SCOPED CONFIGURATION SET ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY = ON", ct);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -116,6 +123,10 @@ public static partial class PersistenceServiceCollectionExtensions
     }
 
     public const string AsyncStatisticsQuery = "SELECT is_auto_update_stats_async_on AS [Value] FROM sys.databases WHERE database_id = DB_ID()";
+
+    /// <summary>No row where the option does not exist (before SQL Server 2022): then nothing is set.</summary>
+    public const string LowPriorityQuery =
+        "SELECT CAST(value AS int) AS [Value] FROM sys.database_scoped_configurations WHERE name = 'ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY'";
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not turn on asynchronous statistics updates; queries keep waiting on stale statistics")]
     private static partial void LogAsyncStatisticsFailed(ILogger logger, Exception ex);

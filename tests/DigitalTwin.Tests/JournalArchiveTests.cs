@@ -284,22 +284,57 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
         Assert.Equal([D(Day1), D(Day2), D(Day3)], await archive.ListDaysAsync(default));
 
-        // Late rows on two archived days count against the same cap; the archived-through mark does not move for them.
+        // Late rows on three archived days: two per run (their own budget); the one left over waits for the next run without
+        // shortening the cadence, and the archived-through mark does not move for them.
         await store.AppendEventsIfNewAsync(
         [
             Lifecycle("late-1", "twin.test.unlisted", Day1.AddHours(5), null, EventOutcome.Success),
-            Lifecycle("late-2", "twin.test.unlisted", Day2.AddHours(5), null, EventOutcome.Success)
+            Lifecycle("late-2", "twin.test.unlisted", Day2.AddHours(5), null, EventOutcome.Success),
+            Lifecycle("late-3", "twin.test.unlisted", Day3.AddHours(5), null, EventOutcome.Success)
         ], default);
         var late = await retention.RunAsync(olderThanDays: null, default);
-        var lateDay = Assert.Single(late.Days);
-        Assert.Equal(D(Day1), lateDay.Day);
-        Assert.Equal("late", lateDay.Reason);
-        Assert.True(late.Backlog);
+        Assert.Equal([(D(Day1), "late"), (D(Day2), "late")], late.Days.Select(d => (d.Day, d.Reason)));
+        Assert.False(late.Backlog);
         Assert.Equal(Day3.AddHours(11).AddMinutes(30), (await archive.ReadMetaAsync(default))!.ArchivedThrough);
         var rest = await retention.RunAsync(olderThanDays: null, default);
-        Assert.Equal(D(Day2), Assert.Single(rest.Days).Day);
-        Assert.False(rest.Backlog);
+        Assert.Equal(D(Day3), Assert.Single(rest.Days).Day);
         Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+    }
+
+    [Fact]
+    public async Task LateRowsNeverStarveTheBacklog()
+    {
+        var clock = new ManualClock(Day3.AddHours(12).AddMinutes(30));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:MaxJournalMb"] = "0"
+        }, s => s.AddSingleton<TimeProvider>(clock));
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var archive = app.Services.GetRequiredService<IJournalArchive>();
+        var retention = app.Services.GetRequiredService<JournalRetentionService>();
+        DateOnly D(DateTimeOffset at) => DateOnly.FromDateTime(at.UtcDateTime);
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d3", "twin.test.unlisted", Day3.AddHours(1), null, EventOutcome.Success)
+        ], default);
+        Assert.Equal(D(Day1), Assert.Single((await retention.RunAsync(olderThanDays: null, default)).Days).Day);
+
+        // A poll re-delivers a removed Day 1 event before every run: the backlog still advances one day per run.
+        await store.AppendEventsIfNewAsync([Lifecycle("redelivered-1", "twin.test.unlisted", Day1.AddHours(2), null, EventOutcome.Success)], default);
+        var second = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal([(D(Day1), "late"), (D(Day2), "size")], second.Days.Select(d => (d.Day, d.Reason)));
+        Assert.True(second.Backlog);
+        Assert.Equal(Day3, (await archive.ReadMetaAsync(default))!.ArchivedThrough);
+
+        await store.AppendEventsIfNewAsync([Lifecycle("redelivered-2", "twin.test.unlisted", Day1.AddHours(3), null, EventOutcome.Success)], default);
+        var third = await retention.RunAsync(olderThanDays: null, default);
+        Assert.Equal([(D(Day1), "late"), (D(Day3), "size")], third.Days.Select(d => (d.Day, d.Reason)));
+        Assert.False(third.Backlog);
+        Assert.Equal(Day3.AddHours(11).AddMinutes(30), (await archive.ReadMetaAsync(default))!.ArchivedThrough);
     }
 
     [Fact]
@@ -311,36 +346,51 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             ["Twin:Archive:Provider"] = "FileSystem",
             ["Twin:Archive:Path"] = _archiveRoot,
             ["Twin:JournalRetention:StatisticsRefreshThreshold"] = "0"
-        }, s => s.AddSingleton<TimeProvider>(clock));
+        }, s =>
+        {
+            s.AddSingleton<TimeProvider>(clock);
+            // The refresh times out (as it did on S0) after the day is archived and compacted.
+            s.AddSingleton<ITwinStore>(sp => StatisticsTimeoutStore.Over(ActivatorUtilities.CreateInstance<EfTwinStore>(sp)));
+        });
         var store = app.Services.GetRequiredService<ITwinStore>();
         await store.AppendEventsIfNewAsync([Lifecycle("plain", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success)], default);
-        // One of the refreshed statistics is gone, so the refresh fails after the day is archived and compacted.
-        await app.ScalarAsync($"DROP INDEX [{TwinDbContext.RecentJournalIndexName}] ON dbo.ObservedEvents");
         var retention = app.Services.GetRequiredService<JournalRetentionService>();
 
-        var report = await retention.RunAsync(olderThanDays: 0.5, default);
+        var report = await retention.StartOrJoin(0.5);
 
         Assert.Null(report.Skipped);
         Assert.Equal("age", Assert.Single(report.Days).Reason);
-        Assert.NotNull(report.StatisticsError);
+        Assert.Contains("statistics timed out", report.StatisticsError);
         Assert.Equal(Day2, (await app.Services.GetRequiredService<IJournalArchive>().ReadMetaAsync(default))!.ArchivedThrough);
         Assert.Null(retention.LastError);
         Assert.Equal(0, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey = 'test:plain'"));
     }
 
     [Fact]
-    public async Task StatisticsRefreshTouchesOnlyTheNarrowIndexes()
+    public async Task StatisticsRefreshTouchesOnlyTheNarrowIndexesAndSkipsMissingOnes()
     {
         await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
         var store = app.Services.GetRequiredService<ITwinStore>();
         await store.AppendEventsIfNewAsync([Lifecycle("a", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success), Lifecycle("b", "twin.test.unlisted", Day2.AddHours(1), "c", EventOutcome.Failure)], default);
-        const string refreshed = "SELECT COUNT(*) FROM sys.stats s WHERE s.object_id = OBJECT_ID('dbo.ObservedEvents') AND STATS_DATE(s.object_id, s.stats_id) IS NOT NULL AND s.name ";
-        var narrow = string.Join(", ", EfTwinStore.JournalStatistics.Select(n => $"'{n}'"));
+        // A database from before one of the indexes: that statistic is skipped, the others still refresh.
+        await app.ScalarAsync($"DROP INDEX [{TwinDbContext.RecentJournalIndexName}] ON dbo.ObservedEvents");
+        Task<long> Stamp(string name) => app.ScalarAsync(
+            "SELECT ISNULL(SUM(DATEDIFF_BIG(millisecond, '2000-01-01', p.last_updated) + p.rows_sampled), -1) FROM sys.stats s " +
+            $"CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) p WHERE s.object_id = OBJECT_ID('dbo.ObservedEvents') AND s.name = '{name}'");
+        var narrow = EfTwinStore.JournalStatistics.Where(n => n != TwinDbContext.RecentJournalIndexName).ToList();
+        var before = new Dictionary<string, long>();
+        foreach (var name in narrow.Append("PK_ObservedEvents"))
+        {
+            before[name] = await Stamp(name);
+        }
 
         await store.RefreshJournalStatisticsAsync(default);
 
-        Assert.Equal(EfTwinStore.JournalStatistics.Length, await app.ScalarAsync(refreshed + $"IN ({narrow})"));
-        Assert.Equal(0, await app.ScalarAsync(refreshed + "= 'PK_ObservedEvents'"));
+        foreach (var name in narrow)
+        {
+            Assert.True(await Stamp(name) > before[name], $"{name} was not refreshed");
+        }
+        Assert.Equal(before["PK_ObservedEvents"], await Stamp("PK_ObservedEvents"));
     }
 
     [Fact]
@@ -350,6 +400,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         _ = app.Services.GetRequiredService<ITwinStore>();
 
         Assert.Equal(1, await app.ScalarAsync("SELECT CAST(is_auto_update_stats_async_on AS int) FROM sys.databases WHERE database_id = DB_ID()"));
+        Assert.Equal(1, await app.ScalarAsync("SELECT CAST(value AS int) FROM sys.database_scoped_configurations WHERE name = 'ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY'"));
     }
 
     private static async Task<string> AnswerAsync(TwinQueryService queries, TwinTimeTravel timeTravel, DateTimeOffset at)
@@ -377,4 +428,34 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         Summary = key,
         PayloadJson = "{}"
     };
+}
+
+/// <summary>The real store, except that the statistics refresh times out.</summary>
+public class StatisticsTimeoutStore : System.Reflection.DispatchProxy
+{
+    private ITwinStore _inner = null!;
+
+    public static ITwinStore Over(ITwinStore inner)
+    {
+        var proxy = Create<ITwinStore, StatisticsTimeoutStore>();
+        ((StatisticsTimeoutStore)(object)proxy)._inner = inner;
+        return proxy;
+    }
+
+    protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod!.Name == nameof(ITwinStore.RefreshJournalStatisticsAsync))
+        {
+            return Task.FromException(new TimeoutException("statistics timed out"));
+        }
+        try
+        {
+            return targetMethod.Invoke(_inner, args);
+        }
+        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
 }

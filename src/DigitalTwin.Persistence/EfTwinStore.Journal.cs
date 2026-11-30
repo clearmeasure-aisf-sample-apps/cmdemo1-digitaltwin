@@ -16,7 +16,8 @@ public sealed partial class EfTwinStore
     private static readonly TimeSpan CompactionPause = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Index statistics refreshed after large compactions (all narrow; none is the clustered index).</summary>
-    public static readonly string[] JournalStatistics = [TwinDbContext.OccurredAtIndexName, TwinDbContext.TypeTimeIndexName, TwinDbContext.RecentJournalIndexName];
+    public static readonly string[] JournalStatistics =
+        [TwinDbContext.OccurredAtIndexName, TwinDbContext.TypeTimeIndexName, TwinDbContext.RecentJournalIndexName, TwinDbContext.StateAsOfIndexName];
     public const int StatisticsSamplePercent = 10;
     public static readonly TimeSpan StatisticsTimeout = TimeSpan.FromSeconds(60);
 
@@ -233,10 +234,29 @@ public sealed partial class EfTwinStore
         }
         // Only the narrow index statistics the day, retention and recent-events queries plan with, sampled: a full
         // UPDATE STATISTICS reads the 900 MB clustered index (payloads) and outlived the 5-minute timeout on S0 (Nov 30).
+        // One statement per statistic, each on its own short timeout; a missing index is skipped, not an error.
         db.Database.SetCommandTimeout(StatisticsTimeout);
-        var sql = "UPDATE STATISTICS " + JournalTable(db) + " (" + string.Join(", ", JournalStatistics.Select(s => "[" + s + "]")) +
-            ") WITH SAMPLE " + StatisticsSamplePercent + " PERCENT";
-        await db.Database.ExecuteSqlRawAsync(sql, ct);
+        var table = JournalTable(db);
+        var present = await db.Database.SqlQueryRaw<string>(
+            "SELECT s.name AS [Value] FROM sys.stats s WHERE s.object_id = OBJECT_ID({0})", table).ToListAsync(ct);
+        var failures = new List<string>();
+        foreach (var name in JournalStatistics.Where(present.Contains))
+        {
+            try
+            {
+                // Names come from the constant list above (and exist in sys.stats), never from input.
+                var sql = "UPDATE STATISTICS " + table + " ([" + name + "]) WITH SAMPLE " + StatisticsSamplePercent + " PERCENT";
+                await db.Database.ExecuteSqlRawAsync(sql, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failures.Add($"{name}: {ex.GetBaseException().Message}");
+            }
+        }
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException("Statistics refresh failed for " + string.Join("; ", failures));
+        }
     }
 
     private static async Task<JournalCompaction> CompactInMemoryAsync(TwinDbContext db, DateTimeOffset start, DateTimeOffset end, JournalKeepRule keep, CancellationToken ct)
