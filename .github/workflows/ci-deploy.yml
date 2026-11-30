@@ -31,13 +31,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # cmdemo1 pipeline standard (rollout step 8): std-ci from cmdemo1-system, pinned to std-v1.1, runs every gate (G1 build
+  # cmdemo1 pipeline standard (rollout step 8): std-ci from cmdemo1-system, pinned to std-v1.2, runs every gate (G1 build
   # warnings-as-errors, G2 format, G3/G4 tests, G5 coverage ratchet, G5b CRAP, G6 CodeQL, G7 vulnerable dependencies,
   # G8 secrets, G10 Qodana, G12 10-minute integration build) with the settings in pipeline.json.
   ci:
-    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.1
+    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.2
     with:
-      std-ref: std-v1.1
+      std-ref: std-v1.2
     permissions:
       contents: read
       security-events: write
@@ -103,27 +103,6 @@ jobs:
           terraform fmt -check -recursive
           terraform init -backend=false -input=false
           terraform validate
-
-  # TEMP (removed before merge): writes today's Qodana findings as the committed baseline, as cmdemo1-dashboard did (#2828).
-  qodana-baseline-bootstrap:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: JetBrains/qodana-action@v2026.3
-        with:
-          args: --linter,jetbrains/qodana-cdnet:latest,--solution,cmdemo1-digitaltwin.sln
-          results-dir: ${{ runner.temp }}/qodana/results
-          upload-result: false
-          use-caches: false
-          pr-mode: false
-          post-pr-comment: false
-          use-annotations: false
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qodana-baseline
-          path: ${{ runner.temp }}/qodana/results/qodana.sarif.json
-          if-no-files-found: error
 
   release-candidate:
     needs: build-and-test
