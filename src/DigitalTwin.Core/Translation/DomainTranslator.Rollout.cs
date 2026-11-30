@@ -59,7 +59,7 @@ public static partial class DomainTranslator
                 var run = new List<(int Index, TranslationInput Input, PlatformDefinition System)>();
                 foreach (var item in group.OrderBy(i => i.Input.Fact.OccurredAt).ThenBy(i => i.Input.Fact.IdempotencyKey, StringComparer.Ordinal))
                 {
-                    if (run.Count > 0 && item.Input.Fact.OccurredAt - run[^1].Input.Fact.OccurredAt > EpisodeGap)
+                    if (run.Count > 0 && item.Input.Fact.OccurredAt - run[^1].Input.Fact.OccurredAt >= EpisodeGap)
                     {
                         episodes.Add(Episode(run));
                         run = [];
@@ -156,7 +156,8 @@ public static partial class DomainTranslator
                     continue;
                 }
                 var confirmed = _revisionSeen.Contains(deployment.Id);
-                var logical = $"rollout:{deployment.DeploymentId ?? deployment.Id}";
+                // Keyed on the deployment event itself, which is already unique per system and deployment.
+                var logical = $"rollout:{deployment.Id}";
                 var id = EventId(TranslationRules.RolledOut, deployment.SystemId, logical);
                 _events[id] = deployment with
                 {

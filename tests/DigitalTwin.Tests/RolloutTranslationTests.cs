@@ -107,6 +107,13 @@ public sealed class RolloutTranslationTests
     }
 
     [Fact]
+    public void ProbesExactlyTheGapApartStartANewEpisode()
+    {
+        var result = Translate(T0.AddHours(1), Probe(T0), Probe(T0.Add(DomainTranslator.EpisodeGap)));
+        Assert.Equal(2, result.Events.Count(e => e.Type == DomainEventTypes.StageUnhealthy));
+    }
+
+    [Fact]
     public void AnIncidentInAnotherStageDoesNotStopTheRollout()
     {
         var result = Translate(T0.AddHours(1), ProdDeploy(T0), Probe(T0.AddMinutes(5), stage: "uat"));
