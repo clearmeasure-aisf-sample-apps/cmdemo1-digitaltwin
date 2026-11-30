@@ -23,17 +23,22 @@ public static partial class DomainTranslator
     private static readonly TimeSpan OpenDeploymentHorizon = TimeSpan.FromHours(2);
     private static readonly TimeSpan EarlyChangeAllowance = TimeSpan.FromMinutes(2);
 
-    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null)
+    /// <param name="asOf">
+    /// The moment the answer is for (the query's clock). Rollouts and recoveries are only concluded once their health
+    /// window has passed by then. Null uses the latest fact's time, so the same facts always give the same events.
+    /// </param>
+    public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(registry);
-        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow);
         var ordered = inputs
             .GroupBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .Select(g => g.OrderBy(i => i.Fact.OccurredAt).ThenBy(i => i.Fact.Id).First())
             .OrderBy(i => i.Fact.OccurredAt)
             .ThenBy(i => i.Fact.IdempotencyKey, StringComparer.Ordinal)
             .ToList();
+        var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
+        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now);
         return session.Run(ordered);
     }
 
@@ -53,7 +58,7 @@ public static partial class DomainTranslator
     [GeneratedRegex(@"\brelease\s+(?<v>[0-9][0-9A-Za-z.\-+_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseVersion();
 
-    private sealed class Session(SystemRegistry registry, TimeSpan window)
+    private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf)
     {
         private readonly Dictionary<string, DomainEvent> _events = new(StringComparer.Ordinal);
         private readonly List<string> _order = [];
@@ -71,7 +76,7 @@ public static partial class DomainTranslator
                 {
                     continue;
                 }
-                if (rule.Id is TranslationRules.RevisionChanged or TranslationRules.AzureChange)
+                if (rule.Id is TranslationRules.RevisionChanged or TranslationRules.AzureChange or TranslationRules.HealthIncident)
                 {
                     deferred.Add((i, input, system, rule));
                     continue;
@@ -81,12 +86,14 @@ public static partial class DomainTranslator
 
             // Infrastructure changes are explained by deployments, so they wait until every deployment is known.
             var deployments = DeploymentWindows();
-            foreach (var (index, input, system, rule) in deferred)
+            foreach (var (index, input, system, rule) in deferred.Where(d => d.Rule.Id != TranslationRules.HealthIncident))
             {
                 ExplainInfrastructure(index, input, system, rule, deployments);
             }
 
             AddPromotions();
+            var episodes = AddHealthEpisodes([.. deferred.Where(d => d.Rule.Id == TranslationRules.HealthIncident).Select(d => (d.Index, d.Input, d.System))]);
+            AddRollouts(episodes);
             AddDecidingSteps();
 
             var events = _order.Select(id => _events[id]).OrderBy(e => e.OccurredAt).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
@@ -150,6 +157,8 @@ public static partial class DomainTranslator
                 TranslationRules.DeploymentCanceled => DeploymentCanceled(input, system, rule.Id),
                 TranslationRules.SignOffWaiting or TranslationRules.SignOffAnswered => SignOff(input, system, rule.Id),
                 TranslationRules.DeploymentStep => DeploymentStep(input, system),
+                TranslationRules.WorkItemOpened => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemOpened, "opened"),
+                TranslationRules.WorkItemClosed => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemClosed, "closed"),
                 _ => null
             };
             if (draft is null)
@@ -452,6 +461,10 @@ public static partial class DomainTranslator
             }
             var ev = _events[match.EventId];
             _events[match.EventId] = WithEvidence(ev, fact);
+            if (rule.Id == TranslationRules.RevisionChanged)
+            {
+                _revisionSeen.Add(match.EventId);
+            }
             Dispose(index, fact, TranslationOutcome.Correlated, rule.Id, $"Part of deployment {ev.DeploymentId}", match.EventId);
         }
 

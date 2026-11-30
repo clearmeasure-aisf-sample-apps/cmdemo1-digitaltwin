@@ -453,6 +453,24 @@ Following the domain research in the prompt's prior-art references:
   - tdd and uat must pass `replay-check.sh` (durable intake, then rebuild twice with identical results) before the release moves on.
 - **Trade-off**: about $10–15 a month more (two Basic databases plus Container App time while a release is being proven). A release takes longer (three deploys instead of one). The non-prod instances see synthetic webhooks only, so they prove the release mechanics and replay determinism, not behavior on live data.
 
+## ADR-044: Rollout, Health Episodes and Work Items Are Translated on Read (#75 Slice 2)
+
+- **Context**: slice 1 stopped at "deployment succeeded". Nobody could ask "is 1.0.180 actually running healthy in Prod?", failed health probes were ignored, and issues never showed up as work (#75).
+- **Decision** (rules 1.2.0, still derived on read and written nowhere):
+  - **Health episodes:** failed probes (`dev.cdevents.incident.detected`) for one system, stage and deployable that are less than 10 minutes apart form one episode.
+    - The episode is a `StageUnhealthy` at its first failure, with every probe as evidence. It names the deployment that succeeded in that stage within the 15 minutes before.
+    - It becomes a `StageRecovered` once no probe has failed for 10 minutes.
+  - **Rollout:** a `DeploymentSucceeded` becomes `RolledOut` once its stage has had no unhealthy episode for the 15-minute health window after it.
+    - `Confidence` is `confirmed` when a new Container App revision was correlated inside the deployment, and `partial` when none was seen.
+    - A deployment followed by an unhealthy episode is not rolled out; the episode names it instead.
+  - **Work:** issue opened or closed becomes `WorkItemOpened` / `WorkItemClosed`. Edits and comments stay ignored, with that reason.
+  - **The clock is an input:** windows close against `asOf` (the query service passes its clock). Without one, the translator uses the latest fact's time, so the same facts and clock always give the same events and ids.
+- **Deferred:**
+  - `ChangeDelivered` needs a link from release version to commit, from build information, which is not journaled as keys yet. It comes in slice 3.
+  - `DriftCategory.UnexplainedChange` would write drift rows to a database at its size quota. It waits until the database is resized; until then, `/api/translation/unrecognized` serves the same list.
+  - A dashboard ticker would need a public domain-event endpoint, and that is an exposure decision.
+- **Trade-off**: recovery is inferred from the absence of failed probes, because passing probes are state observations, not facts. A probe outage longer than 10 minutes would therefore read as recovered.
+
 ## ADR-045: The System Is Passed Explicitly; There Is No Process-Wide Platform
 - **Context**: before this change, `PlatformCatalog` was a mutable static the composition root set once (ADR-032). One process could observe only one system. Every normalizer, the chain builder, drift rules and each poller read it implicitly, so a second system in the same process would silently take on the first one's repositories, Octopus space and stages (#79).
 - **Decision**: `PlatformCatalog` is deleted. Every rule that depends on a system takes that system as a value.
@@ -472,3 +490,4 @@ Following the domain research in the prompt's prior-art references:
   - Their shapes leave out addresses and subscription ids, which stay on the keyed `/api/systems`. The event fields are the ones the dashboard's event ticker already shows publicly.
   - The strip is always live: time travel does not apply to it. Event links open only for `http(s)` URLs.
 - **Trade-off**: the per-system list reads the same bounded journal scan as the keyed query. A quiet system beside a busy one can show fewer than 25 events, and the strip says "partial count" when the scan limit is reached.
+

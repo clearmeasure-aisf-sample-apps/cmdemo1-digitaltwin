@@ -50,7 +50,7 @@ public sealed class DomainEventQueryServiceTests : IAsyncLifetime, IAsyncDisposa
     public async Task DomainEventsAreFilteredByStageTypeAndDeployable()
     {
         var prod = await _domain.QueryAsync(null, "cmdemo1", null, "prod", null, 100, default);
-        Assert.Equal([DomainEventTypes.ReleasePromoted, DomainEventTypes.DeploymentSucceeded], prod.Events.Select(e => e.Type).Order(StringComparer.Ordinal).Reverse());
+        Assert.Equal([DomainEventTypes.RolledOut, DomainEventTypes.ReleasePromoted, DomainEventTypes.DeploymentSucceeded], prod.Events.Select(e => e.Type).Order(StringComparer.Ordinal).Reverse());
         Assert.False(prod.ScanLimitReached);
 
         var failed = await _domain.QueryAsync(null, null, "Work Orders UI", null, DomainEventTypes.BuildFailed, 100, default);
