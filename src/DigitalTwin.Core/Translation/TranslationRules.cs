@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.4.0";
+    public const string Version = "1.5.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";

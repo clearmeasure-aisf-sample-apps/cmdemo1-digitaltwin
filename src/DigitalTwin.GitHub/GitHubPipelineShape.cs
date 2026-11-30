@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Pipelines;
 using DigitalTwin.Core.Ports;
@@ -7,7 +6,7 @@ using DigitalTwin.Core.Ports;
 namespace DigitalTwin.GitHub;
 
 /// <summary>Pure parsing of GitHub Actions workflows and the jobs of their latest default-branch run into build shapes.</summary>
-public static partial class GitHubShapeParser
+public static class GitHubShapeParser
 {
     public const string SourceName = "github";
 
@@ -45,7 +44,7 @@ public static partial class GitHubShapeParser
         return [.. arr.EnumerateArray()
             .Select(j => Str(j, "name"))
             .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Select(n => Shard().Replace(n!, "").Trim())
+            .Select(n => StepNames.Collapse(n!))
             .Distinct(StringComparer.Ordinal)];
     }
 
@@ -65,9 +64,6 @@ public static partial class GitHubShapeParser
         => b.Jobs.Any(j => j.Contains("integration", StringComparison.OrdinalIgnoreCase)) ? 0
             : b.Jobs.Any(j => j.Contains("test", StringComparison.OrdinalIgnoreCase)) ? 1
             : 2;
-
-    [GeneratedRegex(@"\s*\[shard\s+\d+/\d+\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Shard();
 
     internal static string? Str(JsonElement el, string name)
         => el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

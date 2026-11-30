@@ -128,9 +128,45 @@ public sealed record DomainEvent
 
     /// <summary>BuildStepCompleted from a metrics check (#83): the step's numbers.</summary>
     public BuildStepMetrics? Metrics { get; init; }
+
+    /// <summary>BuildSucceeded and BuildFailed: the metrics reports of the build's steps, one per kind and suite (#75 slice 3b).</summary>
+    public IReadOnlyList<BuildStepMetrics> StepMetrics { get; init; } = [];
+
+    /// <summary>DeploymentStepCompleted from task details (#82): the step's number and whether it finished with warnings.</summary>
+    public DeploymentStepMetrics? DeploymentMetrics { get; init; }
+
+    /// <summary>Terminal deployment events: how the deployment's steps finished.</summary>
+    public DeploymentStepTotals? StepTotals { get; init; }
+
+    /// <summary>Terminal build and deployment events: the steps the discovered pipeline shape expected against the steps that ran (#80).</summary>
+    public StepCoverage? StepCoverage { get; init; }
     public IReadOnlyList<string> DecidingSteps { get; init; } = [];
     public IReadOnlyList<string> EvidenceKeys { get; init; } = [];
     public IReadOnlyList<long> EvidenceEventIds { get; init; } = [];
+}
+
+/// <summary>A deployment step's numbers from task details: its process step number and whether it finished with warnings. Logs are never read.</summary>
+public sealed record DeploymentStepMetrics(int? StepNumber, bool Warning);
+
+/// <summary>How a deployment's steps finished, and the sum of their durations in seconds.</summary>
+public sealed record DeploymentStepTotals(int Passed, int Failed, int Skipped, int Canceled, int Warnings, double StepSeconds);
+
+/// <summary>
+/// The steps the discovered pipeline shape (#80, <see cref="ShapeFingerprint"/>) expected for one build or deployment, against what ran.
+/// <see cref="Missing"/>: expected and never ran. <see cref="NotReached"/>: expected after the step a failed or canceled deployment
+/// stopped at. <see cref="Skipped"/>: expected but skipped by its condition (a skipped GitHub job, an Octopus step whose condition was
+/// not met); not a gap. <see cref="Unexpected"/>: ran but is not in the shape for that environment. Names in shape order, then by name.
+/// </summary>
+public sealed record StepCoverage(
+    string ShapeFingerprint,
+    IReadOnlyList<string> Expected,
+    IReadOnlyList<string> Ran,
+    IReadOnlyList<string> Missing,
+    IReadOnlyList<string> Unexpected,
+    IReadOnlyList<string> NotReached,
+    IReadOnlyList<string> Skipped)
+{
+    public bool IsComplete => Missing.Count == 0 && Unexpected.Count == 0;
 }
 
 public enum TranslationOutcome

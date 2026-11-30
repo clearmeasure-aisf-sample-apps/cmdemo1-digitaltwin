@@ -35,9 +35,14 @@ internal static class TaskDetailsFixtures
 
     public static IReadOnlyList<ObservedEvent> TwinProdSteps() => OctopusTaskDetailsParser.Parse(Read("details-twin-prod-failed.json"), TwinProd, IngestionChannel.Poll, At);
 
-    public static string WithStatus(string fixture, string stepName, string status)
+    /// <summary>The fixture with one step's status replaced.</summary>
+    /// <param name="fixture">A fixture file name, or JSON text when <paramref name="raw"/> is true.</param>
+    /// <param name="stepName">The step whose name ends with this text.</param>
+    /// <param name="status">The Octopus status to set.</param>
+    /// <param name="raw">The fixture is already JSON text, not a fixture file name.</param>
+    public static string WithStatus(string fixture, string stepName, string status, bool raw = false)
     {
-        var node = System.Text.Json.Nodes.JsonNode.Parse(Read(fixture))!;
+        var node = System.Text.Json.Nodes.JsonNode.Parse(raw ? fixture : Read(fixture))!;
         foreach (var root in node["ActivityLogs"]!.AsArray())
         {
             foreach (var child in root!["Children"]?.AsArray() ?? [])

@@ -277,7 +277,7 @@ public sealed class BuildStepMetricsTests
             + $$"""{"schema":"twin-build-metrics/v1","step":{{JsonSerializer.Serialize(step)}},"kind":"{{kind}}","runId":{{runId}},{{members.Trim()}}}"""
             + "\n```\n";
 
-    private static ObservedEvent Check(long id, string step, string conclusion, string summary, DateTimeOffset completed,
+    internal static ObservedEvent Check(long id, string step, string conclusion, string summary, DateTimeOffset completed,
         string repo = "cmdemo1-workorders", string org = Org, string action = "completed")
     {
         var fact = GitHubEventNormalizer.NormalizeWebhook("check_run", $"d-check-{id}-{action}", CheckJson(id, $"metrics / {step}", conclusion, summary, completed, repo, org, action: action), completed);

@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using DigitalTwin.Application.Pipelines;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Core.Hierarchy;
+using DigitalTwin.Core.Normalization;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.ReleaseAndDelivery;
@@ -15,6 +17,7 @@ using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace DigitalTwin.Tests;
@@ -62,6 +65,28 @@ public sealed class DomainEventQueryServiceTests : IAsyncLifetime, IAsyncDisposa
         Assert.Single(byPipeline.Events);
 
         Assert.Empty((await _domain.QueryAsync(null, "contoso", null, null, null, 100, default)).Events);
+    }
+
+    [Fact]
+    public async Task TerminalDeploymentsCarryStepCoverageFromTheDiscoveredShape()
+    {
+        using var shapes = new PipelineShapeService(
+            [PipelineShapeServiceTests.GitHub(), PipelineShapeServiceTests.Octopus(() => PipelineFixtures.Octopus())],
+            new SystemRegistry([PlatformDefinition.Cmdemo1()]), new PipelineBaselineCatalog([]), TimeProvider.System, NullLogger<PipelineShapeService>.Instance);
+        await shapes.DiscoverAsync(null, CancellationToken.None);
+        var domain = new DomainEventQueryService(_store, new SystemRouter(new SystemRegistry([PlatformDefinition.Cmdemo1()])), new ManualClock(Now), shapes);
+        var steps = OctopusTaskDetailsParser.Parse(TaskDetailsFixtures.Read("details-ui-prod-success.json"),
+            TaskDetailsFixtures.UiProd with { DeploymentId = "Deployments-900" }, IngestionChannel.Poll, Now.AddMinutes(-20));
+        await _store.AppendEventsIfNewAsync([.. steps,
+            TranslationFixtures.Octopus("DeploymentSucceeded", "Deploy to Prod succeeded for cmdemo1-ui release 2.4.2909 to Prod", "Deployments-900", "Prod", Now.AddMinutes(-10))], CancellationToken.None);
+
+        var result = await domain.QueryAsync(Now.AddHours(-1), "cmdemo1", null, "prod", DomainEventTypes.DeploymentSucceeded, 10, CancellationToken.None);
+
+        var deployment = Assert.Single(result.Events, e => e.DeploymentId == "Deployments-900");
+        Assert.Equal("1.5.0", result.TranslatorVersion);
+        Assert.True(deployment.StepCoverage!.IsComplete);
+        Assert.Equal(shapes.Get("cmdemo1")!.Current!.Fingerprint, deployment.StepCoverage.ShapeFingerprint);
+        Assert.NotNull(deployment.StepTotals);
     }
 
     [Fact]
