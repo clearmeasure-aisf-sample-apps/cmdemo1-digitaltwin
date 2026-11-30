@@ -92,6 +92,18 @@ param platformTag string = 'clear-measure'
 @description('Platform definition JSON for a platform other than cmdemo1 (see docs/setup/README.md). Empty observes cmdemo1.')
 param platformJson string = ''
 
+@description('Database service objective. Basic by default; deploys keep a larger one an operator scaled to (deploy-twin.sh passes the current one), so a release never shrinks a database that needs room.')
+@allowed([
+  'Basic'
+  'S0'
+  'S1'
+  'S2'
+])
+param sqlSkuName string = 'Basic'
+
+@description('Database max size in bytes (2 GB on Basic). deploy-twin.sh passes the current one when the database is on a larger tier.')
+param sqlMaxSizeBytes int = 2147483648
+
 @description('The twin\'s own environment (#77). prod is the live twin (names unchanged). tdd and uat test a release first: their own Container App, Basic database and intake queue, scale to zero, no archive, no polling or live webhooks.')
 @allowed([
   'tdd'
@@ -222,12 +234,11 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = {
   location: sqlLocation
   tags: tags
   sku: {
-    name: 'Basic'
-    tier: 'Basic'
-    capacity: 5
+    name: sqlSkuName
+    tier: sqlSkuName == 'Basic' ? 'Basic' : 'Standard'
   }
   properties: {
-    maxSizeBytes: 2147483648
+    maxSizeBytes: sqlMaxSizeBytes
   }
 }
 

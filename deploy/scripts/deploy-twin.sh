@@ -124,6 +124,19 @@ if [ -n "$NAME_SUFFIX" ]; then
   jq --arg s "$NAME_SUFFIX" '.parameters.nameSuffix = { value: $s }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
   chmod 600 "$PARAMS_FILE"
 fi
+# Keep the database's current service objective and max size when an operator scaled it above Basic (e.g. S0 while a full
+# database is pruned, Nov 29): redeploying the Bicep default would shrink it back to Basic 2 GB mid-recovery.
+DB_SUFFIX=""; [ "$TWIN_ENVIRONMENT" != "prod" ] && [ -n "$TWIN_ENVIRONMENT" ] && DB_SUFFIX="-${TWIN_ENVIRONMENT}"
+SQL_SERVER_EXISTING=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-${SLUG}-twin-')].name | [0]" -o tsv 2>/dev/null || echo "")
+if [ -n "$SQL_SERVER_EXISTING" ]; then
+  read -r CUR_SKU CUR_MAX < <(az sql db show -g "$RG" -s "$SQL_SERVER_EXISTING" -n "sqldb-${SLUG}-twin${DB_SUFFIX}" \
+    --query "[currentServiceObjectiveName, maxSizeBytes]" -o tsv 2>/dev/null | tr '\t' ' ' || true) || true
+  if [ -n "${CUR_SKU:-}" ] && [ "$CUR_SKU" != "Basic" ] && [[ "$CUR_SKU" =~ ^S[012]$ ]]; then
+    echo "Database is on ${CUR_SKU} (${CUR_MAX} bytes max): keeping it"
+    jq --arg s "$CUR_SKU" --argjson m "$CUR_MAX" '.parameters.sqlSkuName = { value: $s } | .parameters.sqlMaxSizeBytes = { value: $m }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
+    chmod 600 "$PARAMS_FILE"
+  fi
+fi
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
 if [ -n "${TWIN_INTAKE_TRANSPORT:-}" ]; then
   jq --arg t "$TWIN_INTAKE_TRANSPORT" '.parameters.intakeTransport = { value: $t }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
