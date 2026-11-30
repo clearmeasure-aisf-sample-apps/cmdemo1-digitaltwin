@@ -9,99 +9,146 @@ public static partial class DomainTranslator
     /// <summary>Octopus's built-in package acquisition: a step in task details, never one in the deployment process.</summary>
     public const string AcquirePackagesStep = "Acquire packages";
 
+    /// <summary>Names listed in a title before "and N more"; the structured fields hold every name.</summary>
+    public const int TitleNames = 3;
+
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+
+    private static readonly Dictionary<string, int> MetricKindOrder = BuildMetricKinds.All
+        .Select((kind, i) => (kind, i)).ToDictionary(x => x.kind, x => x.i, StringComparer.Ordinal);
+
     private sealed partial class Session
     {
+        private readonly Dictionary<(string System, string Pipeline), ProjectShape?> _projects = [];
+
         // ---------------- Shape lookups ----------------
 
         private PipelineShape? ShapeOf(string systemId) => shapes.GetValueOrDefault(systemId);
 
-        /// <summary>The discovered release project of a pipeline: its explicit Octopus project map first, then the pipeline's own slug.</summary>
+        /// <summary>
+        /// The discovered release project of a pipeline: the one project in the shape that the pipeline's Octopus project map or slug
+        /// names. A pipeline with several projects in the shape gets none, so a deployment is never compared with another project's process.
+        /// </summary>
         private ProjectShape? ProjectOf(PlatformDefinition system, string? pipelineId)
         {
             if (ShapeOf(system.SystemSlug) is not { } shape || string.IsNullOrWhiteSpace(pipelineId))
             {
                 return null;
             }
+            var key = (system.SystemSlug, pipelineId.ToLowerInvariant());
+            if (_projects.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
             var slugs = system.OctopusProjectPipelines.Where(kv => kv.Value.Equals(pipelineId, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key)
                 .Concat(system.Pipelines.Where(p => p.Id.Equals(pipelineId, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(p.OctopusProjectSlug)).Select(p => p.OctopusProjectSlug!))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return shape.Projects.Where(p => slugs.Contains(p.Slug)).OrderBy(p => p.Slug, StringComparer.Ordinal).FirstOrDefault();
+                .ToHashSet(Names);
+            var candidates = shape.Projects.Where(p => slugs.Contains(p.Slug)).ToList();
+            var project = candidates.Count == 1 ? candidates[0] : null;
+            _projects[key] = project;
+            return project;
         }
 
         private DeploymentStepShape? ShapeStep(PlatformDefinition system, string? pipelineId, string name)
-            => ProjectOf(system, pipelineId)?.Steps.FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            => ProjectOf(system, pipelineId)?.Steps.FirstOrDefault(s => Names.Equals(s.Name, name));
 
         private BuildShape? BuildShapeOf(DomainEvent build)
         {
-            if (ShapeOf(build.SystemId) is not { } shape || build.BuildId is null || string.IsNullOrWhiteSpace(build.StepName))
+            if (ShapeOf(build.SystemId) is not { } shape || build.BuildId is null || string.IsNullOrWhiteSpace(build.StepName)
+                || RunOf(build.BuildId) is not { } run)
             {
                 return null;
             }
-            var repository = build.BuildId[..build.BuildId.IndexOf(":run:", StringComparison.Ordinal)];
-            repository = AfterLast(repository, '/');
-            return shape.Builds.FirstOrDefault(b => AfterLast(b.Repository, '/').Equals(repository, StringComparison.OrdinalIgnoreCase)
-                && b.Workflow.Equals(build.StepName, StringComparison.Ordinal));
+            var repository = run.Repository;
+            return shape.Builds.FirstOrDefault(b => SameRepository(b.Repository, repository) && Names.Equals(b.Workflow, build.StepName));
+        }
+
+        /// <summary>Owner and name must both match when both carry an owner; otherwise the name alone.</summary>
+        private static bool SameRepository(string a, string b)
+            => a.Contains('/', StringComparison.Ordinal) && b.Contains('/', StringComparison.Ordinal)
+                ? Names.Equals(a, b)
+                : Names.Equals(AfterLast(a, '/'), AfterLast(b, '/'));
+
+        /// <summary>A build id is <c>{repository}:run:{run}:{attempt}</c>.</summary>
+        private static (string Repository, string Run, int Attempt)? RunOf(string buildId)
+        {
+            var at = buildId.IndexOf(":run:", StringComparison.Ordinal);
+            if (at < 0)
+            {
+                return null;
+            }
+            var rest = buildId[(at + 5)..].Split(':');
+            var attempt = rest.Length > 1 && int.TryParse(rest[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var a) ? a : 1;
+            return (buildId[..at], $"{buildId[..at]}:run:{rest[0]}", attempt);
         }
 
         // ---------------- Rollups ----------------
 
         /// <summary>
-        /// Build terminal events carry their steps' metrics reports (#83), latest per kind and suite, with a summary in the title.
-        /// Deployment terminal events carry how their steps finished.
+        /// Terminal builds carry their steps' metrics reports (#83), latest per kind, suite and findings category, with a summary in the
+        /// title. Terminal deployments carry how their steps finished.
         /// </summary>
         private void AddStepRollups()
         {
             var all = _order.Select(id => _events[id]).ToList();
             var reports = all.Where(e => e is { Type: DomainEventTypes.BuildStepCompleted, Metrics: not null, BuildId: not null })
                 .ToLookup(e => (e.SystemId, e.BuildId));
-            var deploySteps = all.Where(e => e is { Type: DomainEventTypes.DeploymentStepCompleted, DeploymentId: not null })
+            var deploySteps = all.Where(e => e is { RuleId: TranslationRules.DeploymentStep or TranslationRules.SignOffAnswered, DeploymentId: not null })
                 .ToLookup(e => (e.SystemId, e.DeploymentId));
             foreach (var ev in all)
             {
-                if (ev.Type is DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed)
+                if (ev.Type is DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed or DomainEventTypes.BuildCanceled)
                 {
-                    var metrics = reports[(ev.SystemId, ev.BuildId)]
-                        .GroupBy(r => (r.Metrics!.Kind, r.Metrics.Suite, r.Metrics.Findings?.Category))
-                        .Select(g => g.OrderByDescending(r => r.OccurredAt).ThenBy(r => r.Id, StringComparer.Ordinal).First().Metrics!)
-                        .OrderBy(m => Array.IndexOf([.. BuildMetricKinds.All], m.Kind))
-                        .ThenBy(m => m.Suite, StringComparer.Ordinal)
-                        .ThenBy(m => m.Findings?.Category, StringComparer.Ordinal)
-                        .ToList();
-                    if (metrics.Count > 0)
-                    {
-                        _events[ev.Id] = _events[ev.Id] with
-                        {
-                            StepMetrics = metrics,
-                            Title = $"{_events[ev.Id].Title}; {string.Join("; ", metrics.Select(m => m.Describe()))}"
-                        };
-                    }
+                    RollUpMetrics(ev, reports[(ev.SystemId, ev.BuildId)]);
                 }
                 else if (IsDeploymentTerminal(ev) && ev.StepKind is null)
                 {
-                    var steps = deploySteps[(ev.SystemId, ev.DeploymentId)].ToList();
-                    if (steps.Count > 0)
-                    {
-                        _events[ev.Id] = _events[ev.Id] with
-                        {
-                            StepTotals = new DeploymentStepTotals(
-                                steps.Count(s => s.Outcome is StepOutcomes.Passed or StepOutcomes.Answered),
-                                steps.Count(s => s.Outcome == StepOutcomes.Failed),
-                                steps.Count(s => s.Outcome == StepOutcomes.Skipped),
-                                steps.Count(s => s.Outcome == StepOutcomes.Canceled),
-                                steps.Count(s => s.DeploymentMetrics?.Warning == true),
-                                Math.Round(steps.Sum(s => s.DurationSeconds ?? 0), 1))
-                        };
-                    }
+                    RollUpSteps(ev, deploySteps[(ev.SystemId, ev.DeploymentId)].ToList());
                 }
             }
+        }
+
+        private void RollUpMetrics(DomainEvent build, IEnumerable<DomainEvent> reports)
+        {
+            var metrics = reports
+                .GroupBy(r => (r.Metrics!.Kind, r.Metrics.Suite, r.Metrics.Findings?.Category))
+                .Select(g => g.OrderByDescending(r => r.OccurredAt).ThenBy(r => r.Id, StringComparer.Ordinal).First().Metrics!)
+                .OrderBy(m => MetricKindOrder.GetValueOrDefault(m.Kind, int.MaxValue))
+                .ThenBy(m => m.Suite, StringComparer.Ordinal)
+                .ThenBy(m => m.Findings?.Category, StringComparer.Ordinal)
+                .ToList();
+            if (metrics.Count == 0)
+            {
+                return;
+            }
+            var current = _events[build.Id];
+            _events[build.Id] = current with { StepMetrics = metrics, Title = $"{current.Title}; {Listed(metrics.Select(m => m.Describe()).ToList(), "; ")}" };
+        }
+
+        private void RollUpSteps(DomainEvent deployment, List<DomainEvent> steps)
+        {
+            if (!steps.Exists(s => s.RuleId == TranslationRules.DeploymentStep))
+            {
+                return;
+            }
+            _events[deployment.Id] = _events[deployment.Id] with
+            {
+                StepTotals = new DeploymentStepTotals(
+                    steps.Count(s => s.Outcome is StepOutcomes.Passed or StepOutcomes.Answered),
+                    steps.Count(s => s.Outcome == StepOutcomes.Failed),
+                    steps.Count(s => s.Outcome == StepOutcomes.Skipped),
+                    steps.Count(s => s.Outcome == StepOutcomes.Canceled),
+                    steps.Count(s => s.DeploymentMetrics?.Warning == true),
+                    Math.Round(steps.Sum(s => s.DurationSeconds ?? 0), 1))
+            };
         }
 
         // ---------------- Expected vs actual ----------------
 
         /// <summary>
         /// Terminal builds and deployments get the discovered shape's expected steps against the steps that ran (#80). Only when the
-        /// system has a shape, the build or project is in it, and at least one of its step facts was observed: a run seen only by the
-        /// poll is not shown with every step missing.
+        /// system has a shape, the build or project is in it, and at least one of the run's own step facts was observed (a job event,
+        /// or a task-details step): a run seen only by the poll or only through sign-off webhooks is not shown with every step missing.
         /// </summary>
         private void AddStepCoverage()
         {
@@ -111,15 +158,16 @@ public static partial class DomainTranslator
             }
             var all = _order.Select(id => _events[id]).ToList();
             var jobs = all.Where(e => e is { RuleId: TranslationRules.BuildStepStarted or TranslationRules.BuildStepCompleted, BuildId: not null })
-                .ToLookup(e => (e.SystemId, e.BuildId));
-            var deploySteps = all.Where(e => e is { Type: DomainEventTypes.DeploymentStepCompleted or DomainEventTypes.DeploymentStepStarted, DeploymentId: not null })
+                .ToLookup(e => RunOf(e.BuildId!)?.Run);
+            var deploySteps = all.Where(e => e is { RuleId: TranslationRules.DeploymentStep or TranslationRules.SignOffAnswered or TranslationRules.SignOffWaiting, DeploymentId: not null })
                 .ToLookup(e => (e.SystemId, e.DeploymentId));
             foreach (var ev in all)
             {
                 var coverage = ev.Type switch
                 {
-                    DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed or DomainEventTypes.BuildCanceled => BuildCoverage(ev, jobs[(ev.SystemId, ev.BuildId)]),
-                    _ when IsDeploymentTerminal(ev) && ev.StepKind is null => DeploymentCoverage(ev, deploySteps[(ev.SystemId, ev.DeploymentId)]),
+                    DomainEventTypes.BuildSucceeded or DomainEventTypes.BuildFailed or DomainEventTypes.BuildCanceled when ev.BuildId is not null
+                        => BuildCoverage(ev, jobs[RunOf(ev.BuildId)?.Run]),
+                    _ when IsDeploymentTerminal(ev) && ev.StepKind is null => DeploymentCoverage(ev, deploySteps[(ev.SystemId, ev.DeploymentId)].ToList()),
                     _ => null
                 };
                 if (coverage is null)
@@ -131,69 +179,85 @@ public static partial class DomainTranslator
             }
         }
 
-        private StepCoverage? BuildCoverage(DomainEvent build, IEnumerable<DomainEvent> jobEvents)
+        /// <summary>
+        /// A re-run of failed jobs (attempt 2+) runs only those jobs, so jobs that passed in an earlier attempt of the same run count as run.
+        /// </summary>
+        private StepCoverage? BuildCoverage(DomainEvent build, IEnumerable<DomainEvent> runJobs)
         {
-            var named = jobEvents.Where(j => !string.IsNullOrWhiteSpace(j.StepName)).ToList();
-            if (named.Count == 0 || BuildShapeOf(build) is not { } shape)
+            var attempt = RunOf(build.BuildId!)!.Value.Attempt;
+            var jobs = runJobs.Select(j => (Job: j, Attempt: RunOf(j.BuildId!)!.Value.Attempt))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Job.StepName) && (x.Attempt == attempt || (x.Attempt < attempt && x.Job.Outcome == StepOutcomes.Passed)))
+                .ToList();
+            if (!jobs.Any(x => x.Attempt == attempt) || BuildShapeOf(build) is not { } shape)
             {
                 return null;
             }
+            var byName = jobs.GroupBy(x => StepNames.Collapse(x.Job.StepName!), Names).ToList();
             // A job seen only as started still ran; one seen only as skipped did not.
-            var ran = named.GroupBy(j => StepNames.Collapse(j.StepName!), StringComparer.Ordinal)
-                .Where(g => g.Any(j => j.Outcome != StepOutcomes.Skipped))
-                .Select(g => g.Key)
-                .ToList();
+            var ran = byName.Where(g => g.Any(x => x.Job.Outcome != StepOutcomes.Skipped)).Select(g => g.Key).ToList();
+            var skipped = byName.Where(g => g.All(x => x.Job.Outcome == StepOutcomes.Skipped)).Select(g => g.Key).ToList();
             var expected = shape.Jobs.ToList();
             return new StepCoverage(
                 ShapeOf(build.SystemId)!.Fingerprint,
                 expected,
                 Ordered(ran, expected),
-                [.. expected.Where(e => !ran.Contains(e, StringComparer.Ordinal))],
-                Ordered(ran.Where(r => !expected.Contains(r, StringComparer.Ordinal)), expected),
-                []);
+                [.. expected.Where(e => !ran.Contains(e, Names) && !skipped.Contains(e, Names))],
+                Ordered(ran.Where(r => !expected.Contains(r, Names)), expected),
+                [],
+                [.. expected.Where(e => skipped.Contains(e, Names))]);
         }
 
-        private StepCoverage? DeploymentCoverage(DomainEvent deployment, IEnumerable<DomainEvent> stepEvents)
+        private StepCoverage? DeploymentCoverage(DomainEvent deployment, List<DomainEvent> events)
         {
-            var steps = stepEvents.ToList();
+            // Only task-details steps are the run's own steps; sign-off webhooks alone do not switch coverage on.
+            var steps = events.Where(s => s.RuleId == TranslationRules.DeploymentStep && !string.IsNullOrWhiteSpace(s.StepName)
+                && !Names.Equals(s.StepName, AcquirePackagesStep)).ToList();
             var system = registry.Find(deployment.SystemId);
             if (steps.Count == 0 || system is null || deployment.Stage is null || ProjectOf(system, deployment.PipelineId) is not { } project)
             {
                 return null;
             }
-            var inStage = project.Steps.Where(s => project.EnvironmentsOf(s).Contains(deployment.Stage, StringComparer.OrdinalIgnoreCase)).ToList();
+            var order = project.Steps.ToList();
+            var inStage = order.Where(s => project.EnvironmentsOf(s).Contains(deployment.Stage, Names)).ToList();
             var expected = inStage.Where(s => s is { Disabled: false, Kind: not DeploymentStepKinds.Rollback }).ToList();
-            var signedOff = steps.Any(s => s is { StepKind: StepKinds.SignOffGate, Outcome: StepOutcomes.Answered or StepOutcomes.Passed });
-            // A skipped step is in task details but did not run (its condition was not met, or an earlier step failed).
-            var ranNames = steps.Where(s => !string.IsNullOrWhiteSpace(s.StepName) && s.Outcome != StepOutcomes.Skipped
-                    && s is not { StepKind: StepKinds.SignOffGate, RuleId: TranslationRules.SignOffAnswered })
-                .Select(s => s.StepName!)
-                .Where(n => !n.Equals(AcquirePackagesStep, StringComparison.OrdinalIgnoreCase))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            bool Ran(DeploymentStepShape s) => ranNames.Contains(s.Name, StringComparer.OrdinalIgnoreCase)
-                || (s.Kind == DeploymentStepKinds.SignOffGate && signedOff);
+            var signedOff = events.Any(s => s.RuleId == TranslationRules.SignOffAnswered);
+            var ranNames = steps.Where(s => s.Outcome != StepOutcomes.Skipped).Select(s => s.StepName!).Distinct(Names).ToList();
+            var skippedNames = steps.Where(s => s.Outcome == StepOutcomes.Skipped).Select(s => s.StepName!).Distinct(Names).ToList();
+            bool Ran(DeploymentStepShape s) => ranNames.Contains(s.Name, Names) || (s.Kind == DeploymentStepKinds.SignOffGate && signedOff);
 
             var notRun = expected.Where(s => !Ran(s)).ToList();
-            var notReached = new List<string>();
-            if (deployment.Type is DomainEventTypes.DeploymentFailed or DomainEventTypes.DeploymentCanceled)
-            {
-                // Steps after the last one that ran (in process order) were never reached.
-                var order = project.Steps.ToList();
-                var lastRan = order.FindLastIndex(Ran);
-                notReached = [.. notRun.Where(s => order.IndexOf(s) > lastRan).Select(s => s.Name)];
-            }
-            var all = project.Steps.Select(s => s.Name).ToList();
-            var expectedNames = expected.Select(s => s.Name).ToList();
+            var notReached = NotReached(deployment, steps, order, notRun);
+            var skipped = notRun.Where(s => !notReached.Contains(s.Name, Names) && skippedNames.Contains(s.Name, Names)).Select(s => s.Name).ToList();
+            var orderNames = order.Select(s => s.Name).ToList();
             var ran = ranNames.Concat(signedOff ? expected.Where(s => s.Kind == DeploymentStepKinds.SignOffGate).Select(s => s.Name) : [])
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                .Distinct(Names).ToList();
+            var stageNames = inStage.Select(s => s.Name).ToList();
             return new StepCoverage(
                 ShapeOf(system.SystemSlug)!.Fingerprint,
-                expectedNames,
-                Ordered(ran, all),
-                [.. notRun.Select(s => s.Name).Where(n => !notReached.Contains(n, StringComparer.Ordinal))],
-                Ordered(ranNames.Where(n => !all.Contains(n, StringComparer.OrdinalIgnoreCase)), all),
-                notReached);
+                [.. expected.Select(s => s.Name)],
+                Ordered(ran, orderNames),
+                [.. notRun.Select(s => s.Name).Where(n => !notReached.Contains(n, Names) && !skipped.Contains(n, Names))],
+                Ordered(ranNames.Where(n => !stageNames.Contains(n, Names)), orderNames),
+                notReached,
+                skipped);
+        }
+
+        /// <summary>
+        /// On a failed or canceled deployment, expected steps after the first failed or canceled step that did not run were never
+        /// reached. Anchoring on the failure, not on the last step that ran, keeps an "always run" step at the end from hiding them.
+        /// </summary>
+        private static List<string> NotReached(DomainEvent deployment, List<DomainEvent> steps, List<DeploymentStepShape> order, List<DeploymentStepShape> notRun)
+        {
+            if (deployment.Type is not (DomainEventTypes.DeploymentFailed or DomainEventTypes.DeploymentCanceled))
+            {
+                return [];
+            }
+            var stoppedAt = steps.Where(s => s.Outcome is StepOutcomes.Failed or StepOutcomes.Canceled)
+                .Select(s => order.FindIndex(o => Names.Equals(o.Name, s.StepName)))
+                .Where(i => i >= 0)
+                .DefaultIfEmpty(-1)
+                .Min();
+            return [.. notRun.Where(s => order.IndexOf(s) > stoppedAt).Select(s => s.Name)];
         }
 
         /// <summary>Names in the shape's order, then the rest by name.</summary>
@@ -204,7 +268,7 @@ public static partial class DomainTranslator
         {
             for (var i = 0; i < order.Count; i++)
             {
-                if (order[i].Equals(name, StringComparison.OrdinalIgnoreCase))
+                if (Names.Equals(order[i], name))
                 {
                     return i;
                 }
@@ -217,13 +281,19 @@ public static partial class DomainTranslator
             var parts = new List<string>();
             if (coverage.Missing.Count > 0)
             {
-                parts.Add(string.Create(CultureInfo.InvariantCulture, $"expected {(coverage.Missing.Count == 1 ? "step" : "steps")} not run: {string.Join(", ", coverage.Missing)}"));
+                parts.Add($"expected {(coverage.Missing.Count == 1 ? "step" : "steps")} not run: {Listed(coverage.Missing, ", ")}");
             }
             if (coverage.Unexpected.Count > 0)
             {
-                parts.Add(string.Create(CultureInfo.InvariantCulture, $"{(coverage.Unexpected.Count == 1 ? "step" : "steps")} not in the pipeline shape: {string.Join(", ", coverage.Unexpected)}"));
+                parts.Add($"{(coverage.Unexpected.Count == 1 ? "step" : "steps")} not in the pipeline shape: {Listed(coverage.Unexpected, ", ")}");
             }
             return parts.Count == 0 ? "" : "; " + string.Join("; ", parts);
         }
+
+        /// <summary>The first <see cref="TitleNames"/> items, then "and N more".</summary>
+        private static string Listed(IReadOnlyList<string> items, string separator)
+            => items.Count <= TitleNames
+                ? string.Join(separator, items)
+                : string.Create(CultureInfo.InvariantCulture, $"{string.Join(separator, items.Take(TitleNames))} and {items.Count - TitleNames} more");
     }
 }

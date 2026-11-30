@@ -42,7 +42,7 @@ public static partial class DomainTranslator
             .ToList();
         var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
         var shapeBySystem = (shapes ?? []).GroupBy(x => x.SystemId, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.DiscoveredAt).First(), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.DiscoveredAt).ThenBy(x => x.Fingerprint, StringComparer.Ordinal).First(), StringComparer.OrdinalIgnoreCase);
         var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? [], shapeBySystem);
         return session.Run(ordered);
     }
@@ -438,7 +438,8 @@ public static partial class DomainTranslator
             {
                 return null;
             }
-            var kind = ShapeStep(system, OctopusDeployable(fact, system).PipelineId, name)?.Kind ?? DeploymentStepKinds.Classify(name, null, null);
+            var deployable = OctopusDeployable(fact, system);
+            var kind = ShapeStep(system, deployable.PipelineId, name)?.Kind ?? DeploymentStepKinds.Classify(name, null, null);
             if (kind == DeploymentStepKinds.SignOffGate && fact.Outcome == EventOutcome.Success)
             {
                 return SignOff(input, system, TranslationRules.SignOffAnswered);
@@ -451,7 +452,6 @@ public static partial class DomainTranslator
                 EventOutcome.Canceled => StepOutcomes.Canceled,
                 _ => StepOutcomes.Running
             };
-            var deployable = OctopusDeployable(fact, system);
             var stage = Stage(fact.StageName, system);
             var version = VersionOf(fact);
             var logical = $"deploystep:{deploymentId}:{AfterLast(fact.SourceEventId, '/')}";

@@ -154,7 +154,8 @@ public sealed record DeploymentStepTotals(int Passed, int Failed, int Skipped, i
 /// <summary>
 /// The steps the discovered pipeline shape (#80, <see cref="ShapeFingerprint"/>) expected for one build or deployment, against what ran.
 /// <see cref="Missing"/>: expected and never ran. <see cref="NotReached"/>: expected after the step a failed or canceled deployment
-/// stopped at. <see cref="Unexpected"/>: ran but is not in the shape. Names in shape order, then by name.
+/// stopped at. <see cref="Skipped"/>: expected but skipped by its condition (a skipped GitHub job, an Octopus step whose condition was
+/// not met); not a gap. <see cref="Unexpected"/>: ran but is not in the shape for that environment. Names in shape order, then by name.
 /// </summary>
 public sealed record StepCoverage(
     string ShapeFingerprint,
@@ -162,7 +163,8 @@ public sealed record StepCoverage(
     IReadOnlyList<string> Ran,
     IReadOnlyList<string> Missing,
     IReadOnlyList<string> Unexpected,
-    IReadOnlyList<string> NotReached)
+    IReadOnlyList<string> NotReached,
+    IReadOnlyList<string> Skipped)
 {
     public bool IsComplete => Missing.Count == 0 && Unexpected.Count == 0;
 }

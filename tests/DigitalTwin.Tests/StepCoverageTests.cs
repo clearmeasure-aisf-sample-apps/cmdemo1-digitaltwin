@@ -55,12 +55,13 @@ public sealed class StepCoverageTests
         var coverage = build.StepCoverage!;
         Assert.Equal(BuildJobs.Order(StringComparer.Ordinal), coverage.Expected);
         Assert.Equal(["Acceptance Tests", "Build", "Unit tests", "Lint"], coverage.Ran);
-        Assert.Equal(["Integration Build (SQLite)", "Security Scan"], coverage.Missing);
+        Assert.Equal(["Integration Build (SQLite)"], coverage.Missing);
+        Assert.Equal(["Security Scan"], coverage.Skipped);
         Assert.Equal(["Lint"], coverage.Unexpected);
         Assert.Empty(coverage.NotReached);
         Assert.False(coverage.IsComplete);
         Assert.Equal(Shape().Fingerprint, coverage.ShapeFingerprint);
-        Assert.EndsWith("; expected steps not run: Integration Build (SQLite), Security Scan; step not in the pipeline shape: Lint", build.Title, StringComparison.Ordinal);
+        Assert.EndsWith("; expected step not run: Integration Build (SQLite); step not in the pipeline shape: Lint", build.Title, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -185,10 +186,19 @@ public sealed class StepCoverageTests
     {
         var facts = UiProdSteps("Deployments-74").Append(ProdSucceeded("Deployments-74")).ToArray();
 
-        var forward = Translate(facts, Shape()).Events;
-        var backward = Translate(facts.Reverse(), Shape()).Events;
+        var older = Shape() with { DiscoveredAt = DateTimeOffset.UnixEpoch.AddDays(-1), Fingerprint = "older" };
+        var router = new SystemRouter(new SystemRegistry([PlatformDefinition.Cmdemo1()]));
+        TranslationResult Run(IEnumerable<ObservedEvent> f, PipelineShape[] s)
+            => DomainTranslator.Translate(f.Select(x => new TranslationInput(x, router.Route(x), ObservedFactKeys.Extract(x))), router.Registry, shapes: s);
+        var withBuild = facts.Concat([TranslationFixtures.Job(5101, 120, "Build", "success", T0), TranslationFixtures.Run(120, "success", T0.AddMinutes(4))]).ToArray();
+
+        var forward = Run(withBuild, [Shape(), older]).Events;
+        var backward = Run(withBuild.Reverse(), [older, Shape()]).Events;
 
         Assert.Equal(forward.Select(e => (e.Id, e.Title)), backward.Select(e => (e.Id, e.Title)));
+        Assert.Equal(forward.Select(Coverage), backward.Select(Coverage));
+        Assert.All(forward.Where(e => e.StepCoverage is not null), e => Assert.Equal(Shape().Fingerprint, e.StepCoverage!.ShapeFingerprint));
+        Assert.Contains(forward, e => e.Type == DomainEventTypes.BuildSucceeded && e.StepCoverage is not null);
     }
 
     [Fact]
@@ -199,6 +209,145 @@ public sealed class StepCoverageTests
     [InlineData("Acceptance Tests (ARM SQLite) [shard 5/6]", "Acceptance Tests (ARM SQLite)")]
     [InlineData("Build", "Build")]
     public void ShardedJobNamesCollapse(string name, string collapsed) => Assert.Equal(collapsed, StepNames.Collapse(name));
+
+    private static string Coverage(DomainEvent e)
+        => e.StepCoverage is not { } c ? "" : string.Join("|", c.Expected) + "/" + string.Join("|", c.Ran) + "/" + string.Join("|", c.Missing) + "/"
+            + string.Join("|", c.Unexpected) + "/" + string.Join("|", c.NotReached) + "/" + string.Join("|", c.Skipped);
+
+    private static ObservedEvent SignOffRaised(string deploymentId)
+        => TranslationFixtures.Octopus("ManualInterventionInterruptionRaised", "Manual intervention required for cmdemo1-ui release 2.4.2909 to Prod", deploymentId, "Prod", T0.AddSeconds(5), extraRelated: ["Interruptions-9"]);
+
+    private static ObservedEvent SignOffSubmitted(string deploymentId)
+        => TranslationFixtures.Octopus("Modified", "Interruption submitted for cmdemo1-ui release 2.4.2909 to Prod", deploymentId, "Prod", T0.AddSeconds(49), user: "jeffrey", extraRelated: ["Interruptions-9"], submitted: true);
+
+    [Fact]
+    public void AWaitingSignOffIsNotAnUnexpectedStep()
+    {
+        var result = Translate([SignOffRaised("Deployments-80"), .. UiProdSteps("Deployments-80"), SignOffSubmitted("Deployments-80"), ProdSucceeded("Deployments-80")], Shape());
+
+        var deployment = Assert.Single(result.Events, e => e.Type == DomainEventTypes.DeploymentSucceeded);
+        Assert.Empty(deployment.StepCoverage!.Unexpected);
+        Assert.True(deployment.StepCoverage.IsComplete, Coverage(deployment));
+    }
+
+    [Fact]
+    public void SignOffWebhooksAloneDoNotSwitchCoverageOn()
+    {
+        var result = Translate([SignOffRaised("Deployments-81"), SignOffSubmitted("Deployments-81"), ProdSucceeded("Deployments-81")], Shape());
+
+        var deployment = Assert.Single(result.Events, e => e.Type == DomainEventTypes.DeploymentSucceeded);
+        Assert.Null(deployment.StepCoverage);
+        Assert.Null(deployment.StepTotals);
+        Assert.DoesNotContain("not run", deployment.Title, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APipelineWithTwoProjectsInTheShapeGetsNoCoverageRatherThanTheWrongProcess()
+    {
+        var octopus = PipelineFixtures.Octopus();
+        var ui = octopus.Projects.Single(p => p.Slug == "cmdemo1-ui");
+        var twoProjects = PipelineShape.Create("cmdemo1", DateTimeOffset.UnixEpoch, [], [.. octopus.Projects, ui with { Slug = "cmdemo1-system" }], octopus.Environments);
+        var platform = PlatformDefinition.Cmdemo1();
+        platform.OctopusProjectPipelines["cmdemo1-system"] = "app-ui";
+        var router = new SystemRouter(new SystemRegistry([platform]));
+        var facts = UiProdSteps("Deployments-82").Append(ProdSucceeded("Deployments-82"));
+
+        var result = DomainTranslator.Translate(facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f))), router.Registry, shapes: [twoProjects]);
+
+        Assert.Null(Assert.Single(result.Events, e => e.Type == DomainEventTypes.DeploymentSucceeded).StepCoverage);
+    }
+
+    [Fact]
+    public void AnAlwaysRunStepAfterAFailureDoesNotTurnNotReachedStepsIntoMissingOnes()
+    {
+        var failed = TaskDetailsFixtures.WithStatus("details-ui-prod-success.json", "Migrate database", "Failed");
+        foreach (var later in new[] { "Seed demo employees", "Record database schema", "Update deployable" })
+        {
+            failed = TaskDetailsFixtures.WithStatus(failed, later, "Skipped", raw: true);
+        }
+        // "Verify deployable" still runs, as an always-run step would.
+        var result = Translate([
+            .. UiProdSteps("Deployments-83", failed),
+            TranslationFixtures.Octopus("DeploymentFailed", "Deploy to Prod failed for cmdemo1-ui release 2.4.2909 to Prod", "Deployments-83", "Prod", T0.AddMinutes(9))], Shape());
+
+        var coverage = Assert.Single(result.Events, e => e.Type == DomainEventTypes.DeploymentFailed).StepCoverage!;
+        Assert.Equal(["Seed demo employees", "Record database schema", "Update deployable"], coverage.NotReached);
+        Assert.Empty(coverage.Missing);
+    }
+
+    [Fact]
+    public void AStepSkippedByItsConditionOnASuccessfulDeploymentIsSkippedNotMissing()
+    {
+        var skipped = TaskDetailsFixtures.WithStatus("details-ui-prod-success.json", "Seed demo employees", "Skipped");
+        var deployment = Assert.Single(Translate([.. UiProdSteps("Deployments-84", skipped), ProdSucceeded("Deployments-84")], Shape()).Events,
+            e => e.Type == DomainEventTypes.DeploymentSucceeded);
+
+        Assert.Equal(["Seed demo employees"], deployment.StepCoverage!.Skipped);
+        Assert.True(deployment.StepCoverage.IsComplete);
+        Assert.DoesNotContain("Seed demo employees", deployment.Title, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARerunOfFailedJobsCountsJobsThatPassedInTheEarlierAttempt()
+    {
+        var facts = BuildJobs.Select((j, i) => TranslationFixtures.Job(7000 + i, 130, j, j == "Unit tests" ? "failure" : "success", T0.AddMinutes(i)))
+            .Append(TranslationFixtures.Run(130, "failure", T0.AddMinutes(9)))
+            .Append(Attempt2(TranslationFixtures.Job(7100, 130, "Unit tests", "success", T0.AddHours(1))))
+            .Append(Attempt2(TranslationFixtures.Run(130, "success", T0.AddHours(1).AddMinutes(2))));
+
+        var result = Translate(facts, Shape());
+
+        var rerun = Assert.Single(result.Events, e => e.Type == DomainEventTypes.BuildSucceeded);
+        Assert.Equal("cmdemo1-workorders:run:130:2", rerun.BuildId);
+        Assert.True(rerun.StepCoverage!.IsComplete, Coverage(rerun));
+    }
+
+    [Fact]
+    public void ACanceledBuildGetsCoverageAndAJobSeenOnlyAsStartedRan()
+    {
+        var json = """
+            {"action":"in_progress","workflow_job":{"id":7201,"run_id":140,"run_attempt":1,"name":"Build","status":"in_progress","conclusion":null,
+             "head_sha":"abcdef1234567890","started_at":"2026-11-30T01:20:00Z","completed_at":null,
+             "html_url":"https://github.com/clearmeasure-aisf-sample-apps/cmdemo1-workorders/actions/runs/140/job/7201"},
+             "repository":{"name":"cmdemo1-workorders","full_name":"clearmeasure-aisf-sample-apps/cmdemo1-workorders"}}
+            """;
+        var started = GitHubEventNormalizer.NormalizeWebhook("workflow_job", "d-job-7201-started", json, T0);
+        started.Id = 987_654;
+        var result = Translate([started, TranslationFixtures.Run(140, "cancelled", T0.AddMinutes(4))], Shape());
+
+        var canceled = Assert.Single(result.Events, e => e.Type == DomainEventTypes.BuildCanceled);
+        Assert.Contains("Build", canceled.StepCoverage!.Ran);
+    }
+
+    [Fact]
+    public void JobNamesMatchTheShapeIgnoringCase()
+    {
+        var facts = BuildJobs.Select((j, i) => TranslationFixtures.Job(7300 + i, 150, j.ToUpperInvariant(), "success", T0.AddMinutes(i))).Append(TranslationFixtures.Run(150, "success", T0.AddMinutes(9)));
+
+        var build = Assert.Single(Translate(facts, Shape()).Events, e => e.Type == DomainEventTypes.BuildSucceeded);
+
+        Assert.True(build.StepCoverage!.IsComplete, Coverage(build));
+    }
+
+    [Fact]
+    public void ATitleListsAtMostThreeNamesThenHowManyMore()
+    {
+        var facts = new[] { TranslationFixtures.Job(7400, 160, "Build", "success", T0), TranslationFixtures.Run(160, "success", T0.AddMinutes(4)) };
+
+        var build = Assert.Single(Translate(facts, Shape()).Events, e => e.Type == DomainEventTypes.BuildSucceeded);
+
+        Assert.Equal(4, build.StepCoverage!.Missing.Count);
+        Assert.EndsWith("; expected steps not run: Acceptance Tests, Integration Build (SQLite), Security Scan and 1 more", build.Title, StringComparison.Ordinal);
+    }
+
+    private static ObservedEvent Attempt2(ObservedEvent fact)
+    {
+        fact.PayloadJson = fact.PayloadJson!.Replace("\"run_attempt\":1", "\"run_attempt\":2", StringComparison.Ordinal);
+        fact.SubjectId = fact.SubjectId.Replace(":1", ":2", StringComparison.Ordinal);
+        fact.IdempotencyKey += ":attempt2";
+        fact.EventId += "-a2";
+        return fact;
+    }
 
     private static string TaskDetailsFixturesName(ObservedEvent fact) => ObservedFactKeys.Extract(fact).StepName!;
 }
