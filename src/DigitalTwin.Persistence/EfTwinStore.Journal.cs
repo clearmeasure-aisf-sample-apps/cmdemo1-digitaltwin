@@ -116,20 +116,23 @@ public sealed partial class EfTwinStore
             superseded += await db.Database.ExecuteSqlRawAsync(deleteSql, [JsonSerializer.Serialize(chunk)], ct);
             await Task.Delay(CompactionPause, ct);
         }
-        int deleted;
-
-        var parameters = new List<object> { StateKinds.EventType, start, end };
-        var lifecycleSql =
-            "DELETE TOP (" + CompactionBatch + ") FROM " + table + " WHERE EventType <> {0} AND OccurredAt >= {1} AND OccurredAt < {2} " +
-            "AND NOT " + KeptLifecycleSql(keep, parameters);
+        // Lifecycle rows the archive now holds. A DELETE TOP with the keep rule in its WHERE clause needs ChainId and Outcome
+        // for every row of the day, which the plan answered by scanning the clustered index (payloads in-row): on S0 that
+        // pinned data IO at 100% and hit the 5 minute timeout, so retention failed and started over on every restart
+        // (cmdemo1-digitaltwin journal retention, Nov 30). Pick the ids from the narrow (EventType, OccurredAt) index
+        // instead, decide by event type, fetch only undecided rows by clustered key, then delete by key.
+        // The hint keeps the plan on the narrow index: it covers (EventType, OccurredAt, Id), so no payload page is read.
+        var candidateSql = "SELECT e.* FROM " + table + " e WITH (INDEX(" + TwinDbContext.TypeTimeIndexName + ")) " +
+                           "WHERE e.EventType <> {0} AND e.OccurredAt >= {1} AND e.OccurredAt < {2}";
+        var candidates = await db.ObservedEvents.FromSqlRaw(candidateSql, StateKinds.EventType, start, end).AsNoTracking()
+            .Select(e => new LifecycleCandidate(e.Id, e.OccurredAt, e.EventType)).ToListAsync(ct);
+        var removable = await RemovableLifecycleAsync(db, candidates, keep, ct);
         var lifecycle = 0;
-        do
+        foreach (var chunk in removable.Select(r => r.Id).Chunk(CompactionBatch))
         {
-            deleted = await db.Database.ExecuteSqlRawAsync(lifecycleSql, parameters, ct);
-            lifecycle += deleted;
+            lifecycle += await db.Database.ExecuteSqlRawAsync(deleteSql, [JsonSerializer.Serialize(chunk)], ct);
             await Task.Delay(CompactionPause, ct);
         }
-        while (deleted > 0);
         return new JournalCompaction(superseded, lifecycle);
     }
 
@@ -163,37 +166,50 @@ public sealed partial class EfTwinStore
         // OccurredAt) from the narrow (EventType, OccurredAt) index first: the event type alone decides most rows, and only
         // rows whose day is still undecided are fetched by clustered key, in short chunks, for their chain and outcome.
         var candidates = await lifecycle.Where(e => e.OccurredAt < before)
-            .Select(e => new { e.Id, e.OccurredAt, e.EventType }).ToListAsync(ct);
+            .Select(e => new LifecycleCandidate(e.Id, e.OccurredAt, e.EventType)).ToListAsync(ct);
         var days = new SortedSet<DateOnly>();
-        var undecided = new List<(long Id, DateOnly Day)>();
-        foreach (var c in candidates)
+        foreach (var row in await RemovableLifecycleAsync(db, candidates, keep, ct, stopAtFirstPerDay: true))
         {
-            if (keep.Unconditional.Contains(c.EventType))
-            {
-                continue;
-            }
-            var day = JournalArchiveFormat.DayOf(c.OccurredAt);
+            days.Add(JournalArchiveFormat.DayOf(row.OccurredAt));
+        }
+        return days.ToList();
+    }
+
+    private sealed record LifecycleCandidate(long Id, DateTimeOffset OccurredAt, string EventType);
+
+    /// <summary>
+    /// The lifecycle candidates the keep rule does not keep. The event type alone decides most rows; rows of types kept
+    /// with a chain (or only on failure) are fetched by clustered key, in short chunks, for their chain and outcome. With
+    /// <paramref name="stopAtFirstPerDay"/>, undecided rows of a day already known to have a removable row are skipped.
+    /// </summary>
+    private static async Task<List<LifecycleCandidate>> RemovableLifecycleAsync(
+        TwinDbContext db, IReadOnlyList<LifecycleCandidate> candidates, JournalKeepRule keep, CancellationToken ct, bool stopAtFirstPerDay = false)
+    {
+        var removable = new List<LifecycleCandidate>();
+        var undecided = new Dictionary<long, LifecycleCandidate>();
+        foreach (var c in candidates.Where(c => !keep.Unconditional.Contains(c.EventType)))
+        {
             if (keep.Always.Contains(c.EventType) || keep.FailuresOnly.Contains(c.EventType))
             {
-                undecided.Add((c.Id, day));
+                undecided[c.Id] = c;
             }
             else
             {
-                days.Add(day);
+                removable.Add(c);
             }
         }
-
+        var decidedDays = stopAtFirstPerDay ? removable.Select(r => JournalArchiveFormat.DayOf(r.OccurredAt)).ToHashSet() : [];
         var sql = "SELECT e.* FROM " + JournalTable(db) + " e JOIN OPENJSON({0}) WITH (Id bigint '$') j ON e.Id = j.Id";
-        foreach (var chunk in undecided.Where(u => !days.Contains(u.Day)).Select(u => u.Id).Chunk(StreamChunk))
+        var toFetch = undecided.Values.Where(u => !decidedDays.Contains(JournalArchiveFormat.DayOf(u.OccurredAt))).Select(u => u.Id);
+        foreach (var chunk in toFetch.Chunk(StreamChunk))
         {
             var rows = await db.ObservedEvents.FromSqlRaw(sql, JsonSerializer.Serialize(chunk)).AsNoTracking()
-                .Select(e => new { e.OccurredAt, e.EventType, e.ChainId, e.Outcome }).ToListAsync(ct);
-            foreach (var r in rows.Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome })))
-            {
-                days.Add(JournalArchiveFormat.DayOf(r.OccurredAt));
-            }
+                .Select(e => new { e.Id, e.EventType, e.ChainId, e.Outcome }).ToListAsync(ct);
+            removable.AddRange(rows
+                .Where(r => !keep.Keeps(new ObservedEvent { EventType = r.EventType, ChainId = r.ChainId, Outcome = r.Outcome }))
+                .Select(r => undecided[r.Id]));
         }
-        return days.ToList();
+        return removable;
     }
 
     public async Task RefreshJournalStatisticsAsync(CancellationToken ct)

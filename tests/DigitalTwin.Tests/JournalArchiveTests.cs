@@ -180,6 +180,32 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     [Fact]
+    public async Task CompactionRemovesExactlyTheLifecycleRowsTheKeepRuleDoesNotKeep()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var keep = JournalRetentionService.Keep;
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("kept-failure", keep.FailuresOnly[0], Day1.AddHours(1), "chain-1", EventOutcome.Failure),
+            Lifecycle("chain-success", keep.FailuresOnly[0], Day1.AddHours(2), "chain-2", EventOutcome.Success),
+            Lifecycle("config", keep.Unconditional[0], Day1.AddHours(3), null, EventOutcome.Success),
+            Lifecycle("plain", "twin.test.unlisted", Day1.AddHours(4), null, EventOutcome.Success),
+            Lifecycle("kept-chain", keep.Always[0], Day1.AddHours(5), "chain-3", EventOutcome.Success),
+            Lifecycle("no-chain", keep.Always[0], Day1.AddHours(6), null, EventOutcome.Success),
+            Lifecycle("next-day", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
+        ], default);
+
+        var compaction = await store.CompactJournalAsync(Day1, Day2, keep, default);
+
+        Assert.Equal(3, compaction.LifecycleRows);
+        Assert.Equal(4, await app.ScalarAsync(
+            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:kept-failure', 'test:config', 'test:kept-chain', 'test:next-day')"));
+        Assert.Equal(0, await app.ScalarAsync(
+            "SELECT COUNT(*) FROM ObservedEvents WHERE IdempotencyKey IN ('test:chain-success', 'test:plain', 'test:no-chain')"));
+    }
+
+    [Fact]
     public async Task OverTheSizeBudgetEverythingButTheLastHourIsArchived()
     {
         var clock = new ManualClock(Day1.AddHours(10));
