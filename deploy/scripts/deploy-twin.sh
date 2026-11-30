@@ -22,7 +22,8 @@ case "$TWIN_ENVIRONMENT" in tdd|uat|prod) ;; *) echo "TWIN_ENVIRONMENT must be t
 ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
 APP="${TWIN_APP_NAME:-ca-${SLUG}-twin}${ENV_SUFFIX}"
 ACR_NAME="${ACR_NAME:-acrcmdemo1chu4gq}"
-ACR_RG="${ACR_RESOURCE_GROUP:-$RG}"
+# The registry is cmdemo1's and stays in cmdemo1's group when the twin moves to its own (#74).
+ACR_RG="${ACR_RESOURCE_GROUP:-rg-${SLUG}-nonprod}"
 DEPLOYMENT_NAME="${TWIN_DEPLOYMENT_NAME:-deploy-${SLUG}-twin}${ENV_SUFFIX}"
 export TWIN_ENVIRONMENT TWIN_RESOURCE_GROUP="$RG" TWIN_SYSTEM_SLUG="$SLUG"
 # shellcheck source=twin-env-secrets.sh
@@ -107,6 +108,22 @@ jq -n \
       "environmentName": { "value": $envName }
     }
   }' > "$PARAMS_FILE"
+# Keep the globally named resources (Key Vault, SQL server, storage) on their existing suffix, so an in-place move of the
+# twin's resources to another group (#74) does not make the next deploy create new ones. No vault yet: Bicep derives it.
+COMPACT_SLUG=$(echo "$SLUG" | tr -d '-' | tr '[:upper:]' '[:lower:]')
+NAME_SUFFIX="${TWIN_NAME_SUFFIX:-}"
+if [ -n "$NAME_SUFFIX" ] && ! [[ "$NAME_SUFFIX" =~ ^[a-z0-9]{5}$ ]]; then
+  echo "TWIN_NAME_SUFFIX must be 5 lowercase letters or digits (the existing resources' suffix); a wrong one would create new resources" >&2
+  exit 1
+fi
+if [ -z "$NAME_SUFFIX" ] && [ -n "$KV_EXISTING" ]; then
+  candidate="${KV_EXISTING#kv${COMPACT_SLUG}twin}"
+  if [ "$candidate" != "$KV_EXISTING" ] && [[ "$candidate" =~ ^[a-z0-9]{5}$ ]]; then NAME_SUFFIX="$candidate"; fi
+fi
+if [ -n "$NAME_SUFFIX" ]; then
+  jq --arg s "$NAME_SUFFIX" '.parameters.nameSuffix = { value: $s }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
+  chmod 600 "$PARAMS_FILE"
+fi
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
 if [ -n "${TWIN_INTAKE_TRANSPORT:-}" ]; then
   jq --arg t "$TWIN_INTAKE_TRANSPORT" '.parameters.intakeTransport = { value: $t }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"

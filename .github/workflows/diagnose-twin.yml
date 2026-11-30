@@ -10,6 +10,9 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
+    env:
+      RG: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
+      APP: ca-${{ vars.TWIN_SYSTEM_SLUG || 'cmdemo1' }}-twin
     steps:
       - name: Azure login
         env:
@@ -25,7 +28,6 @@ jobs:
 
       - name: Revisions and replicas (read-only)
         run: |
-          RG=rg-cmdemo1-nonprod; APP=ca-cmdemo1-twin
           az containerapp show -g "$RG" -n "$APP" --query "{latestRevision:properties.latestRevisionName, latestReady:properties.latestReadyRevisionName, provisioning:properties.provisioningState, running:properties.runningStatus, image:properties.template.containers[0].image}" -o jsonc
           az containerapp revision list -g "$RG" -n "$APP" --all --query "[].{name:name, active:properties.active, health:properties.healthState, provisioning:properties.provisioningState, running:properties.runningState, replicas:properties.replicas, created:properties.createdTime, image:properties.template.containers[0].image}" -o table
           LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
@@ -34,7 +36,6 @@ jobs:
 
       - name: Twin SQL database tier, size and DTU (read-only)
         run: |
-          RG=rg-cmdemo1-nonprod
           SERVER=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-cmdemo1-twin')].name | [0]" -o tsv)
           az sql db show -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin --query "{sku:sku.name, tier:sku.tier, capacity:sku.capacity, maxSizeBytes:maxSizeBytes, status:status}" -o jsonc
           az sql db list-usages -g "$RG" -s "$SERVER" -n sqldb-cmdemo1-twin -o table || true
@@ -45,11 +46,10 @@ jobs:
 
       - name: System logs (revision lifecycle, probes)
         run: |
-          az containerapp logs show -g rg-cmdemo1-nonprod -n ca-cmdemo1-twin --type system --tail 60 --format json 2>&1 | grep -viE "password|secret|key=" | tail -60 || true
+          az containerapp logs show -g "$RG" -n "$APP" --type system --tail 60 --format json 2>&1 | grep -viE "password|secret|key=" | tail -60 || true
 
       - name: Console logs of latest revision (secrets filtered)
         run: |
-          RG=rg-cmdemo1-nonprod; APP=ca-cmdemo1-twin
           LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
           az containerapp logs show -g "$RG" -n "$APP" --revision "$LATEST" --type console --tail 300 --format text 2>&1 \
             | grep -viE "password|secret|pwd=|key=" | grep -vE "^\s+\[|^\s+[a-z_]+\s+(varchar|nvarchar|int|bigint|datetimeoffset|uniqueidentifier|varbinary|bit)" | tail -150 || true
@@ -57,7 +57,6 @@ jobs:
       - name: SQL diagnostics (blocking, open transactions, wolverine schema) - read-only
         run: |
           set -euo pipefail
-          RG=rg-cmdemo1-nonprod
           SERVER=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-cmdemo1-twin')].name | [0]" -o tsv)
           LOGIN=$(az sql server show -g "$RG" -n "$SERVER" --query administratorLogin -o tsv)
           KV=$(az keyvault list -g "$RG" --query "[?tags.purpose=='digital-twin'].name | [0]" -o tsv)
@@ -83,10 +82,9 @@ jobs:
           TWIN_API_KEY: ${{ secrets.TWIN_API_KEY }}
         run: |
           set -euo pipefail
-          TWIN_URL=https://ca-cmdemo1-twin.livelyhill-fa5709f5.southcentralus.azurecontainerapps.io
+          TWIN_URL="https://$(az containerapp show -g "$RG" -n "$APP" --query properties.configuration.ingress.fqdn -o tsv)"
           curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/intake" | jq .
           curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/deadletters" | jq '[.[] | {envelopeId, rawEventId, exceptionType, exceptionMessage, failedAt}]'
-          RG=rg-cmdemo1-nonprod
           SERVER=$(az sql server list -g "$RG" --query "[?starts_with(name, 'sql-cmdemo1-twin')].name | [0]" -o tsv)
           LOGIN=$(az sql server show -g "$RG" -n "$SERVER" --query administratorLogin -o tsv)
           KV=$(az keyvault list -g "$RG" --query "[?tags.purpose=='digital-twin'].name | [0]" -o tsv)

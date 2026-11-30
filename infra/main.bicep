@@ -101,7 +101,12 @@ param platformJson string = ''
 param environmentName string = 'prod'
 
 var compactSlug = replace(toLower(systemSlug), '-', '')
-var suffix = take(uniqueString(subscription().id, resourceGroup().id, '${systemSlug}-twin'), 5)
+@description('Suffix of the globally named resources (Key Vault, SQL server, storage). Empty: derived from the resource group. deploy-twin.sh passes the existing one, so the names stay the same after an in-place move to another resource group (#74).')
+@minLength(0)
+@maxLength(5)
+param nameSuffix string = ''
+
+var suffix = empty(nameSuffix) ? take(uniqueString(subscription().id, resourceGroup().id, '${systemSlug}-twin'), 5) : nameSuffix
 var tags = {
   system: systemSlug
   platform: platformTag

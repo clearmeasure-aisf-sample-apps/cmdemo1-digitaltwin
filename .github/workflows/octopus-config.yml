@@ -31,6 +31,10 @@ jobs:
         working-directory: deploy/octopus/terraform
     env:
       TWIN_RESOURCE_GROUP: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
+      # Octopus variable Twin.ResourceGroup follows the repository variable (#74); today both are rg-cmdemo1-nonprod.
+      TF_VAR_resource_group: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
+      # The state's group is its own variable (#74): an in-place move keeps the same storage account, and CI inits fresh each run.
+      TWIN_STATE_RESOURCE_GROUP: ${{ vars.TWIN_STATE_RESOURCE_GROUP || vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
       TF_VAR_octopus_url: ${{ secrets.OCTOPUS_URL }}
       TF_VAR_octopus_api_key: ${{ secrets.OCTOPUS_API_KEY }}
       TF_VAR_twin_octopus_api_key: ${{ secrets.OCTOPUS_API_KEY }}
@@ -56,8 +60,8 @@ jobs:
         id: state
         run: |
           set -euo pipefail
-          ACCOUNT=$(az storage account list -g "$TWIN_RESOURCE_GROUP" --query "[?tags.purpose=='digital-twin'].name | [0]" -o tsv)
-          KEY=$(az storage account keys list -g "$TWIN_RESOURCE_GROUP" -n "$ACCOUNT" --query "[0].value" -o tsv)
+          ACCOUNT=$(az storage account list -g "$TWIN_STATE_RESOURCE_GROUP" --query "[?tags.purpose=='digital-twin'].name | [0]" -o tsv)
+          KEY=$(az storage account keys list -g "$TWIN_STATE_RESOURCE_GROUP" -n "$ACCOUNT" --query "[0].value" -o tsv)
           echo "::add-mask::$KEY"
           az storage container create --name tfstate --account-name "$ACCOUNT" --account-key "$KEY" --public-access off --output none
           echo "ARM_ACCESS_KEY=$KEY" >> "$GITHUB_ENV"
@@ -70,7 +74,7 @@ jobs:
       - name: Init
         run: |
           terraform init -input=false \
-            -backend-config="resource_group_name=${TWIN_RESOURCE_GROUP}" \
+            -backend-config="resource_group_name=${TWIN_STATE_RESOURCE_GROUP}" \
             -backend-config="storage_account_name=${{ steps.state.outputs.account }}" \
             -backend-config="container_name=tfstate" \
             -backend-config="key=octopus-twin-project.tfstate"
