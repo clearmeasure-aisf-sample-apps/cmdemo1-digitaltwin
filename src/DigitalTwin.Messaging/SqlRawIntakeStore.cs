@@ -113,7 +113,7 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         await using var size = new SqlCommand(IndexSizeSql, conn) { CommandTimeout = RetentionCommandTimeoutSeconds };
         var mb = (double)(await size.ExecuteScalarAsync(ct) ?? 0d);
         await using var drop = new SqlCommand($"IF EXISTS (SELECT 1 FROM sys.indexes {IndexWhere}) DROP INDEX {ReceivedIndex} ON twin.raw_intake_events", conn)
-            { CommandTimeout = RetentionCommandTimeoutSeconds };
+        { CommandTimeout = RetentionCommandTimeoutSeconds };
         await drop.ExecuteNonQueryAsync(ct);
         return Math.Round(mb, 1);
     }
@@ -294,7 +294,7 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         var index = await ReceivedAtIndexAsync(conn, ct);
         await using var bounds = new SqlCommand(
             $"SELECT MAX(sequence) FROM twin.raw_intake_events WITH (INDEX({index})) WHERE received_at >= @start AND received_at < @end", conn)
-            { CommandTimeout = RetentionCommandTimeoutSeconds };
+        { CommandTimeout = RetentionCommandTimeoutSeconds };
         bounds.Parameters.AddWithValue("@start", start);
         bounds.Parameters.AddWithValue("@end", start.AddDays(1));
         if (await bounds.ExecuteScalarAsync(ct) is not long last)
@@ -343,7 +343,7 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         {
             await using var cmd = new SqlCommand(
                 "DELETE FROM twin.raw_intake_events WHERE id IN (SELECT CAST(value AS uniqueidentifier) FROM OPENJSON(@ids))", conn)
-                { CommandTimeout = RetentionCommandTimeoutSeconds };
+            { CommandTimeout = RetentionCommandTimeoutSeconds };
             cmd.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(chunk));
             deleted += await SizeQuotaBackoff.RunAsync(cmd.ExecuteNonQueryAsync, QuotaRetryDelays, TimeProvider.System, ct);
         }

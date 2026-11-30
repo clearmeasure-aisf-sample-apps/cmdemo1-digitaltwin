@@ -1,0 +1,37 @@
+{
+  "$comment": "cmdemo1 pipeline standard: this repository's settings for std-ci (cmdemo1-system docs/pipeline-standard.md). Thresholds come from the standard, not from here.",
+  "deployable": "digitaltwin",
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "language": "dotnet",
+  "solution": "cmdemo1-digitaltwin.sln",
+  "test": {
+    "command": "dotnet test cmdemo1-digitaltwin.sln -c Release --no-build",
+    "acceptance": "n/a",
+    "$comment": "Unit, architecture and Testcontainers SQL Server integration tests run in G3+G4. No separate acceptance suite: each release is verified end to end after deploy (job deploy of ci-deploy.yml, verify-twin)."
+  },
+  "coverage": {
+    "baselineFile": "coverage-baseline.json"
+  },
+  "crap": {
+    "baselineFile": "crap-baseline.json"
+  },
+  "qodana": {
+    "baseline": "qodana.sarif.json"
+  },
+  "codeql": {
+    "languages": [
+      "csharp",
+      "actions"
+    ]
+  },
+  "artifact": {
+    "kind": "n/a",
+    "$comment": "The image is still built and pushed by job release-candidate of ci-deploy.yml; it moves to std-release (kind image, OIDC) in rollout steps 9-10."
+  },
+  "octopus": {
+    "project": "cmdemo1-digitaltwin"
+  }
+}

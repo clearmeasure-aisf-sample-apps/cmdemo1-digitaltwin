@@ -27,16 +27,16 @@ public static class IntakeNormalizer
         switch (raw.Kind)
         {
             case IntakeKind.GitHubWebhook:
-            {
-                var eventName = raw.Header("X-GitHub-Event") ?? "unknown";
-                var deliveryId = raw.Header("X-GitHub-Delivery") ?? raw.Id.ToString("N");
-                return [GitHubEventNormalizer.NormalizeWebhook(eventName, deliveryId, raw.Body, raw.ReceivedAt)];
-            }
+                {
+                    var eventName = raw.Header("X-GitHub-Event") ?? "unknown";
+                    var deliveryId = raw.Header("X-GitHub-Delivery") ?? raw.Id.ToString("N");
+                    return [GitHubEventNormalizer.NormalizeWebhook(eventName, deliveryId, raw.Body, raw.ReceivedAt)];
+                }
             case IntakeKind.OctopusWebhook:
-            {
-                var normalized = OctopusEventNormalizer.NormalizeSubscriptionPayload(raw.Body, null, null, raw.ReceivedAt);
-                return normalized is null ? [] : [normalized];
-            }
+                {
+                    var normalized = OctopusEventNormalizer.NormalizeSubscriptionPayload(raw.Body, null, null, raw.ReceivedAt);
+                    return normalized is null ? [] : [normalized];
+                }
             case IntakeKind.AzureWebhook:
                 return AzureEventNormalizer.NormalizeEventGridWebhook(raw.Body, raw.ReceivedAt).Events;
             case IntakeKind.ObservedBatch:

@@ -134,8 +134,15 @@ public sealed class ChangeChainTests
     {
         var pr = new SourceChangeSnapshot
         {
-            Id = "cmdemo1-workorders#1962", Repository = "cmdemo1-workorders", Number = 1962, Title = "ChurchMonth completion window", State = "open",
-            HeadBranch = "cm-ai-ops-bot/1946-churchmonth-completion-window", PipelineId = "app-ui", CreatedAt = Now.AddHours(-1), UpdatedAt = Now.AddMinutes(-5)
+            Id = "cmdemo1-workorders#1962",
+            Repository = "cmdemo1-workorders",
+            Number = 1962,
+            Title = "ChurchMonth completion window",
+            State = "open",
+            HeadBranch = "cm-ai-ops-bot/1946-churchmonth-completion-window",
+            PipelineId = "app-ui",
+            CreatedAt = Now.AddHours(-1),
+            UpdatedAt = Now.AddMinutes(-5)
         };
         var issue = F.WorkItem();
         issue.Id = "cmdemo1-workorders#1946";

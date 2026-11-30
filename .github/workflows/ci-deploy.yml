@@ -31,24 +31,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # cmdemo1 pipeline standard (rollout step 8): std-ci from cmdemo1-system, pinned to std-v1.1, runs every gate (G1 build
+  # warnings-as-errors, G2 format, G3/G4 tests, G5 coverage ratchet, G5b CRAP, G6 CodeQL, G7 vulnerable dependencies,
+  # G8 secrets, G10 Qodana, G12 10-minute integration build) with the settings in pipeline.json.
+  ci:
+    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.1
+    with:
+      std-ref: std-v1.1
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+  # The twin's own checks beyond the standard (infra and deploy definitions). Kept under its old name, which the ruleset
+  # requires next to "ci / Pipeline result"; it fails when std-ci failed.
   build-and-test:
+    needs: ci
+    if: always()
     runs-on: ubuntu-24.04
     steps:
+      - name: The pipeline standard passed
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+        run: |
+          echo "ci: ${CI_RESULT}"
+          test "${CI_RESULT}" = "success"
+
       - uses: actions/checkout@v7.0.1
-
-      - name: Setup .NET 11
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: Restore solution
-        run: dotnet restore cmdemo1-digitaltwin.sln
-
-      - name: Build solution
-        run: dotnet build cmdemo1-digitaltwin.sln --configuration Release --no-restore
-
-      - name: Test solution (unit, architecture, Testcontainers SQL Server integration)
-        run: dotnet test cmdemo1-digitaltwin.sln --configuration Release --no-build --verbosity normal
 
       - name: Validate Bicep templates
         run: |
@@ -72,7 +81,7 @@ jobs:
 
   release-candidate:
     needs: build-and-test
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.build-and-test.result == 'success'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.rc.outputs.version }}
