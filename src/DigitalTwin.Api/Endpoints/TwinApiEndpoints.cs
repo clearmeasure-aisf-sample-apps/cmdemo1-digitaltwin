@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Application.Pipelines;
 using System.Globalization;
 using System.Reflection;
@@ -42,6 +43,10 @@ public static class TwinApiEndpoints
             => await systems.GetDashboardSystemEventsAsync(systemId, ct) is { } events
                 ? Results.Ok(events)
                 : Results.NotFound(new { error = $"No mirrored system '{systemId}'." }));
+
+        // Connector health for the dashboard (#78): public like the platform view, without scopes or error text.
+        app.MapGet("/api/dashboard/connectors", (ConnectorHost connectors)
+            => Results.Ok(connectors.GetHealth().Select(DashboardConnector.From).ToList()));
 
         app.MapGet("/api/twin/summary", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
             => Results.Ok(await queries.GetSummaryAsync(asOf, ct)))

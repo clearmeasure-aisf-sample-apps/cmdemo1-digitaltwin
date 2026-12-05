@@ -44,6 +44,25 @@ public sealed class ConnectorHostTests
     }
 
     [Fact]
+    public async Task TheDashboardViewKeepsStatusButDropsScopeAndErrorText()
+    {
+        var broken = new FakeConnector("github:b", ConnectorKind.GitHub, fail: "401 Bad credentials for https://api.github.com/repos/secret-org");
+        var host = Host(T0, broken);
+        Assert.False(await host.RunOnceAsync(broken, "poll", default));
+
+        var view = DashboardConnector.From(Assert.Single(host.GetHealth()));
+
+        Assert.Equal("github:b", view.InstanceId);
+        Assert.Equal(ConnectorKind.GitHub, view.Kind);
+        Assert.Equal(ConnectorStatus.Unhealthy, view.Status);
+        Assert.Equal(1, view.ConsecutiveFailures);
+        var json = JsonSerializer.Serialize(view);
+        Assert.DoesNotContain("secret-org", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("Scope", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastError", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TheRunningHostKeepsPollingHealthyConnectorsWhileOneThrows()
     {
         var broken = new FakeConnector("github:b", ConnectorKind.GitHub, fail: "boom", interval: TimeSpan.FromMilliseconds(15));
