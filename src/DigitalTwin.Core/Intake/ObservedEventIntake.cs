@@ -9,10 +9,8 @@ namespace DigitalTwin.Core.Intake;
 /// Events whose idempotency key is already in the journal are skipped before capture; the processor
 /// still dedupes, so a race between a webhook and a poll is harmless either way.
 /// </summary>
-public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, EnvironmentScope? scope = null)
+public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider)
 {
-    private readonly EnvironmentScope _scope = scope ?? EnvironmentScope.Platform;
-
     private const int MaxEventsPerBatch = 200;
 
     public async Task<int> PublishAsync(
@@ -21,8 +19,8 @@ public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore s
         IngestionChannel channel,
         CancellationToken ct)
     {
-        // Facts of stages this instance does not mirror are not captured at all (ADR-052).
-        var distinct = _scope.Apply(events.ToList())
+        // Every stage of every watched system is mirrored (ADR-055): nothing is filtered by stage.
+        var distinct = events
             .GroupBy(e => e.IdempotencyKey, StringComparer.Ordinal)
             .Select(g => g.First())
             .ToList();

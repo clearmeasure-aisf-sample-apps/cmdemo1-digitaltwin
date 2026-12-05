@@ -26,7 +26,7 @@ public sealed class IntakeEventApplier(
     FollowUpRefreshScheduler followUps,
     ProjectionGate gate,
     IEnumerable<IIntakeApplyInterceptor> interceptors,
-    TimeProvider timeProvider, IntakeSystemResolver systems, EnvironmentScope? scope = null) : IIntakeEventApplier
+    TimeProvider timeProvider, IntakeSystemResolver systems) : IIntakeEventApplier
 {
     private const int ReplayAppendChunk = 1000;
 
@@ -34,8 +34,6 @@ public sealed class IntakeEventApplier(
     {
         "push", "pull_request", "workflow_run", "issues", "release", "deployment", "deployment_status"
     };
-
-    private readonly EnvironmentScope _scope = scope ?? EnvironmentScope.Platform;
 
     public async Task<IntakeApplyResult> ApplyAsync(Guid rawEventId, CancellationToken ct)
     {
@@ -70,7 +68,7 @@ public sealed class IntakeEventApplier(
                 {
                     await interceptor.BeforeApplyAsync(raw, ct);
                 }
-                normalized.AddRange(_scope.Apply(IntakeNormalizer.Normalize(raw, systems.For(raw))));
+                normalized.AddRange(IntakeNormalizer.Normalize(raw, systems.For(raw)));
                 replayed++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -101,8 +99,7 @@ public sealed class IntakeEventApplier(
             await interceptor.BeforeApplyAsync(raw, ct);
         }
 
-        // The instance's stage scope (ADR-052): facts of other stages never reach this twin's journal or read models.
-        var normalized = _scope.Apply(IntakeNormalizer.Normalize(raw, systems.For(raw)));
+        var normalized = IntakeNormalizer.Normalize(raw, systems.For(raw));
         var applied = await store.AppendEventsReturnNewAsync(normalized.OrderBy(e => e.OccurredAt), ct);
 
         // Idempotent (latest-wins per entity), so re-applying after a crash or redelivery is harmless.

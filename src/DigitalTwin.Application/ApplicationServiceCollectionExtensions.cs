@@ -21,8 +21,6 @@ public static class ApplicationServiceCollectionExtensions
     {
         services.AddSingleton(TimeProvider.System);
         services.Configure<PollingOptions>(configuration.GetSection("Twin"));
-        // The stage this instance mirrors (ADR-052): Twin:MirrorStage = tdd | uat | prod; empty is the platform-wide view.
-        services.TryAddSingleton(sp => EnvironmentScope.For(configuration["Twin:MirrorStage"], sp.GetService<PlatformDefinition>()));
 
         services.AddSingleton<ObservedEventIntake>();
         services.AddSingleton<StateObservationPublisher>();

@@ -25,9 +25,22 @@ public static class TwinApiEndpoints
     {
         var platform = app.Services.GetRequiredService<PlatformDefinition>();
         // Health checks for Container Apps & probes
-        var scope = app.Services.GetRequiredService<EnvironmentScope>();
-        // mirrorStage: the deployment stage this instance mirrors (ADR-052); "platform" when unscoped.
-        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion, mirrorStage = scope.Stage ?? "platform" }));
+        // ADR-055: every instance mirrors every environment of every watched system. deployStage is only where this
+        // instance itself runs (tdd, uat or prod of the twin's own pipeline); mirrorStage "all" replaces ADR-052's single stage.
+        var registry = app.Services.GetRequiredService<SystemRegistry>();
+        var deployStage = app.Configuration["Twin:EnvironmentName"] is { Length: > 0 } stageName ? stageName : null;
+        var watchedSystems = registry.Systems
+            .Select(s => new { id = s.SystemSlug, name = s.SystemName, environments = s.Stages.Select(st => st.Name).ToList() })
+            .ToList();
+        app.MapGet("/health", () => Results.Ok(new
+        {
+            status = "Healthy",
+            service = platform.TwinServiceName,
+            version = BuildVersion,
+            deployStage,
+            mirrorStage = "all",
+            watchedSystems
+        }));
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));
 
         // Public dashboard hydration + SignalR/SSE stream + public summary/graph

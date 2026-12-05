@@ -112,7 +112,7 @@ param sqlMaxSizeBytes int = 2147483648
 ])
 param environmentName string = 'prod'
 
-@description('ADR-052: this instance mirrors its own environment (the tdd twin mirrors tdd, uat mirrors uat, prod mirrors prod): it polls, takes live webhooks and keeps only its stage\'s facts. false: the platform-wide view in prod, release-proving only in tdd and uat.')
+@description('ADR-055: this instance mirrors live (polls, takes webhooks): every environment of every watched system, whatever stage the twin itself is deployed to. false: release-proving only in tdd and uat (no polling or webhooks).')
 param mirrorEnvironment bool = true
 
 var compactSlug = replace(toLower(systemSlug), '-', '')
@@ -369,18 +369,18 @@ var intakeEnv = serviceBusUsesKey
       { name: 'Twin__Messaging__Transport', value: 'SqlServer' }
     ]
 
-// ADR-052: each instance mirrors its own stage (Twin__MirrorStage). Without mirroring, tdd and uat only prove a release:
+// ADR-055: every instance mirrors every environment of every watched system; Twin__EnvironmentName is only the stage the
+// twin itself runs in (reported by /health as deployStage). Without live mirroring, tdd and uat only prove a release:
 // no polling, no follow-up refreshes, no live webhooks. Mirroring tdd and uat poll GitHub less often than prod, because
 // the three instances share one GitHub token and its hourly quota (webhooks carry the news; polls are the backstop).
-var mirrorEnv = mirrorEnvironment ? [{ name: 'Twin__MirrorStage', value: environmentName }] : []
-var environmentEnv = concat(mirrorEnv, isProd ? [] : concat([
+var environmentEnv = concat([
   { name: 'Twin__EnvironmentName', value: environmentName }
-], mirrorEnvironment ? [
+], isProd ? [] : mirrorEnvironment ? [
   { name: 'Twin__GitHubPollSeconds', value: '1800' }
   { name: 'Twin__GitHubBoardPollSeconds', value: '900' }
 ] : [
   { name: 'Twin__EnableBackgroundWorkers', value: 'false' }
-]))
+])
 
 var twinPublicUrl = 'https://${appName}.${managedEnvironment.properties.defaultDomain}'
 

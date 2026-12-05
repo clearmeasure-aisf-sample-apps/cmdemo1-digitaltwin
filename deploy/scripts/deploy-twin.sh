@@ -156,8 +156,8 @@ if [ -n "$SQL_SERVER_EXISTING" ]; then
   fi
 fi
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
-# ADR-052: each instance mirrors its own environment (default). TWIN_MIRROR_ENVIRONMENT=false goes back to release-proving
-# tdd and uat (no polling or webhooks) and the platform-wide prod twin.
+# ADR-055: each instance mirrors every environment of the watched systems live (default). TWIN_MIRROR_ENVIRONMENT=false goes
+# back to release-proving tdd and uat (no polling or webhooks).
 if [ "${TWIN_MIRROR_ENVIRONMENT:-true}" = "false" ]; then
   jq '.parameters.mirrorEnvironment = { value: false }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
   chmod 600 "$PARAMS_FILE"
