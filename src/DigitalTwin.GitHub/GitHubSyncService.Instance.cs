@@ -1,6 +1,5 @@
 using System.Globalization;
 using DigitalTwin.Core.Connectors;
-using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 
 namespace DigitalTwin.GitHub;
@@ -51,8 +50,12 @@ public sealed partial class GitHubSyncService
         var repos = fullBackfill ? platform.GitHub.ObservedRepositories : platform.GitHub.PolledRepositories;
         var facts = new List<ObservedEvent>();
         await FetchBatchRepositoriesGraphQlAsync(repos, fullBackfill, now, [], [], [], facts, ct);
-        foreach (var repo in repos.TakeWhile(_ => !gh.IsRestPaused(out _)))
+        foreach (var repo in repos)
         {
+            if (gh.IsRestPaused(out _))
+            {
+                break;
+            }
             await SyncWorkflowRunsForRepoAsync(repo, fullBackfill, now, [], facts, ct);
         }
         return facts;
