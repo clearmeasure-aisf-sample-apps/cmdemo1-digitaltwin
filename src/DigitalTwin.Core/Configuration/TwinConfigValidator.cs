@@ -15,9 +15,9 @@ public sealed record TwinSystemConfig(string File, string Json);
 /// </summary>
 public static partial class TwinConfigValidator
 {
-    private static readonly HashSet<string> OverrideKeys = new(StringComparer.Ordinal) { "healthWindowMinutes", "integrationBuild", "correlationWindowMinutes" };
-    private static readonly HashSet<string> SystemKeys = new(StringComparer.Ordinal) { "$comment", "system", "platform", "connectors", "overrides" };
-    private static readonly HashSet<string> ConnectorKeys = new(StringComparer.Ordinal) { "id", "kind", "credentialSecret", "webhookSecret" };
+    private static readonly HashSet<string> OverrideKeys = ["healthWindowMinutes", "integrationBuild", "correlationWindowMinutes"];
+    private static readonly HashSet<string> SystemKeys = ["$comment", "system", "platform", "connectors", "overrides"];
+    private static readonly HashSet<string> ConnectorKeys = ["id", "kind", "credentialSecret", "webhookSecret"];
 
     private static readonly JsonDocumentOptions PlatformJson = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
