@@ -1,0 +1,176 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using DigitalTwin.Core.Connectors;
+
+namespace DigitalTwin.Core.Configuration;
+
+/// <summary>One system's entry in the twin's GitOps config (<c>twin-config/systems/{slug}.system.json</c>, #77).</summary>
+public sealed record TwinSystemConfig(string File, string Json);
+
+/// <summary>
+/// Validates the twin's GitOps config (#77 section 2) before it can reach a twin. Each system file names its platform file, its
+/// extra connector instances and its overrides. Secret values never appear: a credential or webhook secret is a Key Vault secret
+/// reference (<c>https://{vault}.vault.azure.net/secrets/{name}</c>), and any other credential-looking value fails, naming the
+/// connector. Pure: the caller reads the files.
+/// </summary>
+public static partial class TwinConfigValidator
+{
+    private static readonly HashSet<string> OverrideKeys = new(StringComparer.Ordinal) { "healthWindowMinutes", "integrationBuild", "correlationWindowMinutes" };
+    private static readonly HashSet<string> SystemKeys = new(StringComparer.Ordinal) { "$comment", "system", "platform", "connectors", "overrides" };
+    private static readonly HashSet<string> ConnectorKeys = new(StringComparer.Ordinal) { "id", "kind", "credentialSecret", "webhookSecret" };
+
+    private static readonly JsonDocumentOptions PlatformJson = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+
+    [GeneratedRegex(@"^https://[a-z0-9-]{3,24}\.vault\.azure\.net/secrets/[A-Za-z0-9-]{1,127}$")]
+    private static partial Regex SecretReference();
+
+    [GeneratedRegex(@"(ghp_|gho_|ghs_|github_pat_|API-[A-Z0-9]{20,}|AccountKey=|SharedAccessKey=|-----BEGIN)", RegexOptions.CultureInvariant)]
+    private static partial Regex CredentialPattern();
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]*$")]
+    private static partial Regex Slug();
+
+    /// <summary>All problems in the config, each naming its file and, where it applies, the connector. Empty means valid.</summary>
+    public static IReadOnlyList<string> Validate(IEnumerable<TwinSystemConfig> systems, Func<string, string?> readPlatform)
+    {
+        ArgumentNullException.ThrowIfNull(systems);
+        ArgumentNullException.ThrowIfNull(readPlatform);
+        var errors = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var system in systems)
+        {
+            errors.AddRange(ValidateSystem(system, readPlatform, seen));
+        }
+        return errors;
+    }
+
+    private static List<string> ValidateSystem(TwinSystemConfig config, Func<string, string?> readPlatform, HashSet<string> seen)
+    {
+        var errors = new List<string>();
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(config.Json);
+        }
+        catch (JsonException ex)
+        {
+            return [$"{config.File}: not valid JSON ({ex.Message})"];
+        }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            errors.AddRange(UnknownKeys(config.File, root, SystemKeys, "field"));
+            var slug = Text(root, "system");
+            errors.AddRange(CheckSlug(config.File, slug, seen));
+            errors.AddRange(CheckPlatform(config.File, slug, Text(root, "platform"), readPlatform));
+            errors.AddRange(Items(root, "connectors").SelectMany(c => CheckConnector(config.File, slug, c)));
+            errors.AddRange(CheckOverrides(config.File, root));
+            errors.AddRange(CredentialLiterals(config.File, root));
+        }
+        return errors;
+    }
+
+    private static IEnumerable<string> CheckSlug(string file, string slug, HashSet<string> seen)
+    {
+        if (!Slug().IsMatch(slug))
+        {
+            yield return $"{file}: system must be a lower-case slug";
+        }
+        else if (!seen.Add(slug))
+        {
+            yield return $"{file}: system '{slug}' is declared twice";
+        }
+        if (Path.GetFileName(file) != $"{slug}.system.json")
+        {
+            yield return $"{file}: file name must be '{slug}.system.json'";
+        }
+    }
+
+    private static IEnumerable<string> CheckPlatform(string file, string slug, string platform, Func<string, string?> readPlatform)
+    {
+        var json = platform.Length == 0 ? null : readPlatform(platform);
+        if (json is null)
+        {
+            yield return $"{file}: platform file '{platform}' not found";
+            yield break;
+        }
+        var platformSlug = PlatformSlug(json);
+        if (platformSlug != slug)
+        {
+            yield return $"{file}: platform file '{platform}' is for system '{platformSlug}', not '{slug}'";
+        }
+    }
+
+    private static string PlatformSlug(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json, PlatformJson);
+            return Text(doc.RootElement, "systemSlug");
+        }
+        catch (JsonException)
+        {
+            return "(invalid JSON)";
+        }
+    }
+
+    private static IEnumerable<string> CheckConnector(string file, string slug, JsonElement connector)
+    {
+        var id = Text(connector, "id");
+        var label = $"{file}: connector '{id}'";
+        foreach (var error in UnknownKeys(label, connector, ConnectorKeys, "field"))
+        {
+            yield return error;
+        }
+        if (!Enum.TryParse<ConnectorKind>(Text(connector, "kind"), ignoreCase: false, out var kind) || !ConnectorInstanceCatalog.ExtraKinds.Contains(kind))
+        {
+            yield return $"{label}: unknown connector type '{Text(connector, "kind")}'";
+        }
+        if (!id.EndsWith($":{slug}", StringComparison.Ordinal))
+        {
+            yield return $"{label}: id must end with ':{slug}'";
+        }
+        var needsWebhook = kind is ConnectorKind.GitHub or ConnectorKind.Octopus;
+        foreach (var error in CheckSecret(label, connector, "credentialSecret", required: true).Concat(CheckSecret(label, connector, "webhookSecret", needsWebhook)))
+        {
+            yield return error;
+        }
+    }
+
+    private static IEnumerable<string> CheckSecret(string label, JsonElement connector, string field, bool required)
+    {
+        var value = Text(connector, field);
+        if (value.Length == 0)
+        {
+            return required ? [$"{label}: {field} is required"] : [];
+        }
+        return SecretReference().IsMatch(value) ? [] : [$"{label}: {field} must be a Key Vault secret reference, not a value"];
+    }
+
+    private static IEnumerable<string> CheckOverrides(string file, JsonElement root)
+    {
+        if (!root.TryGetProperty("overrides", out var overrides))
+        {
+            return [];
+        }
+        return overrides.ValueKind != JsonValueKind.Object
+            ? [$"{file}: overrides must be an object"]
+            : UnknownKeys(file, overrides, OverrideKeys, "override");
+    }
+
+    private static IEnumerable<string> CredentialLiterals(string file, JsonElement root)
+        => CredentialPattern().IsMatch(root.GetRawText()) ? [$"{file}: holds a credential value; use a Key Vault secret reference"] : [];
+
+    private static IEnumerable<string> UnknownKeys(string label, JsonElement element, HashSet<string> allowed, string what)
+        => element.ValueKind != JsonValueKind.Object
+            ? [$"{label}: must be an object"]
+            : element.EnumerateObject().Where(p => !allowed.Contains(p.Name)).Select(p => $"{label}: unknown {what} '{p.Name}'");
+
+    private static List<JsonElement> Items(JsonElement root, string name)
+        => root.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array ? [.. array.EnumerateArray()] : [];
+
+    private static string Text(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty
+            : string.Empty;
+}
