@@ -83,7 +83,8 @@ pass() {
 # ADR-055: journal rows that name no system were written under the old semantics (ADR-052 dropped other stages' facts), so
 # live state cannot equal a rebuild once. While any are left, pass 1 is a forced rebuild that must swap with no failed raw
 # events; pass 2 must then be identical in every fingerprint, as always, so a real replay defect still fails the release.
-LEGACY=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" | jq -r '.legacyJournalRows // 0')
+# An unreadable count keeps the strict check (it can only make a release fail on the drift, never pass a defect).
+LEGACY=$( (get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" || echo '{}') | jq -r '.legacyJournalRows // 0')
 if [ "$LEGACY" -gt 0 ]; then
   echo "${LEGACY} journal rows predate ADR-055 (no system): pass 1 is a forced semantic rebuild"
   FORCE_QUERY="&force=true"

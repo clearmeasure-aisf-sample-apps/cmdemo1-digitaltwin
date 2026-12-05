@@ -79,6 +79,7 @@ public static partial class PersistenceServiceCollectionExtensions
                 {
                     // ADR-055: journal rows carry their system. Nullable, so adding it is metadata-only on the large journal.
                     await db.Database.ExecuteSqlRawAsync(JournalSystemIdDdl, ct);
+                    await db.Database.ExecuteSqlRawAsync(TwinDbContext.LegacyJournalIndexDdl("dbo"), ct);
                     // Tables added after the first deploy: EnsureCreated never alters an existing database.
                     await db.Database.ExecuteSqlRawAsync(ProjectionVersionsDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(StateAsOfIndexDdl, ct);

@@ -37,6 +37,7 @@ public sealed class ShadowRebuildTarget(IDbContextFactory<TwinDbContext> live, I
             await db.Database.ExecuteSqlRawAsync(batch, ct);
         }
         await db.Database.ExecuteSqlRawAsync(TwinDbContext.RecentJournalIndexDdl(ShadowTwinDbContext.SchemaName), ct);
+        await db.Database.ExecuteSqlRawAsync(TwinDbContext.LegacyJournalIndexDdl(ShadowTwinDbContext.SchemaName), ct);
         return new EfTwinStore(new AsTwinContextFactory(shadow));
     }
 

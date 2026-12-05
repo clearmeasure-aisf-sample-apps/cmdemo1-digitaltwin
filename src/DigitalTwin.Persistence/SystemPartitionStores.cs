@@ -102,6 +102,7 @@ public sealed partial class SystemPartitionStores : ISystemStores
                 await db.Database.ExecuteSqlRawAsync(batch, ct);
             }
             await db.Database.ExecuteSqlRawAsync(TwinDbContext.RecentJournalIndexDdl(schema), ct);
+            await db.Database.ExecuteSqlRawAsync(TwinDbContext.LegacyJournalIndexDdl(schema), ct);
         }
     }
 
