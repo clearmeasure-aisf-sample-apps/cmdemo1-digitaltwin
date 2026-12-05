@@ -4,6 +4,7 @@ using DigitalTwin.Application.Services;
 using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Systems;
 using DigitalTwin.Azure;
+using DigitalTwin.GitHub;
 using DigitalTwin.Octopus;
 using Microsoft.Extensions.Options;
 
@@ -43,6 +44,18 @@ public static class ConnectorInstanceRegistration
             {
                 var sync = ActivatorUtilities.CreateInstance<AzureSyncService>(sp, instanceOptions, system, new AzureInstanceScope(extra.Id));
                 return new AzureConnector(sync, sp.GetRequiredService<IDriftReconciliation>(), sp.GetRequiredService<IOptions<PollingOptions>>(), system, extra);
+            });
+        }
+        foreach (var extra in catalog.Extras.Where(e => e.Kind == ConnectorKind.GitHub))
+        {
+            var system = registry.Find(extra.SystemId)!;
+            var instanceOptions = Options.Create(new GitHubOptions { Token = ConnectorInstancesConfiguration.Secret(configuration, extra.CredentialSecret) ?? string.Empty });
+            services.AddSingleton<ITwinConnector>(sp =>
+            {
+                var client = ActivatorUtilities.CreateInstance<GitHubApiClient>(sp, instanceOptions, system);
+                var sync = ActivatorUtilities.CreateInstance<GitHubSyncService>(sp, client, instanceOptions, system);
+                return new GitHubConnector(new GitHubInstanceSync(sync, new GitHubInstanceScope(extra.Id)), client, NoDriftReconciliation.Instance,
+                    sp.GetRequiredService<IOptions<PollingOptions>>(), system, extra);
             });
         }
         return services;

@@ -2,6 +2,7 @@ using DigitalTwin.Application.Services;
 using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Ports;
+using DigitalTwin.Core.ReliabilityAndDrift;
 using Microsoft.Extensions.Options;
 
 namespace DigitalTwin.Application.Connectors;
@@ -20,7 +21,8 @@ public sealed class GitHubConnector(
     IGitHubSyncService gitHub,
     IGitHubRateLimitProvider rateLimits,
     IDriftReconciliation drift,
-    IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
+    IOptions<PollingOptions> options, PlatformDefinition platform,
+    ConnectorInstanceDefinition? instance = null) : ITwinConnector
 {
     public const string Repositories = "repositories";
     public const string Board = "board";
@@ -28,7 +30,7 @@ public sealed class GitHubConnector(
     private bool? _needsFullBackfill;
     private int _backoffCounter;
 
-    public ConnectorDescriptor Descriptor { get; } = new($"github:{platform.SystemSlug}", ConnectorKind.GitHub, platform.SystemSlug, platform.GitHub.Org);
+    public ConnectorDescriptor Descriptor { get; } = new(instance?.Id ?? $"github:{platform.SystemSlug}", ConnectorKind.GitHub, platform.SystemSlug, platform.GitHub.Org);
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } =
     [
@@ -163,4 +165,12 @@ public sealed class ProbeConnector(IHealthProbeService probes, IDriftReconciliat
         await probes.ProbeAllAsync(ct);
         return ConnectorPollResult.Done;
     }
+}
+
+/// <summary>Drift covers the primary system only, so an extra GitHub instance (#78 slice 5) evaluates none.</summary>
+public sealed class NoDriftReconciliation : IDriftReconciliation
+{
+    public static readonly NoDriftReconciliation Instance = new();
+
+    public Task<IReadOnlyList<DriftFinding>> EvaluateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<DriftFinding>>([]);
 }
