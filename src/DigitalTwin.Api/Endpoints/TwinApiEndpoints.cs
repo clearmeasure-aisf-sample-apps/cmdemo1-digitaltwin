@@ -12,6 +12,7 @@ using DigitalTwin.Application.Workers;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 using Microsoft.AspNetCore.Mvc;
+using DigitalTwin.Core.Systems;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Options;
 
@@ -23,7 +24,7 @@ public static class TwinApiEndpoints
     {
         var platform = app.Services.GetRequiredService<PlatformDefinition>();
         // Health checks for Container Apps & probes
-        var scope = app.Services.GetRequiredService<DigitalTwin.Core.Systems.EnvironmentScope>();
+        var scope = app.Services.GetRequiredService<EnvironmentScope>();
         // mirrorStage: the deployment stage this instance mirrors (ADR-052); "platform" when unscoped.
         app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion, mirrorStage = scope.Stage ?? "platform" }));
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));

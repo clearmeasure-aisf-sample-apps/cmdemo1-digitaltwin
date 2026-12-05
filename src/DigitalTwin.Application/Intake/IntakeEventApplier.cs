@@ -29,12 +29,13 @@ public sealed class IntakeEventApplier(
     TimeProvider timeProvider, IntakeSystemResolver systems, EnvironmentScope? scope = null) : IIntakeEventApplier
 {
     private const int ReplayAppendChunk = 1000;
-    private readonly EnvironmentScope _scope = scope ?? EnvironmentScope.Platform;
 
     private static readonly HashSet<string> GitHubRefreshEvents = new(StringComparer.OrdinalIgnoreCase)
     {
         "push", "pull_request", "workflow_run", "issues", "release", "deployment", "deployment_status"
     };
+
+    private readonly EnvironmentScope _scope = scope ?? EnvironmentScope.Platform;
 
     public async Task<IntakeApplyResult> ApplyAsync(Guid rawEventId, CancellationToken ct)
     {

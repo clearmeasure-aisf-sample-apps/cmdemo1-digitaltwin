@@ -20,10 +20,8 @@ namespace DigitalTwin.Core.Systems;
 public sealed class EnvironmentScope
 {
     /// <summary>Stage names that mean "not a delivery stage": shared infrastructure and the twin itself.</summary>
-    private static readonly HashSet<string> StagelessNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "", "shared", "twin", "platform-twin", "platform"
-    };
+    private static readonly string[] StagelessNameList = ["", "shared", "twin", "platform-twin", "platform"];
+    private static readonly HashSet<string> StagelessNames = StagelessNameList.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private readonly HashSet<string> _otherStages;
     private readonly HashSet<string> _resourceGroups;
@@ -33,11 +31,12 @@ public sealed class EnvironmentScope
     private EnvironmentScope(string? stage, PlatformDefinition platform)
     {
         Stage = string.IsNullOrWhiteSpace(stage) ? null : stage.Trim().ToLowerInvariant();
-        _otherStages = new HashSet<string>(platform.Stages.Select(s => s.Name).Where(n => !string.Equals(n, Stage, StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
-        _resourceGroups = new HashSet<string>(
-            platform.Stages.Where(s => string.Equals(s.Name, Stage, StringComparison.OrdinalIgnoreCase))
-                .SelectMany(s => s.ResourceGroup.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
-            StringComparer.OrdinalIgnoreCase);
+        _otherStages = platform.Stages.Select(s => s.Name)
+            .Where(n => !string.Equals(n, Stage, StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _resourceGroups = platform.Stages.Where(s => string.Equals(s.Name, Stage, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(s => s.ResourceGroup.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The mirrored stage (lower case), or null for the platform-wide view.</summary>

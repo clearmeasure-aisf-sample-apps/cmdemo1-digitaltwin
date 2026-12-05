@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using DigitalTwin.Core.Hierarchy;
-using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Projections;
 using DigitalTwin.Core.ReleaseAndDelivery;
@@ -167,7 +166,8 @@ public sealed class EnvironmentScopeIntegrationTests(SqlServerFixture sql) : IAs
     {
         var ev = JsonSerializer.Serialize(new { Id = id, Category = "DeploymentSucceeded", Message = message, Occurred = "2026-12-04T20:00:00Z", Username = "system", RelatedDocumentIds = Array.Empty<string>() });
         var payload = "{\"Timestamp\":\"2026-12-04T20:00:00Z\",\"EventType\":\"SubscriptionPayload\",\"Payload\":{\"ServerUri\":\"https://clearmeasure.octopus.app\",\"Event\":" + ev + "}}";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/octopus") { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/octopus");
+        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Headers.Add("X-Webhook-Secret", TwinAppFactory.WebhookSecret);
         HttpResponseMessage response = null!;
         await _factory.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
