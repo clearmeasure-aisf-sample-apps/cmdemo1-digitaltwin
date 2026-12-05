@@ -128,11 +128,26 @@ class Twin:
             raise RuntimeError(f"{self.stage} twin GET {path.split('?')[0]} -> {status}: {str(body)[:200]}")
         return body
 
-    def events(self, since: dt.datetime, source: Optional[str] = None, limit: int = 5000) -> list:
-        q = {"since": iso(since), "limit": str(limit)}
-        if source:
-            q["source"] = source
-        return self.get("/api/events?" + urllib.parse.urlencode(q))
+    def events(self, since: dt.datetime, source: Optional[str] = None, page: int = 500, max_pages: int = 60) -> list:
+        """Every journal event since `since`. The API answers newest first and caps a page at 500, so this pages back
+        with `until` = the oldest occurredAt seen (inclusive, deduplicated by id) until it passes `since`."""
+        seen, out, until = set(), [], None
+        for _ in range(max_pages):
+            q = {"since": iso(since), "limit": str(page)}
+            if source:
+                q["source"] = source
+            if until:
+                q["until"] = until
+            batch = self.get("/api/events?" + urllib.parse.urlencode(q))
+            batch = batch.get("items", batch) if isinstance(batch, dict) else batch
+            fresh = [e for e in batch if e.get("id") not in seen]
+            for e in fresh:
+                seen.add(e.get("id"))
+            out.extend(fresh)
+            if len(batch) < page or not fresh:
+                break
+            until = min(e["occurredAt"] for e in batch)
+        return out
 
 
 class GitHub:
@@ -392,10 +407,14 @@ def stimulus_octopus_deploy(run: Run, stage: str, env_ids: dict, timeout_min: in
         run.expect(Expectation(label, "Octopus", "stimulus", parse_time(e["Occurred"]), by_key(f"octopus:{e['Id']}"), "Octopus",
                                {stage}, ALL - {stage}, stage_of_fact=stage, key=f"octopus:{e['Id']}"))
 
-    def model(twin: Twin, dep_id=dep_id):
+    final = {"Success": "succeeded", "Failed": "failed", "Canceled": "cancelled", "TimedOut": "failed"}.get(state, state.lower())
+
+    def model(twin: Twin, dep_id=dep_id, want=final):
+        # The read model must show the deployment in the state Octopus finished it in (a failed deployment is a fact too).
         rows = twin.get(f"/api/deployments?stage={stage}&limit=200")
         hit = next((d for d in rows if d.get("deploymentId") == dep_id), None)
-        return (hit is not None and hit.get("state") == "succeeded", f"deployments[{stage}] {dep_id}: {hit.get('state') if hit else 'absent'}")
+        got = str(hit.get("state")).lower() if hit else None
+        return (got is not None and got.startswith(want[:5]), f"deployments[{stage}] {dep_id}: {got or 'absent'} (Octopus: {state})")
 
     def absent(twin: Twin, dep_id=dep_id):
         rows = twin.get("/api/deployments?limit=500")
@@ -514,7 +533,8 @@ def check_change_chains(run: Run, since: dt.datetime, env_names: dict) -> None:
             env_stage = stages.get(stage, {})
             has_dep = env_stage.get("reference") == d["Id"]
             if st == stage:
-                ok = has_dep and "octopusrelease" in linked and "build" in linked
+                # Deployables whose pipeline publishes no build check (cmdemo1-system) link the PR straight to the release candidate.
+                ok = has_dep and "octopusrelease" in linked and ("build" in linked or "releasecandidate" in linked)
                 detail = f"{'linked ' + '>'.join(linked) + ' > ' + stage + ' ' + str(env_stage.get('status'))}"
             else:
                 ok = not has_dep
