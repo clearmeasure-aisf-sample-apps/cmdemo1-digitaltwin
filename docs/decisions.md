@@ -617,3 +617,13 @@ Following the domain research in the prompt's prior-art references:
   - A larger tier or a separate store was rejected: either adds monthly cost.
   - Staying in memory was rejected: it loses the change on restart, which is what scope 3 fixes.
 - **Trade-offs**: every domain event id changes with the version bump (ADR-040). Infrastructure per environment in the shape (scope 1) is slice 3.
+
+## ADR-054: Infrastructure per Environment Is Part of the Pipeline Shape (#80 Slice 3)
+- **Context**: #80 scope 1 asks for the shape to include the infrastructure each environment runs on, so adding or removing a resource is a shape change.
+- **Decision**:
+  - `AzurePipelineShapeSource` runs one Resource Graph query per discovery (every 6 hours): `resources` in the system's declared resource groups, `name`, `type` and `resourceGroup` only. It uses the twin's existing service principal; no new permission or SKU.
+  - Each resource is placed in an environment by the platform's `azureStageRules` (ADR-050). A resource no rule matches goes under `defaultAzureStage`, and the shape's notes count those.
+  - The shape gets `infrastructure`: per environment, `type/name` in lower case, sorted. An empty infrastructure leaves the fingerprint's canonical form unchanged, so shapes from before this change keep their fingerprints.
+  - Without Azure credentials the source reports a complete, empty fragment with a note, so a twin without Azure still records a provisional baseline. A failed or paged read is incomplete and keeps the infrastructure found last time. A system in another subscription waits for its own connector (#78).
+  - The comparer reports a removed resource as Medium and an added one as Info. A baseline approved before infrastructure was read has none, and is not compared on it; otherwise every resource would show as added. Re-approving the baseline brings infrastructure into the comparison.
+- **Trade-offs**: the first discovery after deploy changes the live fingerprint once, which journals one `PipelineShapeChanged` (ADR-053) with no differences against a baseline without infrastructure. Resource Graph returns up to 1,000 rows per query; more is reported as incomplete.
