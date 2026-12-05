@@ -50,12 +50,15 @@ public sealed class ConnectorHostTests
         var host = Host(T0, broken);
         Assert.False(await host.RunOnceAsync(broken, "poll", default));
 
-        var view = DashboardConnector.From(Assert.Single(host.GetHealth()));
+        var health = Assert.Single(host.GetHealth());
+        var view = DashboardConnector.From(health);
 
         Assert.Equal("github:b", view.InstanceId);
         Assert.Equal(ConnectorKind.GitHub, view.Kind);
         Assert.Equal(ConnectorStatus.Unhealthy, view.Status);
         Assert.Equal(1, view.ConsecutiveFailures);
+        Assert.Equal((health.SystemId, health.LagSeconds, health.WebhookRejections),
+            (view.SystemId, view.LagSeconds, view.WebhookRejections));
         var json = JsonSerializer.Serialize(view);
         Assert.DoesNotContain("secret-org", json, StringComparison.Ordinal);
         Assert.DoesNotContain("Scope", json, StringComparison.Ordinal);
@@ -244,7 +247,7 @@ public sealed class SourceConnectorTests
         ], TimeProvider.System, NullLogger<ConnectorHost>.Instance);
         using var coordinator = new BackfillCoordinator(host, drift, new NullRealtime(), TimeProvider.System);
 
-        var report = await coordinator.RebuildAllAsync("test", default);
+        var report = await coordinator.RebuildAllAsync("test", CancellationToken.None);
 
         Assert.Equal((true, false, true, true), (report.GitHubOk, report.OctopusOk, report.AzureOk, report.ProbesOk));
         Assert.Equal(["Trigger: test", "Octopus: Octopus answered 503"], report.Notes);
