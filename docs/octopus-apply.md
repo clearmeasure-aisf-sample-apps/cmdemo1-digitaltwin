@@ -31,7 +31,7 @@ Created and owned by the twin (`deploy/octopus/terraform`):
 | Mirrors (ADR-055) | all stages | all stages | all stages |
 | Polling, live webhooks, raw archive | on (own hooks, `raw-intake-archive-tdd`) | on (own hooks, `raw-intake-archive-uat`) | on |
 
-All three are in `rg-cmdemo1-nonprod` (the move to `rg-cmdemo1-twin`, #74, is not done). The tdd and uat secrets are generated once by `deploy/scripts/twin-env-secrets.sh` on first deploy and are never printed. With `mirrorEnvironment=false` (`TWIN_MIRROR_ENVIRONMENT=false`), tdd and uat go back to proving releases only: no polling or webhooks, scale to zero.
+All three are in `rg-cmdemo1-nonprod`, which is where the twin stays (ADR-056). The tdd and uat secrets are generated once by `deploy/scripts/twin-env-secrets.sh` on first deploy and are never printed. With `mirrorEnvironment=false` (`TWIN_MIRROR_ENVIRONMENT=false`), tdd and uat go back to proving releases only: no polling or webhooks, scale to zero.
 
 Replay checks (`replay-check.sh`), required in tdd and uat before a release is promoted:
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.

@@ -89,7 +89,6 @@ jobs:
           az bicep build --file infra/main.bicep
           az bicep build --file infra/eventgrid.bicep
           az bicep build --file infra/servicebus.bicep
-          az bicep build --file infra/twin-rg.bicep
 
       - name: Validate deploy scripts
         run: |

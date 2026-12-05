@@ -528,7 +528,7 @@ Following the domain research in the prompt's prior-art references:
   - Check runs are not polled. A missed webhook loses that step's numbers, but the job's pass or fail still arrives.
   - The twin's own build has one test project for unit and Testcontainers tests. It reports them as one `integration` suite. Coverage and CodeQL for the twin arrive with std-ci (G5, G6).
 
-## ADR-049: The Twin Moves to Its Own Resource Group in Place, Not by Copy (Planned)
+## ADR-049: The Twin Moves to Its Own Resource Group in Place, Not by Copy (Superseded by ADR-056)
 - **Context**: #74 moves the twin's Azure resources out of `rg-cmdemo1-nonprod`. The issue planned a rebuild in `rg-cmdemo1-twin` plus data copies. Meanwhile the prod database is at its 2 GB quota, and tdd and uat twins now share the same environment, SQL server, vault and namespace.
 - **Decision**: move the resources in place with an ARM resource move ([plan](plans/74-twin-resource-group.md)). Names, FQDNs, data and the Terraform state stay as they are, so the move adds no cost and needs no copy. The IaC follows the move through variables:
   - `infra/twin-rg.bicep` creates the group and its role assignments.
@@ -564,7 +564,7 @@ Following the domain research in the prompt's prior-art references:
   - The Azure sync's workload-id fallbacks (a Container App without a deployable is keyed "ui", a Static Web App "dashboard") stay, because changing them would re-key stored workloads.
   - The pull request is found only among merges in the translated window (the query window plus 24 hours). A delivery days after its merge names its commit without "change #N" until the release projection carries the pull request.
   - Provenance comes from the 500 most recent releases, read whole from the release projection (SQLite cannot order by `DateTimeOffset` in SQL). Older production rollouts in a long window lose their delivery; this is cached with the translation for 15 seconds.
-  - The twin's rule has no resource group: until #74 moves it, the twin shares `rg-cmdemo1-nonprod` with cmdemo1, so a group rule would claim cmdemo1's nonprod resources. Twin child resources without "twin" in their last id segment still read as cmdemo1's.
+  - The twin's rule has no resource group: the twin shares `rg-cmdemo1-nonprod` with cmdemo1 (ADR-056), so a group rule would claim cmdemo1's nonprod resources. Twin child resources without "twin" in their last id segment still read as cmdemo1's.
   - Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
 - **Trade-offs**:
   - Changing a rule changes how history reads, which is intended (ADR-040), and every domain event id changes with the version bump.
@@ -643,4 +643,15 @@ Following the domain research in the prompt's prior-art references:
   - Non-primary partitions have no blob archive time travel or journal retention yet, and their rebuild re-applies their facts idempotently instead of swapping a shadow.
   - GitHub and Azure connector instances of a non-primary system journal into its partition but do not write its read models yet; Octopus instances do.
   - List endpoints (work items, deployments, drift) name the system only through the request's `system`.
+
+## ADR-056: The Twin Stays in cmdemo1's Existing Resource Groups (#74; Supersedes ADR-049)
+- **Context**: #74 planned a dedicated `rg-cmdemo1-twin`. Creating it needs subscription-scope rights and new role assignments that the deploy principal does not have. On Dec 5, 2026 (11:45 AM CT) Jeffrey decided: "Go ahead and use the existing CM demo one resource groups rather than creating new ones."
+- **Decision**:
+  - Every twin instance stays in **`rg-cmdemo1-nonprod`**: `cae-cmdemo1-twin`, `ca-cmdemo1-twin` (mirrors prod), `ca-cmdemo1-twin-tdd`, `ca-cmdemo1-twin-uat`, `sql-cmdemo1-twin-*` and its databases, the Key Vault, archive storage (which also holds the Octopus Terraform state), `sb-cmdemo1-twin` and `log-cmdemo1-twin`. The twin is an observer, so no instance lives in `rg-cmdemo1-prod`; that group holds only the Event Grid system topic that watches it.
+  - `infra/main.bicep` deploys at resource-group scope into `resourceGroup()` and tags every resource `platform=clear-measure`, `purpose=digital-twin`, `system=cmdemo1` and `layer=platform-observer`. Names are unchanged.
+  - Removed: `infra/twin-rg.bicep` (subscription scope), `twin-rg-access.bicep` (Contributor on the new group) and `twin-observed-reader.bicep` (Reader on the observed groups). The twin creates no resource group and no role assignment.
+  - Defaults stay as they are: `TWIN_RESOURCE_GROUP`, `Twin.ResourceGroup` and the Terraform state group all resolve to `rg-cmdemo1-nonprod`.
+- **Trade-offs**:
+  - The twin's lifecycle, RBAC and cost stay tied to cmdemo1 nonprod. ADR-003's separate Container Apps environment still keeps it clear of the cmdemo1 deployment-stack deny assignments.
+  - The deploy and runtime principal keeps Contributor on both cmdemo1 groups, so the "read only on cmdemo1" goal from #74 is not met. Narrowing it needs a role change, which is out of scope here.
 
