@@ -55,6 +55,9 @@ public interface ITwinStore : ITwinReadModel
     Task<IReadOnlySet<string>> FindExistingIdempotencyKeysAsync(IReadOnlyCollection<string> idempotencyKeys, CancellationToken ct);
     Task<int> ClearEventJournalAsync(CancellationToken ct);
 
+    /// <summary>Journal rows written before ADR-055, which name no system: live state built under the old semantics.</summary>
+    Task<int> CountJournalRowsWithoutSystemAsync(CancellationToken ct);
+
     // Event-sourced read models: only the projector (applying state observation events) changes them.
     Task<IReadOnlyDictionary<string, string>> GetProjectionHashesAsync(string kind, CancellationToken ct);
     Task<int> ApplyStateObservationsAsync(IReadOnlyList<ObservedEvent> stateEvents, CancellationToken ct);
