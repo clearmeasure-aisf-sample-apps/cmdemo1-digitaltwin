@@ -206,6 +206,10 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         var legacy = SystemFixtures.Event(EventSourceKind.GitHub, url: "https://github.com/clearmeasure-aisf-sample-apps/cmdemo1-system/pull/2", at: Now.AddMinutes(-3));
         await new EfTwinStore(new Factory(new DbContextOptionsBuilder<TwinDbContext>().UseSqlite($"Data Source={Path.Combine(_directory, "twin.db")}").Options)).AppendEventIfNewAsync(legacy, CancellationToken.None);
 
+        // The replay check forces one semantic rebuild while such rows are left (ADR-055).
+        Assert.Equal(1, await _primary.CountJournalRowsWithoutSystemAsync(CancellationToken.None));
+        Assert.Equal(0, await _partitions.Partition("contoso").CountJournalRowsWithoutSystemAsync(CancellationToken.None));
+
         var contosoEvents = await _views.Queries("contoso")!.QueryEventsAsync(null, null, null, null, null, null, 50, CancellationToken.None);
         var cmdemo1Events = await _views.Queries(null)!.QueryEventsAsync(null, null, null, null, null, null, 50, CancellationToken.None);
         Assert.Equal(["https://github.com/contoso-retail/contoso-api/pull/7"], contosoEvents.Select(e => e.SourceUrl));

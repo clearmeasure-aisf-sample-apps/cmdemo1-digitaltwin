@@ -316,6 +316,14 @@ public static class TwinApiEndpoints
         protectedApi.MapGet("/admin/rebuild/preflight", async (RebuildPreflight preflight, CancellationToken ct)
             => Results.Ok(await preflight.RunAsync(ct)));
 
+        // ADR-055: live state written under the old semantics (journal rows that name no system) cannot equal a rebuild under
+        // the new ones; the replay check forces its first pass while any are left, then requires identical passes as usual.
+        protectedApi.MapGet("/admin/rebuild/semantics", async (ITwinStore store, CancellationToken ct) =>
+        {
+            var legacy = await store.CountJournalRowsWithoutSystemAsync(ct);
+            return Results.Ok(new { legacyJournalRows = legacy, semanticRebuildRequired = legacy > 0 });
+        });
+
         protectedApi.MapPost("/admin/rebuild/cancel", (IntakeRebuildService rebuild)
             => Results.Ok(new { cancelled = rebuild.Cancel() }));
 
@@ -434,6 +442,7 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/admin/storage[?detail=true] — Database usage, raw intake counts, journal composition (detail: payload MB per kind), archive days, last retention run [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/rebuild/cancel — Stop a running rebuild; its shadow tables are discarded and live state is untouched [X-Twin-Key]
             - GET {{baseUrl}}/api/admin/rebuild/preflight — What a rebuild would produce versus the live read models, per kind [X-Twin-Key]
+            - GET {{baseUrl}}/api/admin/rebuild/semantics — Journal rows from before ADR-055 (no system); the replay check forces its first pass while any are left [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/backfill — Re-poll GitHub, Octopus, Azure and probes now [X-Twin-Key]
 
             ## Time Travel
