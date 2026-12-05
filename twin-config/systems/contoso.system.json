@@ -1,0 +1,21 @@
+{
+  "$comment": "Example second system (#79 fixture). Not active in any environment yet; it shows extra connector instances with Key Vault secret references (#77, #78).",
+  "system": "contoso",
+  "platform": "docs/platforms/contoso.platform.json",
+  "connectors": [
+    {
+      "id": "octopus:contoso",
+      "kind": "Octopus",
+      "credentialSecret": "https://kvcontosotwin.vault.azure.net/secrets/octopus-api-key",
+      "webhookSecret": "https://kvcontosotwin.vault.azure.net/secrets/octopus-webhook-secret"
+    },
+    {
+      "id": "azure:contoso",
+      "kind": "Azure",
+      "credentialSecret": "https://kvcontosotwin.vault.azure.net/secrets/azure-client-secret"
+    }
+  ],
+  "overrides": {
+    "healthWindowMinutes": 30
+  }
+}
