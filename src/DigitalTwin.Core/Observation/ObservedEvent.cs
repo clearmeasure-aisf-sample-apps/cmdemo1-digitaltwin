@@ -52,6 +52,12 @@ public sealed class ObservedEvent
     public IngestionChannel Channel { get; set; }
     public string? CorrelationId { get; set; }
     public string? ChainId { get; set; }
+
+    /// <summary>
+    /// The watched system this fact belongs to (ADR-055): the system whose partition holds it. Stamped when the fact is
+    /// journaled; null only on rows written before ADR-055, which belong to the partition they sit in.
+    /// </summary>
+    public string? SystemId { get; set; }
     public string? PipelineId { get; set; }
     public string? StageName { get; set; }
     public string? DeployableName { get; set; }

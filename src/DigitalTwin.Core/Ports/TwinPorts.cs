@@ -229,3 +229,20 @@ public interface IPipelineShapeSource
 
     Task<Pipelines.PipelineShapeFragment> DiscoverAsync(Hierarchy.PlatformDefinition system, CancellationToken ct);
 }
+
+/// <summary>
+/// ADR-055: one twin mirrors several systems, and each system's journal and read models live in their own partition, so no
+/// query, projection or rebuild can mix two systems' facts. The primary system's partition is the store every single-system
+/// service already takes (the dbo tables); every other configured system has its own.
+/// </summary>
+public interface ISystemStores
+{
+    /// <summary>The first configured system: its partition is the plain <see cref="ITwinStore"/>.</summary>
+    string PrimarySystemId { get; }
+
+    /// <summary>Every watched system, in configuration order.</summary>
+    IReadOnlyList<string> SystemIds { get; }
+
+    /// <summary>The partition of <paramref name="systemId"/>; throws for a system that is not watched.</summary>
+    ITwinStore Partition(string systemId);
+}

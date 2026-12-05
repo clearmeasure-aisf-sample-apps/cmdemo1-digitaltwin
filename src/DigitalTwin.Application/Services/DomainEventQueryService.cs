@@ -48,8 +48,12 @@ public sealed record TranslationRulesDto(string TranslatorVersion, int SchemaVer
 /// (#79), extracts step-1 keys and runs the pure <see cref="DomainTranslator"/>. No table and no write path, so a
 /// translator change applies to history immediately and replays are identical by construction.
 /// </summary>
-public sealed class DomainEventQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, PipelineShapeService? shapes = null)
+public sealed class DomainEventQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, PipelineShapeService? shapes = null, ISystemStores? partitions = null)
 {
+    /// <summary>ADR-055: facts are read from every watched system's partition; the router and translator keep each system's apart.</summary>
+    private IEnumerable<(string? SystemId, ITwinStore Store)> Partitions
+        => partitions is null ? [(null, store)] : partitions.SystemIds.Select(id => ((string?)id, partitions.Partition(id)));
+
     public const int MaxLimit = 500;
     private const int MaxScan = 5000;
 
@@ -125,8 +129,15 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
         {
             return cached.Value;
         }
-        var facts = await store.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct);
-        var provenance = Provenance(await store.GetReleasesAsync(ProvenanceReleases, ct), router.Registry);
+        var factList = new List<ObservedEvent>();
+        var provenance = new List<ReleaseProvenance>();
+        foreach (var (systemId, partition) in Partitions)
+        {
+            factList.AddRange(await partition.QueryEventsAsync(from - LookBack, null, null, null, null, null, MaxScan, ct));
+            var releases = await partition.GetReleasesAsync(ProvenanceReleases, ct);
+            provenance.AddRange(systemId is null ? Provenance(releases, router.Registry) : Provenance(releases, router.Registry, systemId));
+        }
+        var facts = factList.OrderByDescending(e => e.OccurredAt).Take(MaxScan).ToList();
         var inputs = facts.Select(f => new TranslationInput(f, router.Route(f), ObservedFactKeys.Extract(f)));
         var shapesNow = shapes is null ? [] : router.Registry.Systems.Select(s => shapes.Get(s.SystemSlug)?.Current).OfType<PipelineShape>().ToList();
         var value = (DomainTranslator.Translate(inputs, router.Registry, asOf: now, provenance: provenance, shapes: shapesNow), facts, facts.Count >= MaxScan);
@@ -145,6 +156,19 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
             .Where(x => x.System is not null)
             .Select(x => new ReleaseProvenance(x.System!.SystemSlug, x.Release.PipelineId, x.Release.Version, x.Release.GitCommitSha!))
             .ToList();
+
+    /// <summary>ADR-055: releases read from one system's partition are that system's, when the system declares the release's pipeline.</summary>
+    private static List<ReleaseProvenance> Provenance(IEnumerable<ReleaseSnapshot> releases, SystemRegistry registry, string systemId)
+    {
+        var system = registry.Find(systemId);
+        return system is null
+            ? []
+            : releases
+                .Where(r => !string.IsNullOrWhiteSpace(r.GitCommitSha) && !string.IsNullOrWhiteSpace(r.Version) && !string.IsNullOrWhiteSpace(r.PipelineId))
+                .Where(r => system.Pipelines.Any(p => string.Equals(p.Id, r.PipelineId, StringComparison.OrdinalIgnoreCase)))
+                .Select(r => new ReleaseProvenance(system.SystemSlug, r.PipelineId, r.Version, r.GitCommitSha!))
+                .ToList();
+    }
 
     /// <summary>How many recent releases are read for provenance: several weeks of production releases across every deployable.</summary>
     private const int ProvenanceReleases = 500;

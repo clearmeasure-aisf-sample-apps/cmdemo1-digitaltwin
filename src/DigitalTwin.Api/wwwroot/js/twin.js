@@ -9,8 +9,11 @@
     particles: [],
     asOf: null,
     historyStart: null,
-    replayTimer: null
+    replayTimer: null,
+    // ADR-055: the watched system this dashboard shows (?system=id); null is the twin's primary system.
+    system: new URLSearchParams(window.location.search).get('system')
   };
+  const systemQuery = (sep) => (state.system ? `${sep}system=${encodeURIComponent(state.system)}` : '');
 
   // Delivery stages come from the observed platform (summary.stages); tdd/uat/prod is cmdemo1's.
   const platform = { stages: ['tdd', 'uat', 'prod'], first: 'tdd', middle: 'uat', prod: 'prod', slug: 'cmdemo1', primaryDeployable: 'ui', primaryPipeline: 'app-ui' };
@@ -191,6 +194,9 @@
     const d = await res.json();
     selectedSystem = d.systemId;
     document.getElementById('system-events-title').textContent = `${d.name.toUpperCase()} · LAST 24H`;
+    const open = document.getElementById('system-dashboard-link');
+    open.href = `/?system=${encodeURIComponent(d.systemId)}`;
+    open.classList.toggle('hidden', (state.data?.systemId || '').toLowerCase() === String(d.systemId).toLowerCase());
     document.getElementById('system-events-list').innerHTML = d.events.length
       ? d.events.map(ev => {
           const url = httpUrl(ev.sourceUrl);
@@ -232,10 +238,11 @@
   }
 
   async function fetchState() {
-    const url = state.asOf ? `/api/dashboard/state?asOf=${encodeURIComponent(state.asOf)}` : '/api/dashboard/state';
+    const url = state.asOf ? `/api/dashboard/state?asOf=${encodeURIComponent(state.asOf)}${systemQuery('&')}` : `/api/dashboard/state${systemQuery('?')}`;
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.data = await res.json();
+    state.system = state.data.systemId || state.system;
     state.historyStart = state.data.historyStartsAt || state.historyStart;
     updateTimeStrip();
     for (const ev of state.data.recentEvents || []) {
@@ -980,6 +987,8 @@
 
   function handleIncomingEvent(ev) {
     if (!state.data || state.asOf) return;
+    // Live events carry their system (ADR-055): this dashboard shows one system's stream.
+    if (ev.systemId && state.data.systemId && ev.systemId.toLowerCase() !== state.data.systemId.toLowerCase()) return;
     const key = ev.idempotencyKey || ev.eventId;
     if (state.seenEventIds.has(key)) return;
     state.seenEventIds.add(key);

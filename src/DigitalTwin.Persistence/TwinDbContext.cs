@@ -87,6 +87,7 @@ public class TwinDbContext : DbContext
             e.Property(x => x.Actor).HasMaxLength(128);
             e.Property(x => x.CorrelationId).HasMaxLength(200);
             e.Property(x => x.ChainId).HasMaxLength(200);
+            e.Property(x => x.SystemId).HasMaxLength(64);
             e.Property(x => x.Summary).HasMaxLength(1000);
         });
 

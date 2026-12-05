@@ -20,6 +20,18 @@ public sealed class TwinQueryService(
     IIntakeQueueMonitor intakeMonitor, PlatformDefinition platform)
 {
     private IReadOnlyList<string> ActiveStageNames => platform.DeliveryStageNames;
+
+    public string ProductionStage => platform.ProductionStage;
+
+    /// <summary>Journal rows written before ADR-055 have no system; they belong to the partition they sit in, which is this system's.</summary>
+    private IReadOnlyList<ObservedEvent> WithSystem(IReadOnlyList<ObservedEvent> events)
+    {
+        foreach (var e in events)
+        {
+            e.SystemId ??= platform.SystemSlug;
+        }
+        return events;
+    }
     private const int DashboardChainCount = 6;
     private const int MaxDashboardPullRequestChains = 2;
     private static readonly string[] BoardWipColumns = ["Todo", "In Progress", "Review", "Merged", "TDD", "UAT"];
@@ -192,7 +204,7 @@ public sealed class TwinQueryService(
         var scope = await timeTravel.ResolveAsync(asOf, ct);
         var model = scope.Model;
         var summary = await GetSummaryAsync(scope, ct);
-        var events = await store.QueryEventsAsync(null, scope.AsOf, null, null, null, null, 100, ct);
+        var events = WithSystem(await store.QueryEventsAsync(null, scope.AsOf, null, null, null, null, 100, ct));
         // The dashboard is public and never shows source payloads.
         foreach (var e in events)
         {
@@ -225,8 +237,9 @@ public sealed class TwinQueryService(
             artifacts,
             await timeTravel.GetHistoryStartAsync(ct),
             await WithSignalsAsync(SelectDashboardChains(chains), scope, ct),
-            ChainDora.Calculate(doraChains, scope.Now, 7),
-            ChainDora.Calculate(doraChains, scope.Now, 28));
+            ChainDora.Calculate(doraChains, scope.Now, 7) with { SystemId = platform.SystemSlug },
+            ChainDora.Calculate(doraChains, scope.Now, 28) with { SystemId = platform.SystemSlug })
+        { SystemId = platform.SystemSlug };
     }
 
     /// <summary>DORA keys from change chains (deploy frequency, lead time, change failure rate, time to restore).</summary>
@@ -234,7 +247,7 @@ public sealed class TwinQueryService(
     {
         var scope = await timeTravel.ResolveAsync(asOf, ct);
         var chains = await WithFailureSignalsAsync([.. await BuildChainsAsync(scope, ct)], scope, ct);
-        return ChainDora.Calculate(chains, scope.Now, Math.Clamp(windowDays, 1, 90), string.IsNullOrWhiteSpace(deployable) ? null : deployable);
+        return ChainDora.Calculate(chains, scope.Now, Math.Clamp(windowDays, 1, 90), string.IsNullOrWhiteSpace(deployable) ? null : deployable) with { SystemId = platform.SystemSlug };
     }
 
     public async Task<ChangeChainsDto> GetChangeChainsAsync(string? query, int limit, DateTimeOffset? asOf, CancellationToken ct)
@@ -246,7 +259,7 @@ public sealed class TwinQueryService(
         var timeline = !string.IsNullOrWhiteSpace(query) && top.Count > 0
             ? await store.GetEventsByChainAsync(top[0].CorrelationIds, scope.AsOf, 60, null, ct)
             : [];
-        return new ChangeChainsDto(scope.AsOf, query, matches.Count, await WithSignalsAsync(top, scope, ct), timeline);
+        return new ChangeChainsDto(scope.AsOf, query, matches.Count, await WithSignalsAsync(top, scope, ct), WithSystem(timeline)) { SystemId = platform.SystemSlug };
     }
 
     /// <summary>Reviews, failed jobs and checks, interventions and sign-offs from the journal, attached to their stages.</summary>
@@ -356,7 +369,8 @@ public sealed class TwinQueryService(
             workItems.GroupBy(w => w.Column, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase),
             workItems.Count(w => w.State == "open"),
-            drift.Select(d => $"{d.Severity}: {d.Summary}").ToList());
+            drift.Select(d => $"{d.Severity}: {d.Summary}").ToList())
+        { SystemId = platform.SystemSlug };
     }
 
     /// <summary>What changed between two instants: versions and revisions per environment, Azure resources, drift, board.</summary>
@@ -388,10 +402,11 @@ public sealed class TwinQueryService(
 
         return new EnvironmentComparisonDto(a.AsOf, b.AsOf, stages,
             resB.Except(resA).Order(StringComparer.OrdinalIgnoreCase).ToList(), resA.Except(resB).Order(StringComparer.OrdinalIgnoreCase).ToList(),
-            resA.Count, resB.Count, a.ActiveDrift, b.ActiveDrift, board);
+            resA.Count, resB.Count, a.ActiveDrift, b.ActiveDrift, board)
+        { SystemId = platform.SystemSlug };
     }
 
-    public Task<IReadOnlyList<ObservedEvent>> QueryEventsAsync(
+    public async Task<IReadOnlyList<ObservedEvent>> QueryEventsAsync(
         DateTimeOffset? since,
         DateTimeOffset? until,
         EventSourceKind? source,
@@ -400,7 +415,7 @@ public sealed class TwinQueryService(
         string? eventType,
         int limit,
         CancellationToken ct)
-        => store.QueryEventsAsync(since, until, source, pipelineId, stageName, eventType, Math.Clamp(limit, 1, 500), ct);
+        => WithSystem(await store.QueryEventsAsync(since, until, source, pipelineId, stageName, eventType, Math.Clamp(limit, 1, 500), ct));
 
     public async Task<StageSummaryDto?> GetEnvironmentAsync(string stageName, DateTimeOffset? asOf, CancellationToken ct)
     {
@@ -541,7 +556,8 @@ public sealed class TwinQueryService(
             matchedReleases,
             matchedDeliveries,
             matchedWorkloads,
-            matchedEvents);
+            WithSystem(matchedEvents))
+        { SystemId = platform.SystemSlug };
     }
 
     public static WorkBoardSummary ComputeWorkSummary(IReadOnlyList<WorkItemSnapshot> items)

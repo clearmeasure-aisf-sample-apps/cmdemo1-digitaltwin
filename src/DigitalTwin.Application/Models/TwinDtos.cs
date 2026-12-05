@@ -84,7 +84,12 @@ public sealed record DashboardStateDto(
     DateTimeOffset? HistoryStartsAt = null,
     IReadOnlyList<ChangeChain>? ChangeChains = null,
     ChainDoraMetrics? ChainDora7Days = null,
-    ChainDoraMetrics? ChainDora28Days = null);
+    ChainDoraMetrics? ChainDora28Days = null)
+{
+    /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
+    public string? SystemId { get; init; }
+}
 
 public sealed record CausalExplanationDto(
     string Query,
@@ -96,7 +101,12 @@ public sealed record CausalExplanationDto(
     IReadOnlyList<ReleaseSnapshot> Releases,
     IReadOnlyList<DeliveryExecutionSnapshot> Deliveries,
     IReadOnlyList<WorkloadRevisionSnapshot> Workloads,
-    IReadOnlyList<ObservedEvent> TimelineEvents);
+    IReadOnlyList<ObservedEvent> TimelineEvents)
+{
+    /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
+    public string? SystemId { get; init; }
+}
 
 /// <summary>Compact answer to "what did the twin know at this instant?"</summary>
 public sealed record PointInTimeStateDto(
@@ -107,7 +117,12 @@ public sealed record PointInTimeStateDto(
     IReadOnlyList<AzureResourceAtDto> AzureResources,
     IReadOnlyDictionary<string, int> BoardColumns,
     int OpenWorkItems,
-    IReadOnlyList<string> ActiveDrift);
+    IReadOnlyList<string> ActiveDrift)
+{
+    /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
+    public string? SystemId { get; init; }
+}
 
 public sealed record StageAtDto(
     string Stage,
@@ -127,7 +142,12 @@ public sealed record ChangeChainsDto(
     string? Query,
     int MatchCount,
     IReadOnlyList<ChangeChain> Chains,
-    IReadOnlyList<ObservedEvent> TimelineEvents);
+    IReadOnlyList<ObservedEvent> TimelineEvents)
+{
+    /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
+    public string? SystemId { get; init; }
+}
 
 /// <summary>An Octopus configuration change: deployment process, variables, project settings, triggers or runbooks.</summary>
 public sealed record ConfigChangeDto(DateTimeOffset At, string Kind, string? Deployable, string? PipelineId, string Summary, string? Actor, string? Url);
@@ -143,7 +163,12 @@ public sealed record EnvironmentComparisonDto(
     int ResourcesTo,
     IReadOnlyList<string> DriftFrom,
     IReadOnlyList<string> DriftTo,
-    IReadOnlyList<ValueChangeDto> BoardColumns);
+    IReadOnlyList<ValueChangeDto> BoardColumns)
+{
+    /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
+    public string? SystemId { get; init; }
+}
 
 public sealed record StageComparisonDto(string Stage, IReadOnlyList<ValueChangeDto> Versions, IReadOnlyList<ValueChangeDto> Revisions, bool Changed);
 

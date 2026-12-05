@@ -83,7 +83,8 @@ public sealed record SentAlert(TwinAlert Alert, bool Delivered, string? Error);
 /// already true, so restarts and deploys do not re-send old alerts.
 /// </summary>
 public sealed class AlertService(
-    TwinQueryService queries,
+    SystemViews views,
+    Core.Systems.SystemRegistry registry,
     IIntakeQueueMonitor intake,
     ReconciliationService reconciliation,
     IAlertSink sink,
@@ -112,8 +113,20 @@ public sealed class AlertService(
         try
         {
             var now = timeProvider.GetUtcNow();
-            var chains = (await queries.GetChangeChainsAsync(null, 80, null, ct)).Chains;
-            var current = AlertRules.Evaluate(chains, await intake.GetStatusAsync(ct), reconciliation.LastReport, now, options.Value);
+            // ADR-055: change alerts per watched system, from that system's chains; the twin's own conditions once.
+            var current = new List<TwinAlert>();
+            var intakeStatus = await intake.GetStatusAsync(ct);
+            foreach (var system in registry.Systems)
+            {
+                var primary = ReferenceEquals(system, registry.Primary);
+                var chains = (await views.Queries(system.SystemSlug)!.GetChangeChainsAsync(null, 80, null, ct)).Chains;
+                var alerts = AlertRules.Evaluate(chains, intakeStatus, primary ? reconciliation.LastReport : null, now, options.Value);
+                current.AddRange(alerts
+                    .Where(a => primary || a.Kind is AlertKind.DeployFailed or AlertKind.StalledChange)
+                    .Select(a => a.Kind is AlertKind.DeployFailed or AlertKind.StalledChange
+                        ? a with { SystemId = system.SystemSlug, Key = primary ? a.Key : $"{system.SystemSlug}:{a.Key}", Title = primary ? a.Title : $"[{system.SystemName}] {a.Title}" }
+                        : a));
+            }
             _active = current;
             _lastEvaluatedAt = now;
             if (!_baselined)

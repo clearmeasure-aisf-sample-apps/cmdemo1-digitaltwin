@@ -1,19 +1,15 @@
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
-using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Projections;
 
 /// <summary>
 /// The only way pollers change current state: they publish what they observed, and only material changes
 /// (compared with the projection's last content hash) become state observation events in the durable intake.
-/// Items of other stages than the one this instance mirrors are left out before hashing (ADR-052).
 /// </summary>
-public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, EnvironmentScope? scope = null)
+public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, string? systemId = null)
 {
-    private readonly EnvironmentScope _scope = scope ?? EnvironmentScope.Platform;
-
     private const int MaxEventsPerBatch = 200;
 
     /// <summary>Publishes changed entities of an upsert read model. Returns the number of changed entities.</summary>
@@ -24,7 +20,7 @@ public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinS
         var observedAt = timeProvider.GetUtcNow();
 
         var changed = new List<ObservedEvent>();
-        foreach (var item in _scope.Filter(items).GroupBy(i => kind.Key(i), StringComparer.Ordinal).Select(g => g.Last()))
+        foreach (var item in items.GroupBy(i => kind.Key(i), StringComparer.Ordinal).Select(g => g.Last()))
         {
             var key = kind.Key(item);
             var hash = StateObservations.ContentHash(kind, item);
@@ -43,7 +39,7 @@ public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinS
     public async Task<bool> PublishSetAsync<T>(StateKind kind, string scope, IEnumerable<T> items, EventSourceKind source, CancellationToken ct) where T : class
     {
         EnsureKind<T>(kind, StateMode.ReplaceSet);
-        var list = _scope.Filter(items).GroupBy(i => kind.Key(i), StringComparer.Ordinal).Select(g => g.Last()).OrderBy(i => kind.Key(i), StringComparer.Ordinal).ToList();
+        var list = items.GroupBy(i => kind.Key(i), StringComparer.Ordinal).Select(g => g.Last()).OrderBy(i => kind.Key(i), StringComparer.Ordinal).ToList();
         var hash = StateObservations.SetHash(kind, list);
         var current = await store.GetProjectionHashesAsync(kind.Name, ct);
         if (current.TryGetValue(scope, out var existing) && existing == hash)
@@ -59,7 +55,7 @@ public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinS
     {
         foreach (var chunk in events.Chunk(MaxEventsPerBatch))
         {
-            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, IngestionChannel.Poll, timeProvider.GetUtcNow()), ct);
+            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, IngestionChannel.Poll, timeProvider.GetUtcNow(), systemId), ct);
         }
     }
 

@@ -2,8 +2,12 @@ using DigitalTwin.Core.Observation;
 
 namespace DigitalTwin.Core.Connectors;
 
-/// <summary>An extra Octopus instance's identity inside the poller: its cursor and the scope of its fact keys (#78).</summary>
-public sealed record OctopusInstanceScope(string InstanceId);
+/// <summary>
+/// An extra Octopus instance's identity inside the poller: its cursor and the scope of its fact keys (#78). <paramref name="WritesReadModels"/>:
+/// the instance is its system's own Octopus (another watched system than the primary), so it also writes that system's read models,
+/// which live in the system's own partition (ADR-055).
+/// </summary>
+public sealed record OctopusInstanceScope(string InstanceId, bool WritesReadModels = false);
 
 /// <summary>An extra Azure instance's identity inside the poller: its cursor and the scope of its fact keys (#78 slice 4).</summary>
 public sealed record AzureInstanceScope(string InstanceId);

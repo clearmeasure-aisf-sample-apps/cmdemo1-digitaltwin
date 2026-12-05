@@ -19,14 +19,15 @@ SLUG="${TWIN_SYSTEM_SLUG:-cmdemo1}"
 GITHUB_ORG="${TWIN_GITHUB_ORG:-clearmeasure-aisf-sample-apps}"
 OCTO_BASE="${OCTOPUS_URL%/}"
 OCTO_SPACE="${TWIN_OCTOPUS_SPACE:-Spaces-355}"
-# ADR-052: every twin instance mirrors its own environment and gets its own hooks: tdd and uat names carry the environment
-# (Octopus subscription cmdemo1-digitaltwin-tdd, Event Grid subscription twin-observer-tdd); prod keeps the original names.
+# ADR-055: every twin instance mirrors every environment of the system and gets its own hooks: tdd and uat names carry the
+# twin's own environment (Octopus subscription cmdemo1-digitaltwin-tdd, Event Grid subscription twin-observer-tdd); prod keeps
+# the original names.
 TWIN_ENVIRONMENT="${TWIN_ENVIRONMENT:-prod}"
 ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
 SUB_NAME="${TWIN_NAME:-${SLUG}-digitaltwin}${ENV_SUFFIX}"
 EG_SUBSCRIPTION="twin-observer${ENV_SUFFIX}"
-# tdd and uat live in the nonprod group; prod keeps both groups (its own twin resources are in nonprod).
-if [ "$TWIN_ENVIRONMENT" = "prod" ]; then DEFAULT_GROUPS="rg-${SLUG}-nonprod rg-${SLUG}-prod"; else DEFAULT_GROUPS="rg-${SLUG}-nonprod"; fi
+# Every instance subscribes to every resource group of the system (ADR-055), whatever stage the twin itself runs in.
+DEFAULT_GROUPS="rg-${SLUG}-nonprod rg-${SLUG}-prod"
 RESOURCE_GROUPS="${TWIN_RESOURCE_GROUPS:-$DEFAULT_GROUPS}"
 # The instance's host name (ca-cmdemo1-twin, ca-cmdemo1-twin-tdd, ...): a repository hook is this instance's when its URL
 # is on this host, so registering one instance never takes over another instance's hook.
@@ -118,7 +119,7 @@ if [ "${ENABLE_EVENT_GRID_DEPLOY:-false}" = "true" ] && [ "$EG_STATE" = "Registe
       --no-pretty-print --query "changes[].[changeType, resourceId]" -o tsv)
     echo "$CHANGES" | sed -E 's#/subscriptions/[^/]+#/subscriptions/<sub>#; s/^/    what-if: /'
     # Refuse anything that would delete, or recreate the existing topic. Creating this instance's own subscription on an
-    # existing topic is expected the first time a tdd or uat twin registers (ADR-052).
+    # existing topic is expected the first time a tdd or uat twin registers on a group (ADR-055: every group).
     if [ -n "$TOPIC_ID" ] && echo "$CHANGES" | grep -E '^(Create|Delete)' | grep -vE "^Create[[:space:]].*/eventSubscriptions/${EG_SUBSCRIPTION}\$" | grep -q .; then
       echo "::error::what-if for ${rg} would recreate Event Grid resources; refusing to deploy"
       exit 1

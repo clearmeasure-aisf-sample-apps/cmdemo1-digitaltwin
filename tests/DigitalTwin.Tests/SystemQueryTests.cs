@@ -7,6 +7,7 @@ using DigitalTwin.Api.Platform;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
+using DigitalTwin.Core.Projections;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.ReleaseAndDelivery;
 using DigitalTwin.Core.Systems;
@@ -173,9 +174,9 @@ public sealed class SystemQueryServiceTests : IAsyncLifetime, IAsyncDisposable
             Delivery("cmdemo1-ui", "ui", "uat", "2.4.2909", Now.AddHours(-1)),
             Delivery("contoso-web", "web", "prod", "7.1.0", Now.AddHours(-3))
         };
-        var kind = DigitalTwin.Core.Projections.StateKinds.Delivery;
+        var kind = StateKinds.Delivery;
         await _store.ApplyStateObservationsAsync(deliveries
-            .Select(d => DigitalTwin.Core.Projections.StateObservations.ToEvent(kind, kind.Key(d), d, DigitalTwin.Core.Projections.StateObservations.ContentHash(kind, d), EventSourceKind.Octopus, Now))
+            .Select(d => StateObservations.ToEvent(kind, kind.Key(d), d, StateObservations.ContentHash(kind, d), EventSourceKind.Octopus, Now))
             .ToList(), default);
 
         var view = await _queries.ListSystemsAsync(default);
@@ -311,6 +312,66 @@ public sealed class MultiSystemApiTests(SqlServerFixture sql)
         Assert.Contains("get_unrecognized_events", tools, StringComparison.Ordinal);
         var listed = await McpAsync(client, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_systems","arguments":{}}}""");
         Assert.Contains("contoso", listed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EachWatchedSystemHasItsOwnPartitionAndEveryAnswerNamesItsSystem()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Systems:Json"] = SystemsConfigurationTests.SystemsJson()
+        });
+        using var client = app.CreateAuthedClient();
+        var now = DateTimeOffset.UtcNow;
+        var partitions = app.Services.GetRequiredService<ISystemStores>();
+        Assert.Equal(["cmdemo1", "contoso"], partitions.SystemIds);
+        // The same Octopus id in both systems: separate partitions (dbo and twin_contoso) keep both.
+        foreach (var (system, pipeline, project, version) in new[] { ("cmdemo1", "app-ui", "cmdemo1-ui", "2.4.100"), ("contoso", "storefront", "contoso-web", "1.0.1") })
+        {
+            var delivery = new DeliveryExecutionSnapshot
+            {
+                DeploymentId = "Deployments-1",
+                TaskId = "ServerTasks-1",
+                ProjectSlug = project,
+                PipelineId = pipeline,
+                StageName = "prod",
+                ReleaseVersion = version,
+                State = "succeeded",
+                QueuedAt = now.AddHours(-1),
+                StartedAt = now.AddHours(-1),
+                FinishedAt = now.AddMinutes(-50),
+                TaskUrl = $"https://example.test/{project}"
+            };
+            var state = StateObservations.ToEvent(StateKinds.Delivery, delivery.DeploymentId, delivery, StateObservations.ContentHash(StateKinds.Delivery, delivery), EventSourceKind.Octopus, now.AddMinutes(-50));
+            state.SystemId = system;
+            var store = partitions.Partition(system);
+            await store.AppendEventsIfNewAsync([state], CancellationToken.None);
+            await store.ApplyStateObservationsAsync([state], CancellationToken.None);
+        }
+
+        var health = await client.GetFromJsonAsync<JsonElement>("/health", Json);
+        Assert.Equal("all", health.GetProperty("mirrorStage").GetString());
+        Assert.Equal(["cmdemo1", "contoso"], health.GetProperty("watchedSystems").EnumerateArray().Select(s => s.GetProperty("id").GetString()));
+
+        var contosoDeployments = await client.GetFromJsonAsync<JsonElement>("/api/deployments?system=contoso", Json);
+        Assert.Equal(["storefront"], contosoDeployments.EnumerateArray().Select(d => d.GetProperty("pipelineId").GetString()));
+        var cmdemo1Deployments = await client.GetFromJsonAsync<JsonElement>("/api/deployments", Json);
+        Assert.Equal(["app-ui"], cmdemo1Deployments.EnumerateArray().Select(d => d.GetProperty("pipelineId").GetString()));
+
+        var summary = await client.GetFromJsonAsync<JsonElement>("/api/twin/summary?system=contoso", Json);
+        Assert.Equal("contoso", summary.GetProperty("systemSlug").GetString());
+        var chains = await client.GetFromJsonAsync<JsonElement>("/api/change-chains?system=contoso", Json);
+        Assert.Equal("contoso", chains.GetProperty("systemId").GetString());
+        Assert.All(chains.GetProperty("chains").EnumerateArray(), c => Assert.Equal("contoso", c.GetProperty("systemId").GetString()));
+        var board = await client.GetFromJsonAsync<JsonElement>("/api/dashboard/state?system=contoso", Json);
+        Assert.Equal("contoso", board.GetProperty("systemId").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/twin/summary?system=nope")).StatusCode);
+
+        var mcp = await McpAsync(client, """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_summary","arguments":{"system":"contoso"}}}""");
+        Assert.Contains("storefront", mcp, StringComparison.Ordinal);
+        Assert.DoesNotContain("app-ui", mcp, StringComparison.Ordinal);
+        var unknown = await McpAsync(client, """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_summary","arguments":{"system":"nope"}}}""");
+        Assert.Contains("nope", unknown, StringComparison.Ordinal);
     }
 
     private static async Task<string> McpAsync(HttpClient client, string payload)

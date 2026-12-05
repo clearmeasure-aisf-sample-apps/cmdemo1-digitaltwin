@@ -28,7 +28,7 @@ Created and owned by the twin (`deploy/octopus/terraform`):
 | Database (shared server `sql-cmdemo1-twin-*`) | `sqldb-cmdemo1-twin-tdd`, Basic | `sqldb-cmdemo1-twin-uat`, Basic | `sqldb-cmdemo1-twin`, Basic |
 | Intake queue (shared namespace `sb-cmdemo1-twin`) | `twin-intake-tdd` | `twin-intake-uat` | `twin-intake` |
 | Key Vault secrets (shared vault) | `twin-api-key-tdd`, `webhook-secret-tdd` | `twin-api-key-uat`, `webhook-secret-uat` | the `Twin.ApiKey` and `Twin.WebhookSecret` project variables |
-| Mirrors (ADR-052) | tdd only | uat only | prod only |
+| Mirrors (ADR-055) | all stages | all stages | all stages |
 | Polling, live webhooks, raw archive | on (own hooks, `raw-intake-archive-tdd`) | on (own hooks, `raw-intake-archive-uat`) | on |
 
 All three are in `rg-cmdemo1-nonprod` (the move to `rg-cmdemo1-twin`, #74, is not done). The tdd and uat secrets are generated once by `deploy/scripts/twin-env-secrets.sh` on first deploy and are never printed. With `mirrorEnvironment=false` (`TWIN_MIRROR_ENVIRONMENT=false`), tdd and uat go back to proving releases only: no polling or webhooks, scale to zero.

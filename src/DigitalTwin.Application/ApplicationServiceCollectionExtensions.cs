@@ -7,8 +7,6 @@ using DigitalTwin.Application.Workers;
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.Projections;
-using DigitalTwin.Core.Hierarchy;
-using DigitalTwin.Core.Systems;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -21,8 +19,6 @@ public static class ApplicationServiceCollectionExtensions
     {
         services.AddSingleton(TimeProvider.System);
         services.Configure<PollingOptions>(configuration.GetSection("Twin"));
-        // The stage this instance mirrors (ADR-052): Twin:MirrorStage = tdd | uat | prod; empty is the platform-wide view.
-        services.TryAddSingleton(sp => EnvironmentScope.For(configuration["Twin:MirrorStage"], sp.GetService<PlatformDefinition>()));
 
         services.AddSingleton<ObservedEventIntake>();
         services.AddSingleton<StateObservationPublisher>();
@@ -39,6 +35,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddHostedService<AlertHostedService>();
         services.AddHostedService<StorageReadoutHostedService>();
         services.AddSingleton<TwinQueryService>();
+        services.AddSingleton<SystemViews>();
         services.AddSingleton<SystemQueryService>();
         services.AddSingleton<DomainEventQueryService>();
 
