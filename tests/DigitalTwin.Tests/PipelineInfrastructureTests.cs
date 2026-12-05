@@ -70,7 +70,7 @@ public sealed class PipelineInfrastructureTests
 
         var findings = PipelineShapeComparer.Compare(baseline, current);
 
-        Assert.Contains(findings, f => f is { Kind: PipelineDriftKinds.ResourceRemoved, Severity: PipelineDriftSeverity.Medium } && f.Title == "Azure resource microsoft.sql/servers/sql-prod removed from Prod");
+        Assert.Contains(findings, f => f is { Kind: PipelineDriftKinds.ResourceRemoved, Severity: PipelineDriftSeverity.Medium, Title: "Azure resource microsoft.sql/servers/sql-prod removed from Prod" });
         Assert.Contains(findings, f => f is { Kind: PipelineDriftKinds.ResourceAdded, Severity: PipelineDriftSeverity.Info });
         Assert.Empty(PipelineShapeComparer.Compare(Shape(), current));
     }

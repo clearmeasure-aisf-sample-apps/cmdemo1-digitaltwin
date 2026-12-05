@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace DigitalTwin.Core.Pipelines;
 
@@ -114,7 +115,8 @@ public sealed record PipelineShape(
     private static readonly JsonSerializerOptions FingerprintJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>Azure resources per environment (#80 slice 3). Empty when no Azure source read them.</summary>
-    public IReadOnlyList<EnvironmentResources> Infrastructure { get; init; } = [];
+    [JsonInclude]
+    public IReadOnlyList<EnvironmentResources> Infrastructure { get; private init; } = [];
 
     public static PipelineShape Create(
         string systemId,

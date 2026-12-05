@@ -86,7 +86,7 @@ public sealed partial class PipelineShapeService(
 
     /// <summary>Infrastructure per environment (#80 slice 3); an incomplete Azure read keeps what it found last time.</summary>
     private static IEnumerable<EnvironmentResources> InfrastructureOf(List<PipelineShapeFragment> fragments, PipelineShape? previous)
-        => fragments.Any(f => !f.Complete && f.Source == "azure") && previous is not null
+        => fragments.Any(f => f is { Complete: false, Source: "azure" }) && previous is not null
             ? previous.Infrastructure
             : fragments.SelectMany(f => f.Resources);
 
@@ -120,7 +120,7 @@ public sealed partial class PipelineShapeService(
             ? previous.Projects
             : fragments.SelectMany(f => f.Projects);
         // Environments come from Octopus: an incomplete Octopus read keeps them together with the projects above.
-        var environments = fragments.Any(f => !f.Complete && f.Source == "octopus") && previous is not null
+        var environments = fragments.Any(f => f is { Complete: false, Source: "octopus" }) && previous is not null
             ? [.. previous.Environments]
             : fragments.SelectMany(f => f.Environments).ToList();
         if (environments.Count == 0 && previous is not null)

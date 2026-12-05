@@ -84,9 +84,8 @@ public sealed class AzurePipelineShapeSource(IHttpClientFactory httpClientFactor
         return json is null ? PipelineShapeFragment.Unavailable(Name, "Resource Graph query failed") : AzureShapeParser.Parse(json, system);
     }
 
-    public static string Query(PlatformDefinition system)
+    private static string Query(PlatformDefinition system)
     {
-        ArgumentNullException.ThrowIfNull(system);
         var groups = string.Join(",", system.Azure.ResourceGroups.Select(g => $"'{g.Replace("'", "", StringComparison.Ordinal)}'"));
         return $"resources | where resourceGroup in~ ({groups}) | project name, type, resourceGroup | order by name asc";
     }
