@@ -48,12 +48,12 @@ rebuild() {
   local previous="$1" status=""
   get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false${FORCE_QUERY:-}" >/dev/null
   # Since ADR-055 every instance holds every stage, so a full rebuild takes about 20-25 minutes on the Basic tier: wait by
-  # the clock, not by a poll count (REPLAY_REBUILD_MINUTES, default 45).
-  local deadline=$(( $(date +%s) + ${REPLAY_REBUILD_MINUTES:-45} * 60 ))
+  # the clock, not by a poll count (REPLAY_REBUILD_MINUTES, default 75: Basic tier, Dec 5 rebuilds took 36-50 minutes).
+  local deadline=$(( $(date +%s) + ${REPLAY_REBUILD_MINUTES:-75} * 60 ))
   while :; do
     status=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/status")
     if echo "$status" | jq -e --arg p "$previous" '.running == false and ((.lastReport != null and .lastReport.startedAt != $p) or .lastError != null)' >/dev/null; then break; fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then echo "Rebuild did not finish within ${REPLAY_REBUILD_MINUTES:-45} minutes" >&2; exit 1; fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then echo "Rebuild did not finish within ${REPLAY_REBUILD_MINUTES:-75} minutes" >&2; exit 1; fi
     sleep 10
   done
   # The function's stdout is captured, so the report goes to the step log through fd 3, not stderr (stderr marks the step with a warning).
