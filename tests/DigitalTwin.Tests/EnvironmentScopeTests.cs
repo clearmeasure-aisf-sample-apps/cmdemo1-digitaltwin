@@ -137,26 +137,34 @@ public sealed class EnvironmentScopeTests
 [Collection(SqlServerTests.Name)]
 public sealed class EnvironmentScopeIntegrationTests(SqlServerFixture sql) : IAsyncLifetime, IDisposable
 {
-    private TwinAppFactory _factory = null!;
+    private TwinAppFactory? _created;
+
+    private TwinAppFactory Factory => _created ?? throw new InvalidOperationException("The factory is created in InitializeAsync.");
 
     public async Task InitializeAsync()
-        => _factory = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?> { ["Twin:MirrorStage"] = "uat" });
+        => _created = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?> { ["Twin:MirrorStage"] = "uat" });
 
-    public async Task DisposeAsync() => await _factory.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        if (_created is not null)
+        {
+            await _created.DisposeAsync();
+        }
+    }
 
-    public void Dispose() => _factory?.Dispose();
+    public void Dispose() => _created?.Dispose();
 
     [Fact]
     public async Task TheUatTwinJournalsUatDeploymentsOnly()
     {
-        using var client = _factory.CreateClient();
+        using var client = Factory.CreateClient();
         using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
         Assert.Equal("uat", health.RootElement.GetProperty("mirrorStage").GetString());
 
         await PostOctopus(client, "Events-9101", "Deploy to uat succeeded for cmdemo1-ui release 2.4.9101 to uat");
         await PostOctopus(client, "Events-9102", "Deploy to prod succeeded for cmdemo1-ui release 2.4.9101 to prod");
 
-        using var authed = _factory.CreateAuthedClient();
+        using var authed = Factory.CreateAuthedClient();
         var events = await authed.GetStringAsync("/api/events?source=Octopus&limit=50");
         Assert.Contains("octopus:Events-9101", events, StringComparison.Ordinal);
         Assert.DoesNotContain("octopus:Events-9102", events, StringComparison.Ordinal);
@@ -166,12 +174,15 @@ public sealed class EnvironmentScopeIntegrationTests(SqlServerFixture sql) : IAs
     {
         var ev = JsonSerializer.Serialize(new { Id = id, Category = "DeploymentSucceeded", Message = message, Occurred = "2026-12-04T20:00:00Z", Username = "system", RelatedDocumentIds = Array.Empty<string>() });
         var payload = "{\"Timestamp\":\"2026-12-04T20:00:00Z\",\"EventType\":\"SubscriptionPayload\",\"Payload\":{\"ServerUri\":\"https://clearmeasure.octopus.app\",\"Event\":" + ev + "}}";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/octopus");
-        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-        request.Headers.Add("X-Webhook-Secret", TwinAppFactory.WebhookSecret);
         HttpResponseMessage response = null!;
-        await _factory.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
-            .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ => response = await client.SendAsync(request)));
+        await Factory.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/octopus");
+                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                request.Headers.Add("X-Webhook-Secret", TwinAppFactory.WebhookSecret);
+                response = await client.SendAsync(request);
+            }));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }
