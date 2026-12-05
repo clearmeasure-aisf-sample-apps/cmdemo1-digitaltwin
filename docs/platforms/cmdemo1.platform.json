@@ -51,7 +51,12 @@
     "spaceSlug": "cmdemo1-demo",
     "automationUsers": [
       "cmdemo1-github"
-    ]
+    ],
+    "environmentNamesById": {
+      "Environments-621": "tdd",
+      "Environments-622": "uat",
+      "Environments-623": "prod"
+    }
   },
   "azure": {
     "subscriptionId": "4a4dfa6d-d434-4b9e-8a88-63bbf61cfb69",
