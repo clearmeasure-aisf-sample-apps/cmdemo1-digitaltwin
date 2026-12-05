@@ -47,7 +47,8 @@ public class TwinDbContext : DbContext
     /// </summary>
     public static string FingerprintIndexDdl(string schema) => $"""
         IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = '{FingerprintIndexName}' AND object_id = OBJECT_ID('[{schema}].[ObservedEvents]'))
-        CREATE INDEX [{FingerprintIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt]) INCLUDE ([EventType], [SubjectType], [SubjectId], [IdempotencyKey], [ChainId], [Outcome]);
+        EXEC (N'CREATE INDEX [{FingerprintIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt]) INCLUDE ([EventType], [SubjectType], [SubjectId], [IdempotencyKey], [ChainId], [Outcome])'
+            + CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) IN (3, 5, 8) THEN N' WITH (ONLINE = ON)' ELSE N'' END);
         """;
 
     /// <summary>
