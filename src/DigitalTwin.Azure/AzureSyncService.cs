@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Azure.Core;
 using Azure.Identity;
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.Ports;
 using DigitalTwin.Core.Projections;
 using DigitalTwin.Core.BuildAndArtifact;
@@ -24,7 +25,9 @@ public sealed partial class AzureSyncService(
     ObservedEventIntake intake,
     IOptions<AzureOptions> options,
     TimeProvider timeProvider,
-    ILogger<AzureSyncService> logger, PlatformDefinition platform) : IAzureSyncService
+    ILogger<AzureSyncService> logger, PlatformDefinition platform,
+    AzureInstanceScope? instanceScope = null,
+    TokenCredential? credential = null) : IAzureSyncService
 {
     private IReadOnlyList<string> ArmResourceGroups => platform.Azure.ResourceGroups;
 
@@ -54,6 +57,11 @@ public sealed partial class AzureSyncService(
 
     public async Task SyncAsync(bool fullBackfill, CancellationToken ct)
     {
+        if (instanceScope is not null)
+        {
+            await SyncExtraInstanceAsync(instanceScope, fullBackfill, ct);
+            return;
+        }
         var now = timeProvider.GetUtcNow();
         var cursor = new IngestionCursor
         {
@@ -238,6 +246,51 @@ public sealed partial class AzureSyncService(
         }
     }
 
+    /// <summary>
+    /// An extra Azure instance (#78 slice 4) journals only its resource changes, with keys scoped by the instance: read models
+    /// are keyed per resource without a system key (a schema change held at the database quota), so they stay the primary's.
+    /// No Event Grid registration either; the poll is the observer.
+    /// </summary>
+    private async Task SyncExtraInstanceAsync(AzureInstanceScope scope, bool fullBackfill, CancellationToken ct)
+    {
+        var now = timeProvider.GetUtcNow();
+        var cursor = new IngestionCursor { SourceKey = scope.InstanceId, LastAttemptAt = now, Status = "running" };
+        try
+        {
+            EnsureExtraCredential(scope);
+            var token = await GetArmAccessTokenAsync(ct);
+            using var arm = CreateArmClient(token);
+            var changes = await QueryResourceChangesAsync(arm, platform.Azure.SubscriptionId, fullBackfill ? 40 : 15, now, ct);
+            var ingested = await intake.PublishAsync(ConnectorFactScope.Apply(changes, scope.InstanceId), EventSourceKind.Azure,
+                fullBackfill ? IngestionChannel.Backfill : IngestionChannel.Poll, ct);
+            cursor.LastSuccessAt = timeProvider.GetUtcNow();
+            cursor.Status = "ok";
+            cursor.ItemsProcessed = ingested;
+            cursor.LastCursor = now.ToString("O", CultureInfo.InvariantCulture);
+            await store.UpsertCursorAsync(cursor, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogAzureSyncFailed(ex);
+            cursor.Status = "error";
+            cursor.LastError = ex.Message;
+            await store.UpsertCursorAsync(cursor, ct);
+            throw;
+        }
+    }
+
+    private void EnsureExtraCredential(AzureInstanceScope scope)
+    {
+        if (HasCredential(options.Value))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"{scope.InstanceId}: its credential secret is not configured.");
+    }
+
+    private static bool HasCredential(AzureOptions value)
+        => !string.IsNullOrWhiteSpace(value.ClientId) && !string.IsNullOrWhiteSpace(value.ClientSecret) && !string.IsNullOrWhiteSpace(value.TenantId);
+
     public async Task<WebhookRegistrationStatus> TryEnsureEventGridSubscriptionsAsync(string twinPublicBaseUrl, CancellationToken ct)
     {
         var now = timeProvider.GetUtcNow();
@@ -375,7 +428,7 @@ public sealed partial class AzureSyncService(
 
     private async Task<string> GetArmAccessTokenAsync(CancellationToken ct)
     {
-        var cred = new ClientSecretCredential(
+        var cred = credential ?? new ClientSecretCredential(
             options.Value.TenantId,
             options.Value.ClientId,
             options.Value.ClientSecret);

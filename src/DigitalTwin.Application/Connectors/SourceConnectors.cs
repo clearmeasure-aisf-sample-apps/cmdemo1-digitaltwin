@@ -113,9 +113,16 @@ public sealed class OctopusConnector(
     }
 }
 
-public sealed class AzureConnector(IAzureSyncService azure, IDriftReconciliation drift, IOptions<PollingOptions> options, PlatformDefinition platform) : ITwinConnector
+public sealed class AzureConnector(
+    IAzureSyncService azure,
+    IDriftReconciliation drift,
+    IOptions<PollingOptions> options,
+    PlatformDefinition platform,
+    ConnectorInstanceDefinition? instance = null) : ITwinConnector
 {
-    public ConnectorDescriptor Descriptor { get; } = new($"azure:{platform.SystemSlug}", ConnectorKind.Azure, platform.SystemSlug,
+    private readonly bool _evaluatesDrift = instance is null || instance.IsDefault;
+
+    public ConnectorDescriptor Descriptor { get; } = new(instance?.Id ?? $"azure:{platform.SystemSlug}", ConnectorKind.Azure, platform.SystemSlug,
         $"{platform.Azure.SubscriptionId}/{string.Join(",", platform.Azure.ResourceGroups)}");
 
     public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("poll", SourceConnectorSchedules.Seconds(options.Value.AzurePollSeconds, 30))];
@@ -123,7 +130,10 @@ public sealed class AzureConnector(IAzureSyncService azure, IDriftReconciliation
     public async Task<ConnectorPollResult> PollAsync(string scheduleName, CancellationToken ct)
     {
         await azure.SyncAsync(fullBackfill: false, ct);
-        await drift.EvaluateAsync(ct);
+        if (_evaluatesDrift)
+        {
+            await drift.EvaluateAsync(ct);
+        }
         return ConnectorPollResult.Done;
     }
 
