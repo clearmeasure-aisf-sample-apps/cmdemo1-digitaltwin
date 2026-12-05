@@ -24,10 +24,10 @@ public static partial class TwinConfigValidator
     [GeneratedRegex(@"^https://[a-z0-9-]{3,24}\.vault\.azure\.net/secrets/[A-Za-z0-9-]{1,127}$")]
     private static partial Regex SecretReference();
 
-    [GeneratedRegex(@"(ghp_|gho_|ghs_|github_pat_|API-[A-Z0-9]{20,}|AccountKey=|SharedAccessKey=|-----BEGIN)", RegexOptions.CultureInvariant)]
-    private static partial Regex CredentialPattern();
+    private static readonly System.Buffers.SearchValues<char> KeyCharacters = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    private static readonly string[] CredentialMarkers = ["ghp_", "gho_", "ghs_", "github_pat_", "AccountKey=", "SharedAccessKey=", "-----BEGIN"];
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]*$")]
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]*$")]
     private static partial Regex Slug();
 
     /// <summary>All problems in the config, each naming its file and, where it applies, the connector. Empty means valid.</summary>
@@ -159,7 +159,24 @@ public static partial class TwinConfigValidator
     }
 
     private static IEnumerable<string> CredentialLiterals(string file, JsonElement root)
-        => CredentialPattern().IsMatch(root.GetRawText()) ? [$"{file}: holds a credential value; use a Key Vault secret reference"] : [];
+        => HoldsCredential(root.GetRawText()) ? [$"{file}: holds a credential value; use a Key Vault secret reference"] : [];
+
+    private static bool HoldsCredential(string text)
+        => CredentialMarkers.Any(m => text.Contains(m, StringComparison.Ordinal)) || OctopusApiKey(text);
+
+    /// <summary>Octopus API keys are "API-" followed by at least 20 upper-case letters or digits.</summary>
+    private static bool OctopusApiKey(string text)
+    {
+        for (var at = text.IndexOf("API-", StringComparison.Ordinal); at >= 0; at = text.IndexOf("API-", at + 4, StringComparison.Ordinal))
+        {
+            var run = text.AsSpan(at + 4).IndexOfAnyExcept(KeyCharacters);
+            if ((run < 0 ? text.Length - at - 4 : run) >= 20)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static IEnumerable<string> UnknownKeys(string label, JsonElement element, HashSet<string> allowed, string what)
         => element.ValueKind != JsonValueKind.Object

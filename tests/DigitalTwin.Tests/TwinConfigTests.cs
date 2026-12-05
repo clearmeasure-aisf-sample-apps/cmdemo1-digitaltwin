@@ -38,6 +38,7 @@ public sealed class TwinConfigTests
     [InlineData("ghp_abcdefghijklmnopqrstuvwxyz0123456789")]
     [InlineData("API-ABCDEFGHIJKLMNOPQRSTUVWX")]
     [InlineData("DefaultEndpointsProtocol=https;AccountKey=abc")]
+    [InlineData("API-ABCDEFGHIJKLMNOPQRST")]
     public void TokenLookingValueAnywhereFails(string literal)
     {
         var json = $$"""{"system":"contoso","platform":"p.json","$comment":"{{literal}}"}""";
@@ -45,6 +46,16 @@ public sealed class TwinConfigTests
         var errors = Validate(new TwinSystemConfig("contoso.system.json", json));
 
         Assert.Contains("contoso.system.json: holds a credential value; use a Key Vault secret reference", errors);
+    }
+
+    [Theory]
+    [InlineData("API-SHORT")]
+    [InlineData("see the Octopus API- docs")]
+    public void ShortApiPrefixIsNotACredential(string text)
+    {
+        var json = $$"""{"system":"contoso","platform":"p.json","$comment":"{{text}}"}""";
+
+        Assert.Empty(Validate(new TwinSystemConfig("contoso.system.json", json)));
     }
 
     [Fact]
