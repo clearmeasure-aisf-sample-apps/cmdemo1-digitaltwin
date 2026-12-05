@@ -24,7 +24,7 @@ case "$TWIN_ENVIRONMENT" in tdd|uat|prod) ;; *) echo "TWIN_ENVIRONMENT must be t
 ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
 APP="${TWIN_APP_NAME:-ca-${SLUG}-twin}${ENV_SUFFIX}"
 ACR_NAME="${ACR_NAME:-acrcmdemo1chu4gq}"
-# The registry is cmdemo1's and stays in cmdemo1's group when the twin moves to its own (#74).
+# The registry is cmdemo1's, in cmdemo1's group (ADR-056: the twin stays in the existing groups).
 ACR_RG="${ACR_RESOURCE_GROUP:-rg-${SLUG}-nonprod}"
 DEPLOYMENT_NAME="${TWIN_DEPLOYMENT_NAME:-deploy-${SLUG}-twin}${ENV_SUFFIX}"
 export TWIN_ENVIRONMENT TWIN_RESOURCE_GROUP="$RG" TWIN_SYSTEM_SLUG="$SLUG"
