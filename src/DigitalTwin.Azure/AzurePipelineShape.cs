@@ -22,7 +22,7 @@ public static class AzureShapeParser
     {
         ArgumentNullException.ThrowIfNull(system);
         using var doc = JsonDocument.Parse(json);
-        var rows = doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array ? [.. data.EnumerateArray()] : new List<JsonElement>();
+        List<JsonElement> rows = doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array ? [.. data.EnumerateArray()] : [];
         var located = rows.Where(r => Text(r, "name").Length > 0).Select(r => Locate(r, system)).ToList();
         var resources = located
             .GroupBy(r => r.Stage, StringComparer.OrdinalIgnoreCase)
