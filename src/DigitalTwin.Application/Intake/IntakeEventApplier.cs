@@ -26,7 +26,7 @@ public sealed class IntakeEventApplier(
     FollowUpRefreshScheduler followUps,
     ProjectionGate gate,
     IEnumerable<IIntakeApplyInterceptor> interceptors,
-    TimeProvider timeProvider, IntakeSystemResolver systems) : IIntakeEventApplier
+    TimeProvider timeProvider, IntakePartitioner partitioner, ISystemStores partitions) : IIntakeEventApplier
 {
     private const int ReplayAppendChunk = 1000;
 
@@ -58,6 +58,7 @@ public sealed class IntakeEventApplier(
     internal async Task<IntakeReplayResult> ReplayAsync(IReadOnlyList<RawIntakeEvent> rawEvents, ITwinStore target, CancellationToken ct)
     {
         var normalized = new List<ObservedEvent>();
+        var otherSystems = new List<SystemFacts>();
         var failures = new List<string>();
         var replayed = 0;
         foreach (var raw in rawEvents)
@@ -68,7 +69,17 @@ public sealed class IntakeEventApplier(
                 {
                     await interceptor.BeforeApplyAsync(raw, ct);
                 }
-                normalized.AddRange(IntakeNormalizer.Normalize(raw, systems.For(raw)));
+                foreach (var facts in partitioner.Normalize(raw))
+                {
+                    if (IsPrimary(facts.SystemId))
+                    {
+                        normalized.AddRange(facts.Events);
+                    }
+                    else
+                    {
+                        otherSystems.Add(facts);
+                    }
+                }
                 replayed++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -87,6 +98,12 @@ public sealed class IntakeEventApplier(
         {
             await target.ApplyStateObservationsAsync(stateEvents, ct);
         }
+        // The rebuild's shadow is the primary system's partition. Other systems' facts are re-applied to their own partitions,
+        // which is idempotent (earliest observation wins, latest state wins) and never mixes them into the primary's shadow.
+        foreach (var bySystem in otherSystems.GroupBy(f => f.SystemId, StringComparer.OrdinalIgnoreCase))
+        {
+            appended += (await AppendAndProjectAsync(partitions.Partition(bySystem.Key), bySystem.SelectMany(f => f.Events).ToList(), ct)).Applied.Count;
+        }
         return new IntakeReplayResult(replayed, appended, failures);
     }
 
@@ -99,12 +116,18 @@ public sealed class IntakeEventApplier(
             await interceptor.BeforeApplyAsync(raw, ct);
         }
 
-        var normalized = IntakeNormalizer.Normalize(raw, systems.For(raw));
-        var applied = await store.AppendEventsReturnNewAsync(normalized.OrderBy(e => e.OccurredAt), ct);
-
-        // Idempotent (latest-wins per entity), so re-applying after a crash or redelivery is harmless.
-        var stateEvents = normalized.Where(StateObservations.IsStateEvent).ToList();
-        var projected = stateEvents.Count > 0 ? await store.ApplyStateObservationsAsync(stateEvents, ct) : 0;
+        // ADR-055: each fact goes to the partition of the watched system it belongs to.
+        var normalized = new List<ObservedEvent>();
+        var applied = new List<ObservedEvent>();
+        var projected = 0;
+        foreach (var facts in partitioner.Normalize(raw))
+        {
+            var target = IsPrimary(facts.SystemId) ? store : partitions.Partition(facts.SystemId);
+            var result = await AppendAndProjectAsync(target, facts.Events, ct);
+            normalized.AddRange(facts.Events);
+            applied.AddRange(result.Applied);
+            projected += result.Projected;
+        }
         await rawStore.MarkProcessedAsync(raw.Id, applied.Count, timeProvider.GetUtcNow(), ct);
 
         foreach (var ev in applied.Where(e => !StateObservations.IsStateEvent(e)))
@@ -118,6 +141,17 @@ public sealed class IntakeEventApplier(
         RequestFollowUps(raw, normalized);
 
         return (normalized, applied);
+    }
+
+    private bool IsPrimary(string systemId) => string.Equals(systemId, partitions.PrimarySystemId, StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<(IReadOnlyList<ObservedEvent> Applied, int Projected)> AppendAndProjectAsync(ITwinStore target, IReadOnlyList<ObservedEvent> events, CancellationToken ct)
+    {
+        var applied = await target.AppendEventsReturnNewAsync(events.OrderBy(e => e.OccurredAt), ct);
+        // Idempotent (latest-wins per entity), so re-applying after a crash or redelivery is harmless.
+        var stateEvents = events.Where(StateObservations.IsStateEvent).ToList();
+        var projected = stateEvents.Count > 0 ? await target.ApplyStateObservationsAsync(stateEvents, ct) : 0;
+        return (applied, projected);
     }
 
     private long _lastStateBroadcastTicks;
@@ -134,7 +168,7 @@ public sealed class IntakeEventApplier(
         await realtime.PublishStateRefreshedAsync("state-observed", now, ct);
     }
 
-    private void RequestFollowUps(RawIntakeEvent raw, IReadOnlyList<ObservedEvent> normalized)
+    private void RequestFollowUps(RawIntakeEvent raw, List<ObservedEvent> normalized)
     {
         switch (raw.Kind)
         {

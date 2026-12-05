@@ -9,8 +9,14 @@ namespace DigitalTwin.Core.Projections;
 /// The only way pollers change current state: they publish what they observed, and only material changes
 /// (compared with the projection's last content hash) become state observation events in the durable intake.
 /// </summary>
-public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider)
+public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, string? systemId = null)
 {
+    /// <summary>
+    /// ADR-055: a publisher for one watched system's own connector compares with that system's partition (<paramref name="store"/>)
+    /// and names the system on what it captures; the default publisher (null) is the primary system's.
+    /// </summary>
+    public string? SystemId => systemId;
+
     private const int MaxEventsPerBatch = 200;
 
     /// <summary>Publishes changed entities of an upsert read model. Returns the number of changed entities.</summary>
@@ -56,7 +62,7 @@ public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinS
     {
         foreach (var chunk in events.Chunk(MaxEventsPerBatch))
         {
-            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, IngestionChannel.Poll, timeProvider.GetUtcNow()), ct);
+            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, IngestionChannel.Poll, timeProvider.GetUtcNow(), systemId), ct);
         }
     }
 

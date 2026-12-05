@@ -9,8 +9,11 @@ namespace DigitalTwin.Core.Intake;
 /// Events whose idempotency key is already in the journal are skipped before capture; the processor
 /// still dedupes, so a race between a webhook and a poll is harmless either way.
 /// </summary>
-public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider)
+public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, string? systemId = null)
 {
+    /// <summary>ADR-055: the watched system this intake captures for (its partition is <paramref name="store"/>); null is the primary.</summary>
+    public string? SystemId => systemId;
+
     private const int MaxEventsPerBatch = 200;
 
     public async Task<int> PublishAsync(
@@ -37,7 +40,7 @@ public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore s
 
         foreach (var chunk in fresh.Chunk(MaxEventsPerBatch))
         {
-            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, channel, timeProvider.GetUtcNow()), ct);
+            await publisher.CaptureAsync(RawIntakeEvent.ForObservedBatch(chunk, source, channel, timeProvider.GetUtcNow(), systemId), ct);
         }
 
         return fresh.Count;

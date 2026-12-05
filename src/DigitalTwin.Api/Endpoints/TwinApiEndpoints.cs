@@ -21,6 +21,9 @@ namespace DigitalTwin.Api.Endpoints;
 
 public static class TwinApiEndpoints
 {
+    /// <summary>ADR-055: a <c>system</c> the twin does not watch.</summary>
+    private static IResult UnknownSystem(string? system) => Results.NotFound(new { error = $"No mirrored system '{system}'." });
+
     public static void MapTwinEndpoints(this WebApplication app)
     {
         var platform = app.Services.GetRequiredService<PlatformDefinition>();
@@ -44,8 +47,8 @@ public static class TwinApiEndpoints
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));
 
         // Public dashboard hydration + SignalR/SSE stream + public summary/graph
-        app.MapGet("/api/dashboard/state", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetDashboardStateAsync(asOf, ct)));
+        app.MapGet("/api/dashboard/state", async (DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetDashboardStateAsync(asOf, ct)));
 
         // Platform view (#79): every mirrored system at a glance, and one system's recent events. Public like the dashboard
         // state; repositories, Octopus and Azure addresses stay on the keyed /api/systems.
@@ -61,12 +64,12 @@ public static class TwinApiEndpoints
         app.MapGet("/api/dashboard/connectors", (ConnectorHost connectors)
             => Results.Ok(connectors.GetHealth().Select(DashboardConnector.From).ToList()));
 
-        app.MapGet("/api/twin/summary", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetSummaryAsync(asOf, ct)))
+        app.MapGet("/api/twin/summary", async (DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetSummaryAsync(asOf, ct)))
             .AddEndpointFilter(TwinKeyAuth.ValidateOptionalTwinKey());
 
-        app.MapGet("/api/twin/graph", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetGraphAsync(asOf, ct)))
+        app.MapGet("/api/twin/graph", async (DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetGraphAsync(asOf, ct)))
             .AddEndpointFilter(TwinKeyAuth.ValidateOptionalTwinKey());
 
         app.MapGet("/api/reconciliation/status", (ReconciliationService reconciliation) => Results.Ok(reconciliation.LastReport is { } r
@@ -74,8 +77,8 @@ public static class TwinApiEndpoints
             : null));
 
         // Public like the dashboard: what changed per environment between two instants (from the event journal).
-        app.MapGet("/api/environments/compare", async (DateTimeOffset from, DateTimeOffset? to, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.CompareAsync(from, to, ct)));
+        app.MapGet("/api/environments/compare", async (DateTimeOffset from, DateTimeOffset? to, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.CompareAsync(from, to, ct)));
 
         // Public like the dashboard: sizes and budgets only.
         app.MapGet("/api/storage", async (StorageReadout readout, CancellationToken ct) => Results.Ok(await readout.GetAsync(detail: false, ct)));
@@ -86,8 +89,8 @@ public static class TwinApiEndpoints
             return Results.Ok(new { snapshot.SinkEnabled, snapshot.LastEvaluatedAt, active = snapshot.Active.Count, critical = snapshot.Active.Count(a => a.Severity == "critical"), titles = snapshot.Active.Select(a => a.Title).Take(5).ToList() });
         });
 
-        app.MapGet("/api/intake/status", async (TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetIntakeQueueAsync(ct)));
+        app.MapGet("/api/intake/status", async (string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetIntakeQueueAsync(ct)));
 
         app.MapGet("/api/stream", async (HttpContext context, RealtimeEventPublisher publisher, CancellationToken ct) =>
         {
@@ -177,46 +180,58 @@ public static class TwinApiEndpoints
             string? stage,
             string? eventType,
             int? limit,
-            TwinQueryService queries,
+            string? system, SystemViews views,
             CancellationToken ct)
-            => Results.Ok(await queries.QueryEventsAsync(since, until ?? asOf, source, pipeline, stage, eventType, limit ?? 100, ct)));
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.QueryEventsAsync(since, until ?? asOf, source, pipeline, stage, eventType, limit ?? 100, ct)));
 
-        protectedApi.MapGet("/pipelines", async (DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct) =>
+        protectedApi.MapGet("/pipelines", async (DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct) =>
         {
+            if (views.Queries(system) is not { } queries)
+            {
+                return UnknownSystem(system);
+            }
             var summary = await queries.GetSummaryAsync(asOf, ct);
             return Results.Ok(summary.Pipelines);
         });
 
-        protectedApi.MapGet("/pipelines/{id}", async (string id, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct) =>
+        protectedApi.MapGet("/pipelines/{id}", async (string id, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct) =>
         {
+            if (views.Queries(system) is not { } queries)
+            {
+                return UnknownSystem(system);
+            }
             var summary = await queries.GetSummaryAsync(asOf, ct);
             var pipeline = summary.Pipelines.FirstOrDefault(p => p.Definition.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
             return pipeline is null ? Results.NotFound() : Results.Ok(pipeline);
         });
 
-        protectedApi.MapGet("/environments/{env}", async (string env, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct) =>
+        protectedApi.MapGet("/environments/{env}", async (string env, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct) =>
         {
+            if (views.Queries(system) is not { } queries)
+            {
+                return UnknownSystem(system);
+            }
             var stage = await queries.GetEnvironmentAsync(env, asOf, ct);
             return stage is null ? Results.NotFound() : Results.Ok(stage);
         });
 
-        protectedApi.MapGet("/drift", async (bool? includeResolved, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetDriftAsync(includeResolved ?? false, asOf, ct)));
+        protectedApi.MapGet("/drift", async (bool? includeResolved, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetDriftAsync(includeResolved ?? false, asOf, ct)));
 
-        protectedApi.MapGet("/workitems", async (string? column, string? worker, int? limit, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetWorkItemsAsync(column, worker, limit ?? 100, asOf, ct)));
+        protectedApi.MapGet("/workitems", async (string? column, string? worker, int? limit, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetWorkItemsAsync(column, worker, limit ?? 100, asOf, ct)));
 
-        protectedApi.MapGet("/deployments", async (string? stage, string? deployable, int? limit, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetDeploymentsAsync(stage, deployable, limit ?? 100, asOf, ct)));
+        protectedApi.MapGet("/deployments", async (string? stage, string? deployable, int? limit, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetDeploymentsAsync(stage, deployable, limit ?? 100, asOf, ct)));
 
-        protectedApi.MapGet("/metrics", async (int? windowDays, string? stage, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? platform.ProductionStage, asOf, ct)));
+        protectedApi.MapGet("/metrics", async (int? windowDays, string? stage, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetMetricsAsync(windowDays ?? 7, stage ?? queries.ProductionStage, asOf, ct)));
 
-        protectedApi.MapGet("/explain", async (string q, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.ExplainItemAsync(q, asOf, ct)));
+        protectedApi.MapGet("/explain", async (string q, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.ExplainItemAsync(q, asOf, ct)));
 
-        protectedApi.MapGet("/change-chains", async (string? q, int? limit, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetChangeChainsAsync(q, limit ?? 20, asOf, ct)));
+        protectedApi.MapGet("/change-chains", async (string? q, int? limit, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetChangeChainsAsync(q, limit ?? 20, asOf, ct)));
 
         protectedApi.MapGet("/alerts", (AlertService alerts) => Results.Ok(alerts.Snapshot()));
 
@@ -224,8 +239,8 @@ public static class TwinApiEndpoints
 
         protectedApi.MapPost("/admin/alerts/test", async (AlertService alerts, CancellationToken ct) => Results.Ok(await alerts.SendTestAsync(ct)));
 
-        protectedApi.MapGet("/dora", async (int? windowDays, string? deployable, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetChainDoraAsync(windowDays ?? 28, deployable, asOf, ct)));
+        protectedApi.MapGet("/dora", async (int? windowDays, string? deployable, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetChainDoraAsync(windowDays ?? 28, deployable, asOf, ct)));
 
         protectedApi.MapGet("/reconciliation", (ReconciliationService reconciliation)
             => Results.Ok(reconciliation.LastReport is { } report ? report : new { message = "No reconciliation has run yet; POST /api/admin/reconciliation/run." }));
@@ -233,11 +248,11 @@ public static class TwinApiEndpoints
         protectedApi.MapPost("/admin/reconciliation/run", async (ReconciliationService reconciliation, CancellationToken ct)
             => Results.Ok(await reconciliation.RunAsync(ct)));
 
-        protectedApi.MapGet("/config-changes", async (DateTimeOffset? since, int? limit, DateTimeOffset? asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetConfigChangesAsync(since, limit ?? 50, asOf, ct)));
+        protectedApi.MapGet("/config-changes", async (DateTimeOffset? since, int? limit, DateTimeOffset? asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetConfigChangesAsync(since, limit ?? 50, asOf, ct)));
 
-        protectedApi.MapGet("/state-at", async (DateTimeOffset asOf, TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetStateAtAsync(asOf, ct)));
+        protectedApi.MapGet("/state-at", async (DateTimeOffset asOf, string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetStateAtAsync(asOf, ct)));
 
         // Full rebuild of the journal and every read model from the raw intake store.
         // Refuses (Aborted) when the raw store cannot reproduce every live row, unless force=true.
@@ -311,8 +326,8 @@ public static class TwinApiEndpoints
         protectedApi.MapPost("/admin/backfill", async (IBackfillCoordinator backfill, CancellationToken ct)
             => Results.Ok(await backfill.RebuildAllAsync("manual-admin-backfill", ct)));
 
-        protectedApi.MapGet("/intake", async (TwinQueryService queries, CancellationToken ct)
-            => Results.Ok(await queries.GetIntakeQueueAsync(ct)));
+        protectedApi.MapGet("/intake", async (string? system, SystemViews views, CancellationToken ct)
+            => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetIntakeQueueAsync(ct)));
 
         protectedApi.MapGet("/admin/deadletters", async (int? limit, IDeadLetterAdmin deadLetters, CancellationToken ct)
             => Results.Ok(await deadLetters.ListAsync(limit ?? 100, ct)));

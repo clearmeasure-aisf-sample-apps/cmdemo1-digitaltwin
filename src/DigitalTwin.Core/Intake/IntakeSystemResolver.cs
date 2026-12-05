@@ -16,11 +16,13 @@ public sealed class IntakeSystemResolver(SystemRegistry registry, ConnectorInsta
     /// <summary>Raw intake header naming that instance's system at receipt, so replays survive the instance being removed.</summary>
     public const string SystemHeader = "X-Twin-System";
 
-    public PlatformDefinition For(RawIntakeEvent raw)
+    public PlatformDefinition For(RawIntakeEvent raw) => Named(raw) ?? registry.Primary;
+
+    /// <summary>The system the record names (its system header, or the extra connector instance that received it); null for the default connectors.</summary>
+    public PlatformDefinition? Named(RawIntakeEvent raw)
     {
         ArgumentNullException.ThrowIfNull(raw);
         return registry.Find(raw.Header(SystemHeader))
-            ?? (catalog.Find(raw.Header(ConnectorHeader)) is { } instance ? registry.Find(instance.SystemId) : null)
-            ?? registry.Primary;
+            ?? (catalog.Find(raw.Header(ConnectorHeader)) is { } instance ? registry.Find(instance.SystemId) : null);
     }
 }

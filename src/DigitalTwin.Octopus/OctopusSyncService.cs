@@ -26,8 +26,11 @@ public sealed partial class OctopusSyncService(
     ILogger<OctopusSyncService> logger, PlatformDefinition platform,
     OctopusInstanceScope? instanceScope = null) : IOctopusSyncService
 {
-    /// <summary>Read models are keyed by Octopus ids, which repeat across instances, so only the default instance writes them (#78).</summary>
-    private bool WritesReadModels => instanceScope is null;
+    /// <summary>
+    /// Read models are keyed by Octopus ids, which repeat across instances, so within one partition only one instance writes them:
+    /// the default instance for the primary system, and another system's own instance for that system's partition (ADR-055).
+    /// </summary>
+    private bool WritesReadModels => instanceScope is null || instanceScope.WritesReadModels;
 
     private string TwinSubscriptionName => platform.TwinServiceName;
 

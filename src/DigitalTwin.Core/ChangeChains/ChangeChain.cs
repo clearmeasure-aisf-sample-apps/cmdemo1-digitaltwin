@@ -70,7 +70,8 @@ public sealed record ChangeChain(
     double? LeadTimeHours,
     double? CycleTimeHours,
     IReadOnlyList<string> CorrelationIds,
-    IReadOnlyList<ChainSignal>? Signals = null);
+    IReadOnlyList<ChainSignal>? Signals = null,
+    string? SystemId = null);
 
 /// <summary>A fact from the journal attached to a chain stage: a review, a failed job or check, a sign-off, a failure.</summary>
 public sealed record ChainSignal(ChainStageKind Stage, string Kind, string Summary, DateTimeOffset At, string Outcome, string? Actor, string? Url);

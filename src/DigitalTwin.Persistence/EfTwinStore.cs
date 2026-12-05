@@ -11,8 +11,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DigitalTwin.Persistence;
 
-public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory) : ITwinStore
+/// <param name="systemId">The watched system whose partition this store is (ADR-055); appended facts without one are stamped with it.</param>
+public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory, string? systemId = null) : ITwinStore
 {
+    /// <summary>The system whose partition this store reads and writes; null for a store outside the partitions (a rebuild's shadow).</summary>
+    public string? SystemId => systemId;
+
     public async Task<bool> AppendEventIfNewAsync(ObservedEvent observedEvent, CancellationToken ct)
     {
         var added = await AppendEventsReturnNewAsync([observedEvent], ct);
@@ -33,7 +37,7 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
     {
         var columnLimits = await GetObservedEventColumnLimitsAsync(ct);
         var candidates = observedEvents
-            .Select(e => FitToColumns(e, columnLimits))
+            .Select(e => Stamp(FitToColumns(e, columnLimits)))
             .GroupBy(e => e.IdempotencyKey, StringComparer.Ordinal)
             .Select(ObservedEventPrecedence.Earliest)
             .ToList();
@@ -144,6 +148,12 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
         return $"{value[..(max - hash.Length - 1)]}#{hash}";
     }
 
+    private ObservedEvent Stamp(ObservedEvent e)
+    {
+        e.SystemId ??= systemId;
+        return e;
+    }
+
     private static ObservedEvent Clone(ObservedEvent e) => new()
     {
         EventId = e.EventId,
@@ -160,6 +170,7 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
         Channel = e.Channel,
         CorrelationId = e.CorrelationId,
         ChainId = e.ChainId,
+        SystemId = e.SystemId,
         PipelineId = e.PipelineId,
         StageName = e.StageName,
         DeployableName = e.DeployableName,

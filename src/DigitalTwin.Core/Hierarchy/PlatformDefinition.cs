@@ -492,7 +492,7 @@ public sealed class OctopusPlatform
     /// <summary>
     /// Octopus environment ids by delivery stage name. Webhook events name their environment only by id
     /// (RelatedDocumentIds); without this map an event whose message does not say " to uat" (an interruption taken or
-    /// submitted, a variable change) has no stage, and every per-environment twin (ADR-052) keeps it.
+    /// submitted, a variable change) has no stage, and every twin keeps it (ADR-055).
     /// </summary>
     public Dictionary<string, string> EnvironmentNamesById { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }

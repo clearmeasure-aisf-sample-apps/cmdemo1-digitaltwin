@@ -17,7 +17,11 @@ public sealed record ChainDoraMetrics(
     DoraMetric ChangeFailureRate,
     DoraMetric TimeToRestore,
     IReadOnlyList<DeployableDora> ByDeployable,
-    IReadOnlyList<string> FailedChains);
+    IReadOnlyList<string> FailedChains)
+{
+    /// <summary>The watched system these metrics are about (ADR-055).</summary>
+    public string? SystemId { get; init; }
+}
 
 public static class ChainDora
 {

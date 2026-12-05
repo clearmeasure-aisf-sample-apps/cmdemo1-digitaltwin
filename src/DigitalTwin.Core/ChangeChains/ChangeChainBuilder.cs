@@ -46,7 +46,8 @@ public static partial class ChangeChainBuilder
             .Where(p => !linkedPullRequests.Contains((p.Repository, p.Number)))
             .Select(p => BuildPullRequestChain(sources, p)));
 
-        return chains.OrderByDescending(c => c.LastActivityAt).ToList();
+        // ADR-055: every chain names the watched system whose read models it links.
+        return chains.OrderByDescending(c => c.LastActivityAt).Select(c => c with { SystemId = sources.Platform.SystemSlug }).ToList();
     }
 
     /// <summary>Chains matching an issue or PR number, version, commit SHA prefix, Octopus release/deployment/task id, or chain id.</summary>

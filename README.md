@@ -2,7 +2,7 @@
 
 Platform-level DevOps Digital Twin of the `cmdemo1` environment (`clearmeasure-aisf-sample-apps`), built on **.NET 11**, ASP.NET Core Minimal APIs, EF Core (Azure SQL), **Wolverine** (durable intake queue with transactional outbox), SignalR / Server-Sent Events, and the official **Model Context Protocol (MCP)** C# SDK.
 
-Each twin instance mirrors one environment (ADR-052): `ca-cmdemo1-twin-tdd` mirrors tdd, `ca-cmdemo1-twin-uat` mirrors uat and `ca-cmdemo1-twin` mirrors prod. Work items, PRs and builds feed all three; deployments, workloads, Azure resources, probes and drift reach only the instance of their stage.
+Every twin instance mirrors all environments of every system it watches (ADR-055): `ca-cmdemo1-twin-tdd`, `ca-cmdemo1-twin-uat` and `ca-cmdemo1-twin` each see tdd, uat and prod of `cmdemo1`. Where an instance runs is not what it watches. A twin can watch several systems (`Twin:Systems:Json`); each system has its own source mappings and storage partition, and every API, MCP and dashboard answer names its system (`?system=`).
 
 The twin sits **one level above `cmdemo1`**: it observes GitHub, Octopus Deploy (`Spaces-355`), Azure (`rg-cmdemo1-nonprod` and `rg-cmdemo1-prod`), and live service endpoints without becoming one of `cmdemo1`'s deployables.
 

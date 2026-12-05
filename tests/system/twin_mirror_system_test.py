@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Digital twin mirror system test (ADR-052).
+Digital twin mirror system test (ADR-055: every twin mirrors every stage of the system).
 
 Generates real stimuli across GitHub, Octopus and Azure, watches the real cmdemo1 platform for the activity happening
 at the same time across every application, and asserts for each event, in each of the three twin instances
 (tdd, uat, prod), that:
   (a) the raw event was caught (it is in that twin's journal),
   (b) the twin's model was updated (its read model / query API reflects it),
-  (c) change chains link work item -> PR -> build -> release -> environment deployment,
-  (d) isolation: a fact of one stage reaches only that stage's twin; stageless facts reach all three.
+  (c) change chains link work item -> PR -> build -> release -> environment deployment in every twin, and a change that
+      reached prod shows Delivered in every twin,
+  (d) every fact reaches all three twins, whatever its stage (no instance filters by where it runs).
 Per-event latency is the twin's ingestedAt minus the source's own timestamp.
 
 Stimuli it creates (all reversible, all on the twin's own repository / Octopus project / Azure resources):
@@ -17,7 +18,7 @@ Stimuli it creates (all reversible, all on the twin's own repository / Octopus p
     and the branch deleted.
   * Octopus: a configuration change on the cmdemo1-digitaltwin project (description changed and restored); a
     redeployment of the twin's current release to tdd and to uat (queued, started, Sign-off interruption in uat,
-    succeeded).
+    succeeded). prod deployments are observed (for example the rollout of the twin itself), never caused by the test.
   * Azure: a tag added and removed on the twin's own Log Analytics workspace (Event Grid ResourceWrite).
 Activity it observes (not caused by the test) in the same window, across every cmdemo1 application: every Octopus
 audit event in Spaces-355, and every GitHub workflow run, PR and issue opened in the cmdemo1-* repositories.
@@ -405,7 +406,7 @@ def stimulus_octopus_deploy(run: Run, stage: str, env_ids: dict, timeout_min: in
         seen.add(e["Id"])
         label = f"Octopus {e['Category']} ({stage})"
         run.expect(Expectation(label, "Octopus", "stimulus", parse_time(e["Occurred"]), by_key(f"octopus:{e['Id']}"), "Octopus",
-                               {stage}, ALL - {stage}, stage_of_fact=stage, key=f"octopus:{e['Id']}"))
+                               ALL, set(), stage_of_fact=stage, key=f"octopus:{e['Id']}"))
 
     final = {"Success": "succeeded", "Failed": "failed", "Canceled": "cancelled", "TimedOut": "failed"}.get(state, state.lower())
 
@@ -415,15 +416,9 @@ def stimulus_octopus_deploy(run: Run, stage: str, env_ids: dict, timeout_min: in
         hit = next((d for d in rows if d.get("deploymentId") == dep_id), None)
         got = str(hit.get("state")).lower() if hit else None
         return (got is not None and got.startswith(want[:5]), f"deployments[{stage}] {dep_id}: {got or 'absent'} (Octopus: {state})")
-
-    def absent(twin: Twin, dep_id=dep_id):
-        rows = twin.get("/api/deployments?limit=500")
-        hit = next((d for d in rows if d.get("deploymentId") == dep_id), None)
-        return (hit is None, f"{dep_id} {'absent' if hit is None else 'PRESENT as ' + str(hit.get('stageName'))} in deployments")
     run.expect(Expectation(f"Twin read model: {stage} deployment state", "Octopus", "stimulus", t0,
                            lambda ev, d=dep_id: d in (ev.get("subjectId"), ev.get("correlationId")) or ev.get("subjectId") == d,
-                           "Octopus", {stage}, ALL - {stage}, model_check=model, stage_of_fact=stage))
-    run.deploy_absence_checks = getattr(run, "deploy_absence_checks", []) + [(dep_id, stage, absent)]
+                           "Octopus", ALL, set(), model_check=model, stage_of_fact=stage))
 
 
 def stimulus_azure(run: Run) -> None:
@@ -468,8 +463,7 @@ def observe_octopus(run: Run, since: dt.datetime, until: dt.datetime, env_names:
             continue
         env_ids = [d for d in e.get("RelatedDocumentIds", []) if d.startswith("Environments-")]
         stage = env_names.get(env_ids[0]) if env_ids else None
-        expected = {stage} if stage in STAGES else ALL
-        forbidden = (ALL - {stage}) if stage in STAGES else set()
+        expected, forbidden = ALL, set()
         project = next((d for d in e.get("RelatedDocumentIds", []) if d.startswith("Projects-")), None)
         run.expect(Expectation(f"Octopus {e['Category']} ({stage or 'no stage'})", "Octopus", "observed", parse_time(e["Occurred"]),
                                by_key(f"octopus:{e['Id']}"), "Octopus", expected, forbidden, stage_of_fact=stage, key=f"octopus:{e['Id']}"))
@@ -504,8 +498,8 @@ def observe_github(run: Run, since: dt.datetime) -> None:
 
 
 def check_change_chains(run: Run, since: dt.datetime, env_names: dict) -> None:
-    """(c) Each cmdemo1 deployment in the window: its stage's twin links work item/PR -> build -> RC -> release -> that stage;
-    the other twins' chains for the same version show no deployment to that stage."""
+    """(c) Each cmdemo1 deployment in the window: every twin links work item/PR -> build -> RC -> release -> that stage, and a
+    version that succeeded in prod is Delivered in every twin (ADR-055)."""
     deps = run.octo.call("GET", "deployments?take=100").get("Items", [])
     picked = [d for d in deps if parse_time(d["Created"]) >= since - dt.timedelta(hours=6) and d["ProjectId"] != run.twin_project_id][:6]
     if not picked:
@@ -534,13 +528,14 @@ def check_change_chains(run: Run, since: dt.datetime, env_names: dict) -> None:
             linked = [k for k in ("workitem", "pullrequest", "build", "releasecandidate", "octopusrelease") if stages.get(k, {}).get("status") not in (None, "Pending", "Skipped")]
             env_stage = stages.get(stage, {})
             has_dep = env_stage.get("reference") == d["Id"]
-            if st == stage:
-                # Deployables whose pipeline publishes no build check (cmdemo1-system) link the PR straight to the release candidate.
-                ok = has_dep and "octopusrelease" in linked and ("build" in linked or "releasecandidate" in linked)
-                detail = f"{'linked ' + '>'.join(linked) + ' > ' + stage + ' ' + str(env_stage.get('status'))}"
-            else:
-                ok = not has_dep
-                detail = f"{stage} deployment {'ABSENT (isolated)' if not has_dep else 'PRESENT (leak)'}; chain shows {', '.join(k for k in STAGES if stages.get(k, {}).get('reference'))}"
+            # Deployables whose pipeline publishes no build check (cmdemo1-system) link the PR straight to the release candidate.
+            ok = has_dep and "octopusrelease" in linked and ("build" in linked or "releasecandidate" in linked)
+            detail = f"{'linked ' + '>'.join(linked) + ' > ' + stage + ' ' + str(env_stage.get('status'))}" if has_dep else \
+                f"{stage} deployment ABSENT; chain shows {', '.join(k for k in STAGES if stages.get(k, {}).get('reference')) or 'no deployment'}"
+            if stage == "prod" and d.get("State", "Success") == "Success" and stages.get("prod", {}).get("status") == "Succeeded":
+                delivered = chain.get("outcome") == "Delivered"
+                ok = ok and delivered
+                detail += f"; outcome {chain.get('outcome')}{'' if delivered else ' (expected Delivered)'}"
             run.chain_results.append({"version": version, "deployment": d["Id"], "stage": stage, "twin": st, "ok": ok, "detail": detail,
                                       "chain": chain.get("chainId")})
 
@@ -594,10 +589,6 @@ def resolve(run: Run, timeout_s: int, model_timeout_s: int) -> None:
                 x.model[st] = (False, str(ex)[:200])
         if [1 for x, st in todo if not x.model[st][0]]:
             time.sleep(30)
-    for dep_id, stage, absent in getattr(run, "deploy_absence_checks", []):
-        for st in ALL - {stage}:
-            run.chain_results.append({"version": "-", "deployment": dep_id, "stage": stage, "twin": st,
-                                      "ok": absent(run.twins[st])[0], "detail": "read-model isolation: " + absent(run.twins[st])[1]})
 
 
 # ---------------------------------------------------------------------------------------------------------------- report
@@ -636,8 +627,8 @@ def report(run: Run, out_dir: str, twins_meta: dict) -> bool:
         json.dump(summary, f, indent=2, default=str)
     lines = [f"# Twin mirror system test {run.run_id}", "",
              f"Window {iso(run.started)} to {summary['finishedAt']}. Checks: {summary['checks']}, failed: {summary['failed']}.", "",
-             "| Twin | Version | Mirrors |", "|---|---|---|"]
-    lines += [f"| {st} | {m.get('version')} | {m.get('mirrorStage')} |" for st, m in twins_meta.items()]
+             "| Twin | Version | Mirrors | Watched systems |", "|---|---|---|---|"]
+    lines += [f"| {st} | {m.get('version')} | {m.get('mirrorStage')} | {', '.join(m.get('watchedSystems') or []) or '-'} |" for st, m in twins_meta.items()]
     # Aggregate per event label / twin.
     lines += ["", "## Per event", "", "| Event | Origin | Fact stage | Twin | Expect | Count | Pass | Model updated | Latency p50 / max (s) |", "|---|---|---|---|---|---|---|---|---|"]
     groups: dict = {}
@@ -649,7 +640,7 @@ def report(run: Run, out_dir: str, twins_meta: dict) -> bool:
         models = [r["modelUpdated"] for r in rs if r["modelUpdated"] is not None]
         lines.append(f"| {ev} | {origin} | {fst} | {st} | {exp} | {len(rs)} | {len([r for r in rs if r['ok']])}/{len(rs)} | "
                      f"{(str(len([m for m in models if m])) + '/' + str(len(models))) if models else '-'} | {p50 if p50 is not None else '-'} / {lats[-1] if lats else '-'} |")
-    lines += ["", "## Change chains and read-model isolation", "", "| Deployment | Version | Fact stage | Twin | Pass | Detail |", "|---|---|---|---|---|---|"]
+    lines += ["", "## Change chains in every twin", "", "| Deployment | Version | Fact stage | Twin | Pass | Detail |", "|---|---|---|---|---|---|"]
     lines += [f"| {c['deployment']} | {c['version']} | {c['stage']} | {c['twin']} | {'yes' if c['ok'] else 'NO'} | {c['detail']} |" for c in run.chain_results]
     fails = [r for r in rows if not r["ok"]]
     if fails:
@@ -705,11 +696,12 @@ def main() -> int:
         intake = http("GET", t.url + "/api/intake/status", {}, timeout=180)[1]
         meta[st] = {"url": t.url, "version": h.get("version") if isinstance(h, dict) else None,
                     "mirrorStage": h.get("mirrorStage") if isinstance(h, dict) else None,
+                    "watchedSystems": [w.get("id") for w in h.get("watchedSystems", [])] if isinstance(h, dict) else [],
                     "intakeDepth": intake.get("depth") if isinstance(intake, dict) else None,
                     "deadLetters": intake.get("deadLetterCount") if isinstance(intake, dict) else None}
         log(f"{st} twin {meta[st]}")
-        if meta[st]["mirrorStage"] != st:
-            run.note(f"PRECONDITION: the {st} twin mirrors {meta[st]['mirrorStage']!r}, not {st!r} (ADR-052 not deployed?)")
+        if meta[st]["mirrorStage"] != "all" or "cmdemo1" not in meta[st]["watchedSystems"]:
+            run.note(f"PRECONDITION: the {st} twin mirrors {meta[st]['mirrorStage']!r} of {meta[st]['watchedSystems']}, not all stages of cmdemo1 (ADR-055 not deployed?)")
 
     env_names = {e["Id"]: e["Name"] for e in octo.call("GET", "environments/all")}
     env_ids = {v: k for k, v in env_names.items()}

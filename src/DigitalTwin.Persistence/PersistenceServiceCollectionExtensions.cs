@@ -34,10 +34,19 @@ public static partial class PersistenceServiceCollectionExtensions
                 dbOpts.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null).CommandTimeout(300));
             }
         });
-        services.AddSingleton<ITwinStore, EfTwinStore>();
+        // ADR-055: the primary watched system's partition is the dbo tables; every other system has its own partition.
+        services.AddSingleton<EfTwinStore>(sp => new EfTwinStore(sp.GetRequiredService<IDbContextFactory<TwinDbContext>>(), WatchedSystemIds(sp)[0]));
+        services.AddSingleton<ITwinStore>(sp => sp.GetRequiredService<EfTwinStore>());
+        services.AddSingleton(sp => new SystemPartitionStores(sp.GetRequiredService<ITwinStore>(), WatchedSystemIds(sp), connectionString));
+        services.AddSingleton<ISystemStores>(sp => sp.GetRequiredService<SystemPartitionStores>());
         services.AddSingleton<IRebuildTarget, ShadowRebuildTarget>();
         return services;
     }
+
+    /// <summary>The watched systems in configuration order; a host without a registry watches the default system only.</summary>
+    private static List<string> WatchedSystemIds(IServiceProvider sp)
+        => sp.GetService<DigitalTwin.Core.Systems.SystemRegistry>()?.Systems.Select(s => s.SystemSlug).ToList()
+            ?? [sp.GetService<DigitalTwin.Core.Hierarchy.PlatformDefinition>()?.SystemSlug ?? DigitalTwin.Core.Hierarchy.PlatformDefinition.Default.SystemSlug];
 
     public static string ResolveConnectionString(IConfiguration configuration)
         => new[]
@@ -68,6 +77,8 @@ public static partial class PersistenceServiceCollectionExtensions
                 await db.Database.EnsureCreatedAsync(ct);
                 if (db.Database.IsSqlServer())
                 {
+                    // ADR-055: journal rows carry their system. Nullable, so adding it is metadata-only on the large journal.
+                    await db.Database.ExecuteSqlRawAsync(JournalSystemIdDdl, ct);
                     // Tables added after the first deploy: EnsureCreated never alters an existing database.
                     await db.Database.ExecuteSqlRawAsync(ProjectionVersionsDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(StateAsOfIndexDdl, ct);
@@ -78,6 +89,8 @@ public static partial class PersistenceServiceCollectionExtensions
                     // A rebuild interrupted by a restart left its shadow behind; live tables were never touched.
                     await services.GetRequiredService<IRebuildTarget>().DiscardAsync(ct);
                 }
+                // ADR-055: the partitions of the other watched systems (none when the twin watches one system).
+                await services.GetRequiredService<SystemPartitionStores>().InitializeAsync(ct);
                 return;
             }
             catch (Exception ex) when (attempt < 6)
@@ -130,6 +143,11 @@ public static partial class PersistenceServiceCollectionExtensions
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not turn on asynchronous statistics updates; queries keep waiting on stale statistics")]
     private static partial void LogAsyncStatisticsFailed(ILogger logger, Exception ex);
+
+    private const string JournalSystemIdDdl = """
+        IF COL_LENGTH('dbo.ObservedEvents', 'SystemId') IS NULL
+        ALTER TABLE dbo.ObservedEvents ADD [SystemId] nvarchar(64) NULL;
+        """;
 
     private const string ProjectionVersionsDdl = """
         IF OBJECT_ID('dbo.TwinProjectionVersions') IS NULL

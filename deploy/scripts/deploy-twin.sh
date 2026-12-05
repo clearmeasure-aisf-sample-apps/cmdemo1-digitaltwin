@@ -211,11 +211,11 @@ if [ "$READY_OK" != "true" ]; then
 fi
 echo "Revision ${LATEST} is ready and serving ${VERSION}"
 
-# ADR-052: a mirroring tdd or uat twin takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
-# an Event Grid subscription on the nonprod group), registered with its own webhook secret. The Octopus "Register hooks"
+# ADR-055: a mirroring tdd or uat twin takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
+# an Event Grid subscription on every resource group of the system), registered with its own webhook secret. The Octopus "Register hooks"
 # step does this for prod; tdd and uat do it here, so the Octopus process needs no change. Idempotent.
 if [ "$TWIN_ENVIRONMENT" != "prod" ] && [ "${TWIN_MIRROR_ENVIRONMENT:-true}" != "false" ]; then
-  echo "== Registering ${TWIN_ENVIRONMENT} twin hooks (mirrors ${TWIN_ENVIRONMENT})"
+  echo "== Registering ${TWIN_ENVIRONMENT} twin hooks (mirrors all stages)"
   TWIN_URL="$TWIN_URL" TWIN_ENVIRONMENT="$TWIN_ENVIRONMENT" ENABLE_EVENT_GRID_DEPLOY="${ENABLE_EVENT_GRID_DEPLOY:-true}" \
     bash "$ROOT/scripts/register-hooks.sh"
 fi

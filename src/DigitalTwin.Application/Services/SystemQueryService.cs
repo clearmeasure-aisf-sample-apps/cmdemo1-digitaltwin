@@ -69,10 +69,18 @@ public sealed record UnrecognizedEventsDto(DateTimeOffset Since, int Count, IRea
 
 /// <summary>
 /// Answers questions per system and across the platform by routing journal events through the <see cref="SystemRouter"/>.
-/// Routing happens on read, so the journal is scanned with a bounded over-fetch and then filtered.
+/// Routing happens on read, so the journal is scanned with a bounded over-fetch and then filtered. ADR-055: the scan covers every
+/// watched system's partition, and each system's deliveries and drift come from its own partition.
 /// </summary>
-public sealed class SystemQueryService(ITwinStore store, SystemRouter router, TimeProvider clock)
+public sealed class SystemQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, ISystemStores? partitions = null)
 {
+    private IEnumerable<ITwinStore> Partitions => partitions is null ? [store] : partitions.SystemIds.Select(partitions.Partition);
+
+    private ITwinStore? PartitionOf(PlatformDefinition system)
+        => partitions is not null && partitions.SystemIds.Contains(system.SystemSlug, StringComparer.OrdinalIgnoreCase)
+            ? partitions.Partition(system.SystemSlug)
+            : ReferenceEquals(system, router.Registry.Primary) ? store : null;
+
     public const int MaxLimit = 500;
     public const int DashboardEventLimit = 25;
     private const int MaxScan = 5000;
@@ -83,9 +91,15 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
     {
         var now = clock.GetUtcNow();
         var recent = await RouteAsync(now.AddHours(-24), null, null, MaxScan, ct);
-        var deliveries = await store.GetDeliveriesAsync(300, ct);
-        var activeDrift = (await store.GetDriftFindingsAsync(includeResolved: false, ct)).Count;
         var registry = router.Registry;
+        var deliveriesBySystem = new Dictionary<string, IReadOnlyList<Core.ReleaseAndDelivery.DeliveryExecutionSnapshot>>(StringComparer.OrdinalIgnoreCase);
+        var driftBySystem = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var system in registry.Systems)
+        {
+            var partition = PartitionOf(system);
+            deliveriesBySystem[system.SystemSlug] = partition is null ? [] : await partition.GetDeliveriesAsync(300, ct);
+            driftBySystem[system.SystemSlug] = partition is null ? null : (await partition.GetDriftFindingsAsync(includeResolved: false, ct)).Count;
+        }
 
         var systems = registry.Systems.Select(system => new SystemSummaryDto(
             system.SystemSlug,
@@ -100,9 +114,8 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             system.Azure.ResourceGroups,
             system.DeliveryStageNames,
             system.ProductionStage,
-            ProductionVersions(system, deliveries),
-            // Drift findings come from the primary system's connectors only until each connector instance observes its own system (#78).
-            ReferenceEquals(system, registry.Primary) ? activeDrift : null,
+            ProductionVersions(system, deliveriesBySystem[system.SystemSlug]),
+            driftBySystem[system.SystemSlug],
             recent.Count(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase))))
             .ToList();
 
@@ -203,8 +216,12 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
 
     private async Task<List<(ObservedEvent Event, FactRoute Route)>> RouteAsync(DateTimeOffset since, string? stage, EventSourceKind? source, int scan, CancellationToken ct)
     {
-        var events = await store.QueryEventsAsync(since, null, source, null, stage, null, scan, ct);
-        return events.OrderByDescending(e => e.OccurredAt).Select(e => (e, router.Route(e))).ToList();
+        var events = new List<ObservedEvent>();
+        foreach (var partition in Partitions)
+        {
+            events.AddRange(await partition.QueryEventsAsync(since, null, source, null, stage, null, scan, ct));
+        }
+        return events.OrderByDescending(e => e.OccurredAt).Take(scan).Select(e => (e, router.Route(e))).ToList();
     }
 
     private static Dictionary<string, string> ProductionVersions(PlatformDefinition system, IReadOnlyList<Core.ReleaseAndDelivery.DeliveryExecutionSnapshot> deliveries)

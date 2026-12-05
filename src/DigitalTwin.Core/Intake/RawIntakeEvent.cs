@@ -83,7 +83,8 @@ public sealed record RawIntakeEvent
         IReadOnlyList<ObservedEvent> events,
         EventSourceKind source,
         IngestionChannel channel,
-        DateTimeOffset receivedAt)
+        DateTimeOffset receivedAt,
+        string? systemId = null)
         => new()
         {
             Id = Guid.CreateVersion7(receivedAt),
@@ -91,6 +92,10 @@ public sealed record RawIntakeEvent
             Kind = IntakeKind.ObservedBatch,
             Channel = channel,
             ReceivedAt = receivedAt,
+            // ADR-055: a poller bound to one watched system names it, so its facts and state land in that system's partition.
+            Headers = systemId is null
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [IntakeSystemResolver.SystemHeader] = systemId },
             Body = JsonSerializer.Serialize(events, IntakeJson.Options)
         };
 

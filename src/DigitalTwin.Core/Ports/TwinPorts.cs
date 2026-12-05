@@ -229,3 +229,47 @@ public interface IPipelineShapeSource
 
     Task<Pipelines.PipelineShapeFragment> DiscoverAsync(Hierarchy.PlatformDefinition system, CancellationToken ct);
 }
+
+/// <summary>
+/// ADR-055: one twin mirrors several systems, and each system's journal and read models live in their own partition, so no
+/// query, projection or rebuild can mix two systems' facts. The primary system's partition is the store every single-system
+/// service already takes (the dbo tables); every other configured system has its own.
+/// </summary>
+public interface ISystemStores
+{
+    /// <summary>The first configured system: its partition is the plain <see cref="ITwinStore"/>.</summary>
+    string PrimarySystemId { get; }
+
+    /// <summary>Every watched system, in configuration order.</summary>
+    IReadOnlyList<string> SystemIds { get; }
+
+    /// <summary>The partition of <paramref name="systemId"/>; throws for a system that is not watched.</summary>
+    ITwinStore Partition(string systemId);
+}
+
+/// <summary>A fixed set of partitions (tests, and hosts without SQL persistence).</summary>
+public sealed class FixedSystemStores : ISystemStores
+{
+    private readonly Dictionary<string, ITwinStore> _stores;
+
+    public FixedSystemStores(IReadOnlyList<(string SystemId, ITwinStore Store)> partitions)
+    {
+        ArgumentNullException.ThrowIfNull(partitions);
+        if (partitions.Count == 0)
+        {
+            throw new ArgumentException("At least one system partition is required.", nameof(partitions));
+        }
+        _stores = partitions.ToDictionary(p => p.SystemId, p => p.Store, StringComparer.OrdinalIgnoreCase);
+        SystemIds = partitions.Select(p => p.SystemId).ToList();
+        PrimarySystemId = SystemIds[0];
+    }
+
+    public string PrimarySystemId { get; }
+
+    public IReadOnlyList<string> SystemIds { get; }
+
+    public ITwinStore Partition(string systemId)
+        => _stores.TryGetValue(systemId, out var store)
+            ? store
+            : throw new KeyNotFoundException($"System '{systemId}' is not watched by this twin.");
+}

@@ -37,6 +37,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddHostedService<AlertHostedService>();
         services.AddHostedService<StorageReadoutHostedService>();
         services.AddSingleton<TwinQueryService>();
+        services.AddSingleton<SystemViews>();
         services.AddSingleton<SystemQueryService>();
         services.AddSingleton<DomainEventQueryService>();
 
