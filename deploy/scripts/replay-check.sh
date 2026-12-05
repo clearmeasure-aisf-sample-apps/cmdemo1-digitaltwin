@@ -3,7 +3,7 @@
 #   1. Durable intake: signed test webhooks are captured and processed into the event journal, with no dead letters.
 #   2. Replay: rebuild all twin state from raw events twice. Pass 1 must swap with identical read models and no failed
 #      raw events; pass 2 must be identical in every fingerprint, journal included.
-# tdd and uat have their own small database (no polling), so the rebuild is quick and never touches prod.
+# tdd and uat have their own small database (mirroring only their own stage, ADR-052), so the rebuild is quick and never touches prod.
 # Needs TWIN_URL, TWIN_API_KEY and WEBHOOK_SECRET (that environment's own values). Secrets are never echoed.
 set -euo pipefail
 exec 3>&1  # the step log, for reports printed inside captured functions
@@ -30,9 +30,10 @@ for i in $(seq 1 150); do
   if [ "$i" -eq 150 ]; then echo "Only ${FOUND}/${#DELIVERIES[@]} test webhooks were processed within 5 minutes" >&2; exit 1; fi
   sleep 2
 done
+# A mirroring instance (ADR-052) keeps capturing live events, so wait for a moment where everything captured is processed.
 for i in $(seq 1 60); do
   INTAKE=$(get -H "$K" "${TWIN_URL}/api/intake")
-  if echo "$INTAKE" | jq -e '.depth == 0' >/dev/null; then break; fi
+  if echo "$INTAKE" | jq -e '.depth == 0 and .capturedTotal == .processedTotal' >/dev/null; then break; fi
   sleep 5
 done
 echo "$INTAKE" | jq -c '{transport, depth, deadLetterCount, capturedTotal, processedTotal}'

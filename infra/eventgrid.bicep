@@ -7,6 +7,9 @@ param webhookEndpointUrl string
 @description('Short name of the observed system (resource tag).')
 param systemSlug string = 'cmdemo1'
 
+@description('Event subscription name: twin-observer for the prod twin, twin-observer-<env> for the tdd and uat twins (ADR-052).')
+param subscriptionName string = 'twin-observer'
+
 var rgName = resourceGroup().name
 var topicName = 'eg-twin-${rgName}'
 
@@ -25,7 +28,7 @@ resource systemTopic 'Microsoft.EventGrid/systemTopics@2022-06-15' = {
 
 resource subscription 'Microsoft.EventGrid/systemTopics/eventSubscriptions@2022-06-15' = {
   parent: systemTopic
-  name: 'twin-observer'
+  name: subscriptionName
   properties: {
     destination: {
       endpointType: 'WebHook'

@@ -586,3 +586,17 @@ Following the domain research in the prompt's prior-art references:
   - One sign-off answer satisfies every sign-off gate step of the process in that environment; a process with two gates in one environment is not told apart.
   - Drift `UnexplainedChange` writes and a public dashboard ticker stay parked.
 - **Trade-offs**: a shape change changes how past runs read, as rule changes do (ADR-040). Every domain event id changes with the version bump.
+
+
+## ADR-052: Each Twin Instance Mirrors Its Own Environment
+- **Context**: Jeffrey Palermo, Dec 4 2026: "the digital twin environment should mirror the same system environment. So the prod instance should mirror prod, the UAT instance should mirror UAT, and the TDD instance should mirror TDD." Until now the prod twin (`ca-cmdemo1-twin`) mirrored every stage, and the tdd and uat twins (#77) only proved a release: no polling, no live webhooks, about 40 events each.
+- **Decision**:
+  - **`Twin:MirrorStage`** (`tdd`, `uat` or `prod`; Bicep `mirrorEnvironment`, default true, sets it to the instance's environment) selects an `EnvironmentScope`. Empty keeps the platform-wide view (local runs, tests, another platform).
+  - **What an instance keeps**: facts and state of its own stage; facts with no stage (work items, PRs, pushes, builds, check runs, release candidates, Octopus releases and configuration changes), because they feed every stage; the twin's own resources; and shared Azure infrastructure in the resource group that hosts its stage (`rg-cmdemo1-nonprod` for tdd and uat, `rg-cmdemo1-prod` for prod). Pool slots belong to the tdd mirror. It drops deployments, interruptions, workloads, resources, probes, environment cards and drift of the other delivery stages.
+  - **Where**: poller items are filtered before hashing and capture (`StateObservationPublisher`, `ObservedEventIntake`), so out-of-scope state is never stored; every normalized event is scoped again in `IntakeEventApplier` (live and rebuild), which covers webhooks and raw events captured before the scope existed. The raw intake table keeps every webhook as received, so a rebuild with a different scope is possible.
+  - **Live hooks per instance**: tdd and uat poll (GitHub every 30 and 15 minutes, to share the token's quota with prod), keep one replica, archive to their own container (`raw-intake-archive-<env>`), and `deploy-twin.sh` registers their own GitHub repository hooks, Octopus subscription (`cmdemo1-digitaltwin-<env>`) and Event Grid subscription (`twin-observer-<env>`, nonprod group) with their own webhook secret. Hook registration matches a repository hook by the instance's host name, so one instance never takes over another's hook. prod is unchanged apart from the scope.
+  - `/health` shows `mirrorStage`.
+- **Trade-offs**:
+  - Change chains and DORA in each instance only see their own stage's deployments: the prod twin's chains go work item, PR, build, release, prod. The cross-stage view is the three instances side by side.
+  - Octopus webhook messages without an environment id get their stage from the message text (as before); a message naming no stage is kept everywhere.
+  - Existing rows in the prod twin from tdd and uat leave only with a forced rebuild (`POST /api/admin/rebuild?force=true`), because the scoped shadow is intentionally not identical to the old live state.

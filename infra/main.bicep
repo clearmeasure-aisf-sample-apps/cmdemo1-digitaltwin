@@ -112,6 +112,9 @@ param sqlMaxSizeBytes int = 2147483648
 ])
 param environmentName string = 'prod'
 
+@description('ADR-052: this instance mirrors its own environment (the tdd twin mirrors tdd, uat mirrors uat, prod mirrors prod): it polls, takes live webhooks and keeps only its stage\'s facts. false: the platform-wide view in prod, release-proving only in tdd and uat.')
+param mirrorEnvironment bool = true
+
 var compactSlug = replace(toLower(systemSlug), '-', '')
 @description('Suffix of the globally named resources (Key Vault, SQL server, storage). Empty: derived from the resource group. deploy-twin.sh passes the existing one, so the names stay the same after an in-place move to another resource group (#74).')
 @minLength(0)
@@ -129,6 +132,10 @@ var tags = {
 var isProd = environmentName == 'prod'
 var envSuffix = isProd ? '' : '-${environmentName}'
 var deployArchiveHere = deployArchive && isProd
+// A mirroring tdd or uat twin polls and takes webhooks, so its raw events need the archive too: its own container in the
+// prod twin's storage account (which this deploy only reads).
+var archiveForEnvironment = deployArchive && !isProd && mirrorEnvironment
+var archiveHere = deployArchiveHere || archiveForEnvironment
 var logName = 'log-${systemSlug}-twin'
 var caeName = 'cae-${systemSlug}-twin'
 var appName = 'ca-${systemSlug}-twin${envSuffix}'
@@ -243,7 +250,7 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = {
 }
 
 var archiveAccountName = take('st${compactSlug}twin${suffix}', 24)
-var archiveContainerName = 'raw-intake-archive'
+var archiveContainerName = 'raw-intake-archive${envSuffix}'
 
 resource archiveAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = if (deployArchiveHere) {
   name: archiveAccountName
@@ -274,14 +281,33 @@ resource archiveContainer 'Microsoft.Storage/storageAccounts/blobServices/contai
   }
 }
 
+resource archiveAccountExisting 'Microsoft.Storage/storageAccounts@2023-05-01' existing = if (archiveForEnvironment) {
+  name: archiveAccountName
+}
+
+resource archiveBlobServiceExisting 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' existing = if (archiveForEnvironment) {
+  parent: archiveAccountExisting
+  name: 'default'
+}
+
+resource archiveContainerEnvironment 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (archiveForEnvironment) {
+  parent: archiveBlobServiceExisting
+  name: archiveContainerName
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
 // Shared key via listKeys (Contributor-compatible: no role assignment needed); passed only as a Container App secret.
 var archiveConnectionString = deployArchiveHere
   ? 'DefaultEndpointsProtocol=https;AccountName=${archiveAccountName};AccountKey=${archiveAccount!.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
+  : archiveForEnvironment
+  ? 'DefaultEndpointsProtocol=https;AccountName=${archiveAccountName};AccountKey=${archiveAccountExisting!.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
   : ''
 
-var archiveSecrets = deployArchiveHere ? [{ name: 'archive-connection', value: archiveConnectionString }] : []
+var archiveSecrets = archiveHere ? [{ name: 'archive-connection', value: archiveConnectionString }] : []
 
-var archiveEnv = deployArchiveHere
+var archiveEnv = archiveHere
   ? [
       { name: 'Twin__Archive__Provider', value: 'AzureBlob' }
       { name: 'Twin__Archive__Container', value: archiveContainerName }
@@ -343,11 +369,18 @@ var intakeEnv = serviceBusUsesKey
       { name: 'Twin__Messaging__Transport', value: 'SqlServer' }
     ]
 
-// tdd and uat only prove a release: no polling, no follow-up refreshes, no live webhooks (the hooks step runs in prod).
-var environmentEnv = isProd ? [] : [
-  { name: 'Twin__EnableBackgroundWorkers', value: 'false' }
+// ADR-052: each instance mirrors its own stage (Twin__MirrorStage). Without mirroring, tdd and uat only prove a release:
+// no polling, no follow-up refreshes, no live webhooks. Mirroring tdd and uat poll GitHub less often than prod, because
+// the three instances share one GitHub token and its hourly quota (webhooks carry the news; polls are the backstop).
+var mirrorEnv = mirrorEnvironment ? [{ name: 'Twin__MirrorStage', value: environmentName }] : []
+var environmentEnv = concat(mirrorEnv, isProd ? [] : concat([
   { name: 'Twin__EnvironmentName', value: environmentName }
-]
+], mirrorEnvironment ? [
+  { name: 'Twin__GitHubPollSeconds', value: '1800' }
+  { name: 'Twin__GitHubBoardPollSeconds', value: '900' }
+] : [
+  { name: 'Twin__EnableBackgroundWorkers', value: 'false' }
+]))
 
 var twinPublicUrl = 'https://${appName}.${managedEnvironment.properties.defaultDomain}'
 
@@ -359,6 +392,7 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
     sqlDatabase
     allowAzureServices
     archiveContainer
+    archiveContainerEnvironment
   ]
   identity: intakeOnServiceBus && serviceBusAuth == 'ManagedIdentity'
     ? {
@@ -450,9 +484,9 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
           ]
         }
       ]
-      // tdd and uat scale to zero between releases: they cost only while a release is being proven.
+      // A mirroring instance polls, so it keeps one replica; release-proving tdd and uat scale to zero between releases.
       scale: {
-        minReplicas: isProd ? 1 : 0
+        minReplicas: isProd || mirrorEnvironment ? 1 : 0
         maxReplicas: 1
       }
     }
@@ -466,5 +500,5 @@ output managedEnvironmentName string = managedEnvironment.name
 output keyVaultName string = keyVault.name
 output sqlServerName string = sqlServer.name
 output sqlDatabaseName string = sqlDatabase.name
-output archiveAccountName string = deployArchiveHere ? archiveAccountName : ''
+output archiveAccountName string = archiveHere ? archiveAccountName : ''
 output intakeTransport string = intakeOnServiceBus ? 'AzureServiceBus' : 'SqlServer'

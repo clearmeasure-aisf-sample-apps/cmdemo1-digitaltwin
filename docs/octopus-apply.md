@@ -24,13 +24,14 @@ Created and owned by the twin (`deploy/octopus/terraform`):
 | | tdd | uat | prod |
 | --- | --- | --- | --- |
 | Container App | `ca-cmdemo1-twin-tdd` | `ca-cmdemo1-twin-uat` | `ca-cmdemo1-twin` |
-| Size | 0.5 vCPU / 1 GiB, 0–1 replicas | 0.5 vCPU / 1 GiB, 0–1 replicas | 1 vCPU / 2 GiB, 1 replica |
+| Size | 0.5 vCPU / 1 GiB, 1 replica | 0.5 vCPU / 1 GiB, 1 replica | 1 vCPU / 2 GiB, 1 replica |
 | Database (shared server `sql-cmdemo1-twin-*`) | `sqldb-cmdemo1-twin-tdd`, Basic | `sqldb-cmdemo1-twin-uat`, Basic | `sqldb-cmdemo1-twin`, Basic |
 | Intake queue (shared namespace `sb-cmdemo1-twin`) | `twin-intake-tdd` | `twin-intake-uat` | `twin-intake` |
 | Key Vault secrets (shared vault) | `twin-api-key-tdd`, `webhook-secret-tdd` | `twin-api-key-uat`, `webhook-secret-uat` | the `Twin.ApiKey` and `Twin.WebhookSecret` project variables |
-| Polling, live webhooks, raw archive | off | off | on |
+| Mirrors (ADR-052) | tdd only | uat only | prod only |
+| Polling, live webhooks, raw archive | on (own hooks, `raw-intake-archive-tdd`) | on (own hooks, `raw-intake-archive-uat`) | on |
 
-All three are in `rg-cmdemo1-nonprod` (the move to `rg-cmdemo1-twin`, #74, is not done). The tdd and uat secrets are generated once by `deploy/scripts/twin-env-secrets.sh` on first deploy and are never printed. tdd and uat scale to zero between releases.
+All three are in `rg-cmdemo1-nonprod` (the move to `rg-cmdemo1-twin`, #74, is not done). The tdd and uat secrets are generated once by `deploy/scripts/twin-env-secrets.sh` on first deploy and are never printed. With `mirrorEnvironment=false` (`TWIN_MIRROR_ENVIRONMENT=false`), tdd and uat go back to proving releases only: no polling or webhooks, scale to zero.
 
 Replay checks (`replay-check.sh`), required in tdd and uat before a release is promoted:
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.

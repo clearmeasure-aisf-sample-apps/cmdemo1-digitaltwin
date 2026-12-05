@@ -23,7 +23,9 @@ public static class TwinApiEndpoints
     {
         var platform = app.Services.GetRequiredService<PlatformDefinition>();
         // Health checks for Container Apps & probes
-        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion }));
+        var scope = app.Services.GetRequiredService<DigitalTwin.Core.Systems.EnvironmentScope>();
+        // mirrorStage: the deployment stage this instance mirrors (ADR-052); "platform" when unscoped.
+        app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = platform.TwinServiceName, version = BuildVersion, mirrorStage = scope.Stage ?? "platform" }));
         app.MapGet("/_healthcheck", () => Results.Text("Healthy\n"));
 
         // Public dashboard hydration + SignalR/SSE stream + public summary/graph
