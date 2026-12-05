@@ -64,7 +64,8 @@ for ENV in $ENVIRONMENTS; do
     sleep 10
   done
   if [ -z "$TASK_ID" ]; then echo "No ${ENV} deployment was started for ${VERSION} within 10 minutes" >&2; exit 1; fi
-  for i in $(seq 1 240); do
+  # Up to 2 hours per environment (15 s polls): tdd verify now runs a forced rebuild plus two replay rebuilds (~65 min, ADR-055).
+  for i in $(seq 1 ${DEPLOY_WAIT_POLLS:-480}); do
     TASK=$(api "${B}/api/tasks/${TASK_ID}")
     STATE=$(echo "$TASK" | jq -r .State)
     case "$STATE" in Success|Failed|TimedOut|Canceled) break ;; esac
