@@ -206,7 +206,7 @@ public sealed class StepCoverageTests
     }
 
     [Fact]
-    public void TheTranslatorVersionIsBumped() => Assert.Equal("1.5.0", TranslationRules.Version);
+    public void TheTranslatorVersionIsBumped() => Assert.Equal("1.6.0", TranslationRules.Version);
 
     [Theory]
     [InlineData("Acceptance Tests [shard 3/6]", "Acceptance Tests")]

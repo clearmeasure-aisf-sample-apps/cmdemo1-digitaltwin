@@ -316,6 +316,7 @@ Typed as `twin.octopus.{area}.{verb}` with the category as the domain event. Ins
 | OctopusTaskDetails | `task details poll` | `twin.octopus.step.finished` | DeploymentStepFinished | Release & Delivery |
 | Twin | `drift evaluation` | `twin.drift.detected` | DriftDetected | Reliability & Drift |
 | Twin | `poller observation` | `twin.state.observed` | StateObserved | Observation |
+| Twin | `pipeline shape discovery` | `twin.pipeline.shape.changed` | PipelineShapeChanged | Reliability & Drift |
 
 ### Coverage and what is dropped
 

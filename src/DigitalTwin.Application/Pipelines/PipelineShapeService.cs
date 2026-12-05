@@ -34,15 +34,16 @@ public sealed record PipelineShapeSummary(string SystemId, string? Fingerprint, 
 
 /// <summary>
 /// Discovers each system's pipeline shape from its sources, caches it, keeps the last shape changes and compares it with the
-/// approved baseline (#80). In memory only: nothing is written to the journal while the database is at its size cap. Queries
-/// never call vendors.
+/// approved baseline (#80). Each real change is also journaled through <see cref="IPipelineShapeChangeSink"/> (one small row
+/// per change, so the database size stays flat). Queries never call vendors.
 /// </summary>
 public sealed partial class PipelineShapeService(
     IEnumerable<IPipelineShapeSource> sources,
     SystemRegistry registry,
     PipelineBaselineCatalog baselines,
     TimeProvider clock,
-    ILogger<PipelineShapeService> logger) : IDisposable
+    ILogger<PipelineShapeService> logger,
+    IPipelineShapeChangeSink? changes = null) : IDisposable
 {
     public const int HistoryLimit = 20;
     public const string ConfiguredBaseline = "configured";
@@ -55,6 +56,9 @@ public sealed partial class PipelineShapeService(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Pipeline shape of {SystemId} changed: {Before} -> {After} ({Count} differences)")]
     private partial void LogShapeChanged(string systemId, string before, string after, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Pipeline shape change of {SystemId} was not journaled")]
+    private partial void LogShapeChangeNotJournaled(Exception ex, string systemId);
 
     public DateTimeOffset? LastDiscoveryAt { get; private set; }
 
@@ -119,6 +123,7 @@ public sealed partial class PipelineShapeService(
         }
         var shape = PipelineShape.Create(system.SystemSlug, now, builds, projects, environments);
         var notes = fragments.SelectMany(f => f.Notes.Select(n => $"{f.Source}: {n}")).ToList();
+        PipelineShapeChange? changed = null;
 
         lock (_read)
         {
@@ -126,7 +131,8 @@ public sealed partial class PipelineShapeService(
             if (previous is not null && previous.Fingerprint != shape.Fingerprint)
             {
                 var diff = PipelineShapeComparer.Compare(previous, shape);
-                next.History.Insert(0, new PipelineShapeChange(now, previous.Fingerprint, shape.Fingerprint, diff));
+                changed = new PipelineShapeChange(now, previous.Fingerprint, shape.Fingerprint, diff);
+                next.History.Insert(0, changed);
                 if (next.History.Count > HistoryLimit)
                 {
                     next.History.RemoveRange(HistoryLimit, next.History.Count - HistoryLimit);
@@ -141,6 +147,24 @@ public sealed partial class PipelineShapeService(
             next.Notes = notes;
             next.LastAttemptAt = now;
             _state[system.SystemSlug] = next;
+        }
+        await JournalAsync(system.SystemSlug, changed, ct);
+    }
+
+    private async Task JournalAsync(string systemId, PipelineShapeChange? change, CancellationToken ct)
+    {
+        if (change is null || changes is null)
+        {
+            return;
+        }
+        try
+        {
+            await changes.PublishAsync(systemId, change, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // The in-memory history still has it; the next real change is journaled as usual.
+            LogShapeChangeNotJournaled(ex, systemId);
         }
     }
 
