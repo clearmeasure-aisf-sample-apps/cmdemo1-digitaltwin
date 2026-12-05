@@ -104,6 +104,7 @@ public sealed record CausalExplanationDto(
     IReadOnlyList<ObservedEvent> TimelineEvents)
 {
     /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 
@@ -119,6 +120,7 @@ public sealed record PointInTimeStateDto(
     IReadOnlyList<string> ActiveDrift)
 {
     /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 
@@ -143,6 +145,7 @@ public sealed record ChangeChainsDto(
     IReadOnlyList<ObservedEvent> TimelineEvents)
 {
     /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 
@@ -163,6 +166,7 @@ public sealed record EnvironmentComparisonDto(
     IReadOnlyList<ValueChangeDto> BoardColumns)
 {
     /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 
