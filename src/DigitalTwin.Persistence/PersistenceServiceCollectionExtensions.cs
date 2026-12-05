@@ -79,12 +79,16 @@ public static partial class PersistenceServiceCollectionExtensions
                 {
                     // ADR-055: journal rows carry their system. Nullable, so adding it is metadata-only on the large journal.
                     await db.Database.ExecuteSqlRawAsync(JournalSystemIdDdl, ct);
+                    await db.Database.ExecuteSqlRawAsync(TwinDbContext.LegacyJournalIndexDdl("dbo"), ct);
                     // Tables added after the first deploy: EnsureCreated never alters an existing database.
                     await db.Database.ExecuteSqlRawAsync(ProjectionVersionsDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(StateAsOfIndexDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(ChainIndexDdl, ct);
                     await db.Database.ExecuteSqlRawAsync(TwinDbContext.RecentJournalIndexDdl("dbo"), ct);
                     await db.Database.ExecuteSqlRawAsync(TypeTimeIndexDdl, ct);
+                    // ADR-055: the replay check's journal fingerprint reads only this index (Basic tier budget). Building it
+                    // reads the whole journal once, which can take minutes on 5 DTU: online and off the startup path.
+                    _ = Task.Run(() => CreateFingerprintIndexAsync(dbFactory, logger), CancellationToken.None);
                     await EnableAsyncStatisticsAsync(db, logger, ct);
                     // A rebuild interrupted by a restart left its shadow behind; live tables were never touched.
                     await services.GetRequiredService<IRebuildTarget>().DiscardAsync(ct);
@@ -134,6 +138,23 @@ public static partial class PersistenceServiceCollectionExtensions
             db.Database.SetCommandTimeout(null);
         }
     }
+
+    private static async Task CreateFingerprintIndexAsync(IDbContextFactory<TwinDbContext> dbFactory, ILogger logger)
+    {
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None);
+            db.Database.SetCommandTimeout(TimeSpan.FromMinutes(30));
+            await db.Database.ExecuteSqlRawAsync(TwinDbContext.FingerprintIndexDdl("dbo"), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LogFingerprintIndexFailed(logger, ex);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Journal fingerprint index not created; the replay check's fingerprint reads the journal instead")]
+    private static partial void LogFingerprintIndexFailed(ILogger logger, Exception ex);
 
     private const string AsyncStatisticsQuery = "SELECT is_auto_update_stats_async_on AS [Value] FROM sys.databases WHERE database_id = DB_ID()";
 

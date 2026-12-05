@@ -47,11 +47,14 @@ echo "== Replay check 2: rebuild from raw events twice"
 rebuild() {
   local previous="$1" status=""
   get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false${FORCE_QUERY:-}" >/dev/null
-  for i in $(seq 1 180); do
+  # Since ADR-055 every instance holds every stage, so a full rebuild takes about 20-25 minutes on the Basic tier: wait by
+  # the clock, not by a poll count (REPLAY_REBUILD_MINUTES, default 45).
+  local deadline=$(( $(date +%s) + ${REPLAY_REBUILD_MINUTES:-45} * 60 ))
+  while :; do
     status=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/status")
     if echo "$status" | jq -e --arg p "$previous" '.running == false and ((.lastReport != null and .lastReport.startedAt != $p) or .lastError != null)' >/dev/null; then break; fi
-    if [ "$i" -eq 180 ]; then echo "Rebuild did not finish within 15 minutes" >&2; exit 1; fi
-    sleep 5
+    if [ "$(date +%s)" -ge "$deadline" ]; then echo "Rebuild did not finish within ${REPLAY_REBUILD_MINUTES:-45} minutes" >&2; exit 1; fi
+    sleep 10
   done
   # The function's stdout is captured, so the report goes to the step log through fd 3, not stderr (stderr marks the step with a warning).
   echo "$status" | jq -c '{lastError, report: (.lastReport | {swapped, identical, readModelsIdentical, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences})}' >&3
@@ -80,7 +83,8 @@ pass() {
 # ADR-055: journal rows that name no system were written under the old semantics (ADR-052 dropped other stages' facts), so
 # live state cannot equal a rebuild once. While any are left, pass 1 is a forced rebuild that must swap with no failed raw
 # events; pass 2 must then be identical in every fingerprint, as always, so a real replay defect still fails the release.
-LEGACY=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" | jq -r '.legacyJournalRows // 0')
+# An unreadable count keeps the strict check (it can only make a release fail on the drift, never pass a defect).
+LEGACY=$( (get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" || echo '{}') | jq -r '.legacyJournalRows // 0')
 if [ "$LEGACY" -gt 0 ]; then
   echo "${LEGACY} journal rows predate ADR-055 (no system): pass 1 is a forced semantic rebuild"
   FORCE_QUERY="&force=true"

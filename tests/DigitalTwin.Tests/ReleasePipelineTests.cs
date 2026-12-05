@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Projections;
+using DigitalTwin.Persistence;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -85,6 +86,32 @@ public sealed partial class ReleasePipelineTests
         Assert.Contains("/api/admin/rebuild/semantics", script, StringComparison.Ordinal);
         Assert.Contains("FORCE_QUERY=\"&force=true\"", script, StringComparison.Ordinal);
         Assert.Contains(".lastReport.identical == true", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheTwinDatabasesAreOnlyEverDeployedOnBasic()
+    {
+        // Decided Nov 22, 2026: the twin databases stay on Basic. The template sets nothing else, and the deploy never keeps
+        // or passes another tier (it only leaves an off-Basic prod database untouched, with a warning).
+        var bicep = File.ReadAllText(Path.Combine(RepoRoot(), "infra", "main.bicep"));
+        var deploy = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "deploy-twin.sh"));
+        Assert.DoesNotContain("sqlSkuName", bicep, StringComparison.Ordinal);
+        Assert.DoesNotContain("'S0'", bicep, StringComparison.Ordinal);
+        Assert.Contains("name: 'Basic'", bicep, StringComparison.Ordinal);
+        Assert.DoesNotContain("sqlSkuName", deploy, StringComparison.Ordinal);
+        Assert.DoesNotContain("sqlMaxSizeBytes", deploy, StringComparison.Ordinal);
+        Assert.Contains("manageSqlDatabaseTier = { value: false }", deploy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheJournalFingerprintIndexCoversEveryColumnTheReplayCheckReads()
+    {
+        var ddl = TwinDbContext.FingerprintIndexDdl("shadow");
+        foreach (var column in new[] { "OccurredAt", "EventType", "SubjectType", "SubjectId", "IdempotencyKey", "ChainId", "Outcome" })
+        {
+            Assert.Contains("[" + column + "]", ddl, StringComparison.Ordinal);
+        }
+        Assert.Contains("[shadow].[ObservedEvents]", ddl, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

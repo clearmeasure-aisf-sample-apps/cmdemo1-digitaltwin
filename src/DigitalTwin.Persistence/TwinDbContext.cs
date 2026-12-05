@@ -38,6 +38,31 @@ public class TwinDbContext : DbContext
         CREATE INDEX [{RecentJournalIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt] DESC, [Id] DESC) WHERE [EventType] <> N'twin.state.observed';
         """;
 
+    private const string FingerprintIndexName = "IX_ObservedEvents_Fingerprint";
+
+    /// <summary>
+    /// ADR-055: the release replay check fingerprints the whole journal (live and shadow), filtered by time and the
+    /// compaction keep rule. Every column that query reads is in this one narrow index, so on the Basic (5 DTU) tier it
+    /// reads a few tens of MB of index pages instead of the journal's payload pages (Deployments-61153 timed out on dbo).
+    /// </summary>
+    public static string FingerprintIndexDdl(string schema) => $"""
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = '{FingerprintIndexName}' AND object_id = OBJECT_ID('[{schema}].[ObservedEvents]'))
+        BEGIN
+            DECLARE @create nvarchar(max) = N'CREATE INDEX [{FingerprintIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt]) INCLUDE ([EventType], [SubjectType], [SubjectId], [IdempotencyKey], [ChainId], [Outcome])'
+                + CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) IN (3, 5, 8) THEN N' WITH (ONLINE = ON)' ELSE N'' END;
+            EXEC sp_executesql @create;
+        END
+        """;
+
+    /// <summary>
+    /// ADR-055: the replay check counts journal rows that name no system on every release. A filtered index keeps that count
+    /// instant on a small database (it is empty once every row names its system), on the live tables and on a rebuild's shadow.
+    /// </summary>
+    public static string LegacyJournalIndexDdl(string schema) => $"""
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ObservedEvents_LegacyNoSystem' AND object_id = OBJECT_ID('[{schema}].[ObservedEvents]'))
+        CREATE INDEX [IX_ObservedEvents_LegacyNoSystem] ON [{schema}].[ObservedEvents] ([SystemId]) WHERE [SystemId] IS NULL;
+        """;
+
     public DbSet<ObservedEvent> ObservedEvents => Set<ObservedEvent>();
     public DbSet<IngestionCursor> IngestionCursors => Set<IngestionCursor>();
     public DbSet<WebhookRegistrationStatus> WebhookRegistrationStatuses => Set<WebhookRegistrationStatus>();
