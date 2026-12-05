@@ -128,6 +128,23 @@
     }
   }
 
+  // Connector health (#78): the pill counts unhealthy instances; its title lists each instance.
+  async function fetchConnectors() {
+    const res = await fetch('/api/dashboard/connectors', { cache: 'no-store' });
+    if (!res.ok) return;
+    const list = await res.json();
+    const down = list.filter(c => c.status === 'Unhealthy').length;
+    const pending = list.filter(c => c.status === 'Pending').length;
+    setPill('connectors', down ? `${down} down` : `${list.length} ok`, down ? 'err' : pending ? 'warn' : 'ok');
+    const pill = document.querySelector('[data-source="connectors"]');
+    if (pill) {
+      pill.title = list.map(c => `${c.instanceId} (${c.kind}, ${c.systemId}): ${c.status}` +
+        (c.lagSeconds != null ? `, last success ${Math.round(c.lagSeconds)}s ago` : '') +
+        (c.consecutiveFailures ? `, ${c.consecutiveFailures} failures in a row` : '') +
+        (c.webhookRejections ? `, ${c.webhookRejections} webhooks refused` : '')).join('\n') || 'No connectors';
+    }
+  }
+
   async function fetchAccuracy() {
     const res = await fetch('/api/reconciliation/status', { cache: 'no-store' });
     if (!res.ok) return;
@@ -1187,9 +1204,11 @@
   setInterval(() => fetchAccuracy().catch(() => {}), 60000);
   setInterval(() => fetchAlerts().catch(() => {}), 60000);
   setInterval(() => fetchStorage().catch(() => {}), 300000);
+  setInterval(() => fetchConnectors().catch(() => {}), 60000);
   setInterval(() => fetchSystems().then(() => (selectedSystem ? openSystemEvents(selectedSystem) : null)).catch(() => {}), 60000);
   fetchSystems().catch(() => {});
   fetchStorage().catch(() => {});
+  fetchConnectors().catch(() => {});
   fetchAlerts().catch(() => {});
   fetchAccuracy().catch(() => {});
 

@@ -295,6 +295,15 @@ public sealed class MultiSystemApiTests(SqlServerFixture sql)
         Assert.Single(boardContoso.GetProperty("events").EnumerateArray());
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync("/api/dashboard/systems/nope/events")).StatusCode);
         Assert.Contains("systems-strip", await anonymous.GetStringAsync("/"), StringComparison.Ordinal);
+        // Connector health is public for the dashboard pill (#78), without scopes or error text.
+        var connectors = await anonymous.GetFromJsonAsync<JsonElement>("/api/dashboard/connectors", Json);
+        Assert.Equal(JsonValueKind.Array, connectors.ValueKind);
+        Assert.All(connectors.EnumerateArray(), c =>
+        {
+            Assert.False(c.TryGetProperty("scope", out _));
+            Assert.False(c.TryGetProperty("lastError", out _));
+        });
+        Assert.Contains("pill-connectors", await anonymous.GetStringAsync("/"), StringComparison.Ordinal);
 
         var tools = await McpAsync(client, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
         Assert.Contains("list_systems", tools, StringComparison.Ordinal);
