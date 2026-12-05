@@ -317,7 +317,13 @@ public sealed class PlatformDefinition
                 Url = "https://clearmeasure.octopus.app",
                 SpaceId = "Spaces-355",
                 SpaceSlug = "cmdemo1-demo",
-                AutomationUsers = ["cmdemo1-github"]
+                AutomationUsers = ["cmdemo1-github"],
+                EnvironmentNamesById = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Environments-621"] = "tdd",
+                    ["Environments-622"] = "uat",
+                    ["Environments-623"] = "prod"
+                }
             },
             Azure = new AzurePlatform
             {
@@ -482,6 +488,13 @@ public sealed class OctopusPlatform
 
     /// <summary>Octopus users that deploy on behalf of automation; their approvals are not counted as a person signing off.</summary>
     public List<string> AutomationUsers { get; init; } = [];
+
+    /// <summary>
+    /// Octopus environment ids by delivery stage name. Webhook events name their environment only by id
+    /// (RelatedDocumentIds); without this map an event whose message does not say " to uat" (an interruption taken or
+    /// submitted, a variable change) has no stage, and every per-environment twin (ADR-052) keeps it.
+    /// </summary>
+    public Dictionary<string, string> EnvironmentNamesById { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class AzurePlatform

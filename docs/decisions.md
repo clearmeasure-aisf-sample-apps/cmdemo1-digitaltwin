@@ -605,3 +605,15 @@ Following the domain research in the prompt's prior-art references:
   - Change chains and DORA in each instance only see their own stage's deployments: the prod twin's chains go work item, PR, build, release, prod. The cross-stage view is the three instances side by side.
   - Octopus webhook messages without an environment id get their stage from the message text (as before); a message naming no stage is kept everywhere.
   - Existing rows in the prod twin from tdd and uat leave only with a forced rebuild (`POST /api/admin/rebuild?force=true`), because the scoped shadow is intentionally not identical to the old live state.
+
+## ADR-053: Pipeline Shape Changes Are Journaled as a Domain Event (#80 Slice 2)
+- **Context**: #88 kept each system's shape changes in memory only (the last 20), and wrote nothing while the database was at its size cap. A restart lost them. #80 scope 3 asks for a shape change to be a domain event with its before/after diff and evidence.
+- **Decision** (rules 1.6.0):
+  - On a real change (not the first discovery, not an unchanged or incomplete rediscovery), `PipelineShapeService` hands the change to `IPipelineShapeChangeSink`. `JournalPipelineShapeChangeSink` captures one Twin fact `twin.pipeline.shape.changed` through `ObservedEventIntake`.
+  - The fact: subject `pipeline-shape` and the system slug; key `pipeline-shape:{system}:{before}->{after}`, so rediscovering the same change never adds a row; the payload holds both fingerprints, the full difference count and at most 50 differences.
+  - `SystemRouter` routes Twin `pipeline-shape` facts to the system in the subject. Rule `pipeline.shape` translates them into `PipelineShapeChanged`.
+  - A failed capture is logged; the in-memory history keeps the change and discovery goes on.
+- **Database size, cost kept flat**: no SKU change, no new table, column or index. A change is one row of a few KB, and shapes change a few times a week, so this adds well under 1 MB a year before journal archive and compaction (ADR-035) apply.
+  - A larger tier or a separate store was rejected: either adds monthly cost.
+  - Staying in memory was rejected: it loses the change on restart, which is what scope 3 fixes.
+- **Trade-offs**: every domain event id changes with the version bump (ADR-040). Infrastructure per environment in the shape (scope 1) is slice 3.

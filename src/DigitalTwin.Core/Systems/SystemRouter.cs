@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Pipelines;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DigitalTwin.Core.Observation;
@@ -23,6 +24,7 @@ public sealed partial class SystemRouter(SystemRegistry registry)
             EventSourceKind.GitHub => RouteGitHub(fact) ?? ByPipeline(fact),
             EventSourceKind.Octopus => RouteOctopus(fact) ?? ByPipeline(fact),
             EventSourceKind.Azure => RouteAzure(fact) ?? ByPipeline(fact),
+            EventSourceKind.Twin => RouteTwinSystemFact(fact) ?? ByPipeline(fact),
             _ => ByPipeline(fact)
         };
     }
@@ -79,6 +81,12 @@ public sealed partial class SystemRouter(SystemRegistry registry)
             ? FactRoute.Unrecognized(null, locator)
             : FactRoute.ForSystem(system.SystemSlug, null, fact.PipelineId, locator);
     }
+
+    /// <summary>The twin's own per-system facts (a pipeline shape change, #80) name their system in the subject.</summary>
+    private FactRoute? RouteTwinSystemFact(ObservedEvent fact)
+        => fact.SubjectType == PipelineShapeChangedFact.SubjectType && registry.Find(fact.SubjectId) is { } system
+            ? FactRoute.ForSystem(system.SystemSlug, null, null, $"system:{system.SystemSlug}")
+            : null;
 
     private FactRoute? RouteAzure(ObservedEvent fact)
     {

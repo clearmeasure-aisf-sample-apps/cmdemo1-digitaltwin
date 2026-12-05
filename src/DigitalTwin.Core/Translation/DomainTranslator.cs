@@ -169,7 +169,7 @@ public static partial class DomainTranslator
                 TranslationRules.DeploymentStep => DeploymentStep(input, system),
                 TranslationRules.WorkItemOpened => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemOpened, "opened"),
                 TranslationRules.WorkItemClosed => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemClosed, "closed"),
-                _ => null
+                _ => TwinFact(input, system, rule.Id)
             };
             if (draft is null)
             {
@@ -178,6 +178,10 @@ public static partial class DomainTranslator
             }
             Record(index, input.Fact, draft.Value.Item1, draft.Value.Item2);
         }
+
+        /// <summary>Rules over the twin's own facts, kept out of the vendor dispatch above.</summary>
+        private static (DomainEvent Event, string LogicalKey)? TwinFact(TranslationInput input, PlatformDefinition system, string ruleId)
+            => ruleId == TranslationRules.PipelineShapeChanged ? PipelineShape(input, system, ruleId) : null;
 
         private static string IgnoreReason(ObservedEvent fact, TranslationRule rule) => rule.Id switch
         {

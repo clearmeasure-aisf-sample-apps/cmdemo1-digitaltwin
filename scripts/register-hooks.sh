@@ -159,6 +159,19 @@ fi
 echo "=== 4. Registering GitHub webhooks on all active ${SLUG} repos -> ${TWIN_URL}/hooks/github ==="
 SEED_REPOS="${TWIN_REPOSITORIES:-cmdemo1-system cmdemo1-workorders cmdemo1-dashboard cmdemo1-aisf cmdemo1-fworker cmdemo1-app2-ui cmdemo1-scorecard cmdemo1-scorecard-site cmdemo1-video cmdemo1-digitaltwin}"
 ARCHIVED_SKIP="${TWIN_SKIP_REPOSITORIES:-cmdemo1-app2-ui}"
+# A new application gets a new ${SLUG}-* repository (cmdemo1-recommendations, Dec 3 2026, was missed): unless
+# TWIN_REPOSITORIES names the list, every non-archived ${SLUG}-* repository in the organization is added to the seed list.
+if [ -z "${TWIN_REPOSITORIES:-}" ]; then
+  DISCOVERED=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&sort=pushed&direction=desc" \
+    | jq -r --arg p "${SLUG}-" '.[] | select((.name | startswith($p)) and (.archived | not)) | .name' || true)
+  for repo in $DISCOVERED; do
+    if ! echo " $SEED_REPOS " | grep -q " $repo "; then
+      echo "  discovered ${repo} (not in the seed list)"
+      SEED_REPOS="$SEED_REPOS $repo"
+    fi
+  done
+fi
 
 for repo in $SEED_REPOS; do
   if echo " $ARCHIVED_SKIP " | grep -q " $repo "; then

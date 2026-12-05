@@ -160,7 +160,8 @@ public static class SourceEventCatalog
         new(SourceSystem.OctopusTaskDetails, "task details poll", null, null, OctopusTaskDetailsParser.StepFinishedType, "DeploymentStepFinished", ReleaseAndDelivery),
 
         new(SourceSystem.Twin, "drift evaluation", null, null, "twin.drift.detected", "DriftDetected", ReliabilityAndDrift),
-        new(SourceSystem.Twin, "poller observation", null, null, "twin.state.observed", "StateObserved", Observation)
+        new(SourceSystem.Twin, "poller observation", null, null, "twin.state.observed", "StateObserved", Observation),
+        new(SourceSystem.Twin, "pipeline shape discovery", null, null, "twin.pipeline.shape.changed", "PipelineShapeChanged", ReliabilityAndDrift)
     ]);
 
     /// <summary>

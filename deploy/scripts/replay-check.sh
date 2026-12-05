@@ -31,11 +31,14 @@ for i in $(seq 1 150); do
   sleep 2
 done
 # A mirroring instance (ADR-052) keeps capturing live events, so wait for a moment where everything captured is processed.
-for i in $(seq 1 60); do
-  INTAKE=$(get -H "$K" "${TWIN_URL}/api/intake")
-  if echo "$INTAKE" | jq -e '.depth == 0 and .capturedTotal == .processedTotal' >/dev/null; then break; fi
-  sleep 5
-done
+settle() {
+  for i in $(seq 1 60); do
+    INTAKE=$(get -H "$K" "${TWIN_URL}/api/intake")
+    if echo "$INTAKE" | jq -e '.depth == 0 and .capturedTotal == .processedTotal' >/dev/null; then break; fi
+    sleep 5
+  done
+}
+settle
 echo "$INTAKE" | jq -c '{transport, depth, deadLetterCount, capturedTotal, processedTotal}'
 echo "$INTAKE" | jq -e '.depth == 0 and .deadLetterCount == 0 and .capturedTotal == .processedTotal' >/dev/null \
   || { echo "Intake did not settle with zero dead letters" >&2; exit 1; }
@@ -54,10 +57,28 @@ rebuild() {
   echo "$status" | jq -c '{lastError, report: (.lastReport | {swapped, identical, readModelsIdentical, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences})}' >&3
   printf '%s' "$status"
 }
-FIRST=$(rebuild "")
-echo "$FIRST" | jq -e '.lastError == null and .lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0' >/dev/null \
+captured() { get -H "$K" "${TWIN_URL}/api/intake" | jq -r .capturedTotal; }
+# A pass that differs only because live events were captured while it ran (a mirroring instance never stops intake) is
+# repeated once intake settles, up to REPLAY_ATTEMPTS times. A pass that differs with no live event in between, has failed
+# raw events or ends in an error fails at once: that is a real replay defect.
+ATTEMPTS="${REPLAY_ATTEMPTS:-3}"
+pass() {
+  local name="$1" previous="$2" check="$3" before after status
+  for attempt in $(seq 1 "$ATTEMPTS"); do
+    before=$(captured)
+    status=$(rebuild "$previous")
+    after=$(captured)
+    if echo "$status" | jq -e "$check" >/dev/null; then printf '%s' "$status"; return 0; fi
+    if ! echo "$status" | jq -e '.lastError == null and .lastReport.rawEventsFailed == 0' >/dev/null || [ "$before" = "$after" ] || [ "$attempt" -eq "$ATTEMPTS" ]; then
+      echo "Rebuild ${name} failed (attempt ${attempt}; live events captured during it: $((after - before)))" >&2; return 1
+    fi
+    echo "Rebuild ${name} differed while $((after - before)) live events arrived; settling intake and repeating (attempt $((attempt + 1)) of ${ATTEMPTS})" >&3
+    previous=$(echo "$status" | jq -r '.lastReport.startedAt // ""')
+    settle
+  done
+}
+FIRST=$(pass "pass 1" "" '.lastError == null and .lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0') \
   || { echo "Rebuild pass 1 did not reproduce identical read models" >&2; exit 1; }
-SECOND=$(rebuild "$(echo "$FIRST" | jq -r .lastReport.startedAt)")
-echo "$SECOND" | jq -e '.lastError == null and .lastReport.identical == true' >/dev/null \
+SECOND=$(pass "pass 2" "$(echo "$FIRST" | jq -r .lastReport.startedAt)" '.lastError == null and .lastReport.identical == true') \
   || { echo "Rebuild pass 2 was not identical" >&2; exit 1; }
 echo "Replay checks passed: $(echo "$SECOND" | jq -r .lastReport.rawEventsReplayed) raw events replayed twice with identical results"
