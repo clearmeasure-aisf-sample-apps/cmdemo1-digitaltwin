@@ -19,8 +19,18 @@ SLUG="${TWIN_SYSTEM_SLUG:-cmdemo1}"
 GITHUB_ORG="${TWIN_GITHUB_ORG:-clearmeasure-aisf-sample-apps}"
 OCTO_BASE="${OCTOPUS_URL%/}"
 OCTO_SPACE="${TWIN_OCTOPUS_SPACE:-Spaces-355}"
-SUB_NAME="${TWIN_NAME:-${SLUG}-digitaltwin}"
-RESOURCE_GROUPS="${TWIN_RESOURCE_GROUPS:-rg-${SLUG}-nonprod rg-${SLUG}-prod}"
+# ADR-052: every twin instance mirrors its own environment and gets its own hooks: tdd and uat names carry the environment
+# (Octopus subscription cmdemo1-digitaltwin-tdd, Event Grid subscription twin-observer-tdd); prod keeps the original names.
+TWIN_ENVIRONMENT="${TWIN_ENVIRONMENT:-prod}"
+ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
+SUB_NAME="${TWIN_NAME:-${SLUG}-digitaltwin}${ENV_SUFFIX}"
+EG_SUBSCRIPTION="twin-observer${ENV_SUFFIX}"
+# tdd and uat live in the nonprod group; prod keeps both groups (its own twin resources are in nonprod).
+if [ "$TWIN_ENVIRONMENT" = "prod" ]; then DEFAULT_GROUPS="rg-${SLUG}-nonprod rg-${SLUG}-prod"; else DEFAULT_GROUPS="rg-${SLUG}-nonprod"; fi
+RESOURCE_GROUPS="${TWIN_RESOURCE_GROUPS:-$DEFAULT_GROUPS}"
+# The instance's host name (ca-cmdemo1-twin, ca-cmdemo1-twin-tdd, ...): a repository hook is this instance's when its URL
+# is on this host, so registering one instance never takes over another instance's hook.
+APP_HOST=$(echo "$TWIN_URL" | sed -E 's#^https?://([^.]+)\..*#\1#')
 
 echo "=== 1. Registering Octopus Subscription '${SUB_NAME}' in ${OCTO_SPACE} -> ${TWIN_URL}/hooks/octopus ==="
 CATEGORIES_JSON=$(curl -fsSL -H "X-Octopus-ApiKey: ${OCTOPUS_API_KEY}" "${OCTO_BASE}/api/events/categories")
@@ -103,17 +113,19 @@ if [ "${ENABLE_EVENT_GRID_DEPLOY:-false}" = "true" ] && [ "$EG_STATE" = "Registe
     fi
     echo "  ${TOPIC}: before deploy metricResourceId=${BEFORE:-<absent>}"
 
-    CHANGES=$(az deployment group what-if -g "$rg" --name "deploy-twin-eventgrid" \
-      --template-file "$ROOT/infra/eventgrid.bicep" --parameters webhookEndpointUrl="$EG_URL" systemSlug="$SLUG" \
+    CHANGES=$(az deployment group what-if -g "$rg" --name "deploy-twin-eventgrid${ENV_SUFFIX}" \
+      --template-file "$ROOT/infra/eventgrid.bicep" --parameters webhookEndpointUrl="$EG_URL" systemSlug="$SLUG" subscriptionName="$EG_SUBSCRIPTION" \
       --no-pretty-print --query "changes[].[changeType, resourceId]" -o tsv)
     echo "$CHANGES" | sed -E 's#/subscriptions/[^/]+#/subscriptions/<sub>#; s/^/    what-if: /'
-    if [ -n "$TOPIC_ID" ] && echo "$CHANGES" | grep -qE '^(Create|Delete)'; then
+    # Refuse anything that would delete, or recreate the existing topic. Creating this instance's own subscription on an
+    # existing topic is expected the first time a tdd or uat twin registers (ADR-052).
+    if [ -n "$TOPIC_ID" ] && echo "$CHANGES" | grep -E '^(Create|Delete)' | grep -vE "^Create[[:space:]].*/eventSubscriptions/${EG_SUBSCRIPTION}\$" | grep -q .; then
       echo "::error::what-if for ${rg} would recreate Event Grid resources; refusing to deploy"
       exit 1
     fi
 
-    az deployment group create -g "$rg" --name "deploy-twin-eventgrid" \
-      --template-file "$ROOT/infra/eventgrid.bicep" --parameters webhookEndpointUrl="$EG_URL" systemSlug="$SLUG" --output none
+    az deployment group create -g "$rg" --name "deploy-twin-eventgrid${ENV_SUFFIX}" \
+      --template-file "$ROOT/infra/eventgrid.bicep" --parameters webhookEndpointUrl="$EG_URL" systemSlug="$SLUG" subscriptionName="$EG_SUBSCRIPTION" --output none
 
     AFTER_ID=$(az eventgrid system-topic show -g "$rg" -n "$TOPIC" --query id -o tsv)
     AFTER=$(az eventgrid system-topic show -g "$rg" -n "$TOPIC" --query metricResourceId -o tsv)
@@ -123,7 +135,7 @@ if [ "${ENABLE_EVENT_GRID_DEPLOY:-false}" = "true" ] && [ "$EG_STATE" = "Registe
     fi
     echo "  ${TOPIC}: after deploy metricResourceId=${AFTER} (same topic, not recreated)"
 
-    az eventgrid system-topic event-subscription show -g "$rg" --system-topic-name "$TOPIC" -n twin-observer \
+    az eventgrid system-topic event-subscription show -g "$rg" --system-topic-name "$TOPIC" -n "$EG_SUBSCRIPTION" \
       --query "{subscription:name, state:provisioningState, endpoint:destination.endpointBaseUrl}" -o tsv | sed 's/^/    /'
     az monitor metrics list --resource "$AFTER_ID" --metric DeliverySuccessCount DeliveryAttemptFailCount DroppedEventCount \
       --interval PT1H --aggregation Total --start-time "$(date -u -d '-24 hours' +%Y-%m-%dT%H:%M:%SZ)" -o json 2>/dev/null \
@@ -159,8 +171,8 @@ for repo in $SEED_REPOS; do
     -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/${GITHUB_ORG}/${repo}/hooks")
 
-  EXISTING_ID=$(echo "$HOOKS_JSON" | jq -r --arg target "${TWIN_URL}/hooks/github" --arg slug "$SLUG" '
-    [.[] | select((.config.url // "") == $target or ((.config.url // "") | test("ca-" + $slug + "-twin.*/hooks/github$")))][0].id // empty
+  EXISTING_ID=$(echo "$HOOKS_JSON" | jq -r --arg target "${TWIN_URL}/hooks/github" --arg host "$APP_HOST" '
+    [.[] | select((.config.url // "") == $target or ((.config.url // "") | test("^https://" + $host + "\\.[^/]+/hooks/github$")))][0].id // empty
   ')
   ALREADY_OK=$(echo "$HOOKS_JSON" | jq -r --arg target "${TWIN_URL}/hooks/github" '
     [.[] | select((.config.url // "") == $target and .active == true)][0].id // empty

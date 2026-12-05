@@ -156,6 +156,12 @@ if [ -n "$SQL_SERVER_EXISTING" ]; then
   fi
 fi
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
+# ADR-052: each instance mirrors its own environment (default). TWIN_MIRROR_ENVIRONMENT=false goes back to release-proving
+# tdd and uat (no polling or webhooks) and the platform-wide prod twin.
+if [ "${TWIN_MIRROR_ENVIRONMENT:-true}" = "false" ]; then
+  jq '.parameters.mirrorEnvironment = { value: false }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
+  chmod 600 "$PARAMS_FILE"
+fi
 if [ -n "${TWIN_INTAKE_TRANSPORT:-}" ]; then
   jq --arg t "$TWIN_INTAKE_TRANSPORT" '.parameters.intakeTransport = { value: $t }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
   chmod 600 "$PARAMS_FILE"
@@ -204,6 +210,15 @@ if [ "$READY_OK" != "true" ]; then
   exit 1
 fi
 echo "Revision ${LATEST} is ready and serving ${VERSION}"
+
+# ADR-052: a mirroring tdd or uat twin takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
+# an Event Grid subscription on the nonprod group), registered with its own webhook secret. The Octopus "Register hooks"
+# step does this for prod; tdd and uat do it here, so the Octopus process needs no change. Idempotent.
+if [ "$TWIN_ENVIRONMENT" != "prod" ] && [ "${TWIN_MIRROR_ENVIRONMENT:-true}" != "false" ]; then
+  echo "== Registering ${TWIN_ENVIRONMENT} twin hooks (mirrors ${TWIN_ENVIRONMENT})"
+  TWIN_URL="$TWIN_URL" TWIN_ENVIRONMENT="$TWIN_ENVIRONMENT" ENABLE_EVENT_GRID_DEPLOY="${ENABLE_EVENT_GRID_DEPLOY:-true}" \
+    bash "$ROOT/scripts/register-hooks.sh"
+fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "twin_url=${TWIN_URL}" >> "$GITHUB_OUTPUT"; fi
 if [ -n "${TWIN_OUTPUT_FILE:-}" ]; then echo "$TWIN_URL" > "$TWIN_OUTPUT_FILE"; fi
