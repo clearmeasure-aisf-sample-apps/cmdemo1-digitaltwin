@@ -84,6 +84,12 @@ public sealed partial class PipelineShapeService(
         }
     }
 
+    /// <summary>Infrastructure per environment (#80 slice 3); an incomplete Azure read keeps what it found last time.</summary>
+    private static IEnumerable<EnvironmentResources> InfrastructureOf(List<PipelineShapeFragment> fragments, PipelineShape? previous)
+        => fragments.Any(f => !f.Complete && f.Source == "azure") && previous is not null
+            ? previous.Infrastructure
+            : fragments.SelectMany(f => f.Resources);
+
     private async Task DiscoverSystemAsync(PlatformDefinition system, CancellationToken ct)
     {
         var fragments = new List<PipelineShapeFragment>();
@@ -121,7 +127,7 @@ public sealed partial class PipelineShapeService(
         {
             environments = [.. previous.Environments];
         }
-        var shape = PipelineShape.Create(system.SystemSlug, now, builds, projects, environments);
+        var shape = PipelineShape.Create(system.SystemSlug, now, builds, projects, environments, InfrastructureOf(fragments, previous));
         var notes = fragments.SelectMany(f => f.Notes.Select(n => $"{f.Source}: {n}")).ToList();
         PipelineShapeChange? changed = null;
 

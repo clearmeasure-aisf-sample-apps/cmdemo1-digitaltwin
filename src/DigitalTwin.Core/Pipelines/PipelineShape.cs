@@ -81,6 +81,9 @@ public sealed record ProjectShape(string Slug, string Lifecycle, IReadOnlyList<L
         => [.. Steps.Where(s => s.Kind == DeploymentStepKinds.SignOffGate && !s.Disabled).SelectMany(EnvironmentsOf).Distinct(StringComparer.OrdinalIgnoreCase)];
 }
 
+/// <summary>The Azure resources one environment runs on (#80 slice 3), each as <c>type/name</c> in lower case, sorted.</summary>
+public sealed record EnvironmentResources(string Environment, IReadOnlyList<string> Resources);
+
 /// <summary>What one discovery source found for a system. <see cref="Complete"/> is false when the source could not read everything.</summary>
 public sealed record PipelineShapeFragment(
     string Source,
@@ -90,6 +93,9 @@ public sealed record PipelineShapeFragment(
     IReadOnlyList<string> Environments,
     IReadOnlyList<string> Notes)
 {
+    /// <summary>Infrastructure per environment; only the Azure source fills it.</summary>
+    public IReadOnlyList<EnvironmentResources> Resources { get; init; } = [];
+
     public static PipelineShapeFragment Unavailable(string source, string note) => new(source, false, [], [], [], [note]);
 }
 
@@ -107,7 +113,16 @@ public sealed record PipelineShape(
 {
     private static readonly JsonSerializerOptions FingerprintJson = new(JsonSerializerDefaults.Web);
 
-    public static PipelineShape Create(string systemId, DateTimeOffset discoveredAt, IEnumerable<BuildShape> builds, IEnumerable<ProjectShape> projects, IEnumerable<string> environments)
+    /// <summary>Azure resources per environment (#80 slice 3). Empty when no Azure source read them.</summary>
+    public IReadOnlyList<EnvironmentResources> Infrastructure { get; init; } = [];
+
+    public static PipelineShape Create(
+        string systemId,
+        DateTimeOffset discoveredAt,
+        IEnumerable<BuildShape> builds,
+        IEnumerable<ProjectShape> projects,
+        IEnumerable<string> environments,
+        IEnumerable<EnvironmentResources>? infrastructure = null)
     {
         var b = builds
             .Select(x => x with { Jobs = [.. x.Jobs.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] })
@@ -125,10 +140,21 @@ public sealed record PipelineShape(
             .OrderBy(x => x.Slug, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var e = environments.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var canonical = JsonSerializer.Serialize(new { systemId, b, p, e }, FingerprintJson);
+        var i = CanonicalInfrastructure(infrastructure);
+        // Without infrastructure the canonical form is unchanged, so fingerprints from before #80 slice 3 still match.
+        var canonical = i.Count == 0
+            ? JsonSerializer.Serialize(new { systemId, b, p, e }, FingerprintJson)
+            : JsonSerializer.Serialize(new { systemId, b, p, e, i }, FingerprintJson);
         var fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16];
-        return new PipelineShape(systemId, discoveredAt, b, p, e, fingerprint);
+        return new PipelineShape(systemId, discoveredAt, b, p, e, fingerprint) { Infrastructure = i };
     }
+
+    private static List<EnvironmentResources> CanonicalInfrastructure(IEnumerable<EnvironmentResources>? infrastructure)
+        => [.. (infrastructure ?? [])
+            .GroupBy(x => x.Environment, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new EnvironmentResources(g.Key, [.. g.SelectMany(x => x.Resources).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)]))
+            .Where(x => x.Resources.Count > 0)
+            .OrderBy(x => x.Environment, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>Environment label as people say it: short names upper-case (TDD, UAT), longer ones capitalized (Prod).</summary>
     public static string Label(string environment)

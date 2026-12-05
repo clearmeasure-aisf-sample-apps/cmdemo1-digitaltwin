@@ -18,6 +18,7 @@ public static class AzureServiceCollectionExtensions
             opts.WebhookSecret = FirstNonEmpty(configuration["WEBHOOK_SECRET"], configuration["Twin:WebhookSecret"]);
         });
         services.AddSingleton<IAzureSyncService, AzureSyncService>();
+        services.AddSingleton<IPipelineShapeSource, AzurePipelineShapeSource>();
         return services;
     }
 
