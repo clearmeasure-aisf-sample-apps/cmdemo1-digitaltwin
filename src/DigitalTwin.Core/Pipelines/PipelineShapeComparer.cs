@@ -27,6 +27,8 @@ public static class PipelineDriftKinds
     public const string IntegrationBuildChanged = "integrationBuildChanged";
     public const string ProjectAdded = "projectAdded";
     public const string BuildAdded = "buildAdded";
+    public const string ResourceRemoved = "resourceRemoved";
+    public const string ResourceAdded = "resourceAdded";
 }
 
 /// <summary>Pure comparison of an approved baseline with a discovered shape. Removing a gate or skipping an environment is High.</summary>
@@ -43,6 +45,7 @@ public static class PipelineShapeComparer
         var findings = new List<PipelineDriftFinding>();
         CompareProjects(baseline, current, findings);
         CompareBuilds(baseline, current, findings);
+        CompareInfrastructure(baseline, current, findings);
         return [.. findings
             .Distinct()
             .OrderByDescending(f => f.Severity)
@@ -83,6 +86,27 @@ public static class PipelineShapeComparer
             findings.Add(new(PipelineDriftKinds.ProjectAdded, added.Slug, $"Release project {added.Slug} added", PipelineDriftSeverity.Info));
         }
     }
+
+    /// <summary>
+    /// Azure resources per environment (#80 slice 3). A baseline approved before infrastructure was read has none, and is not
+    /// compared on it: every resource would otherwise show as added.
+    /// </summary>
+    private static void CompareInfrastructure(PipelineShape baseline, PipelineShape current, List<PipelineDriftFinding> findings)
+    {
+        if (baseline.Infrastructure.Count == 0)
+        {
+            return;
+        }
+        var before = ResourcePairs(baseline);
+        var after = ResourcePairs(current);
+        findings.AddRange(before.Except(after).Select(r => new PipelineDriftFinding(
+            PipelineDriftKinds.ResourceRemoved, r.Environment, $"Azure resource {r.Resource} removed from {PipelineShape.Label(r.Environment)}", PipelineDriftSeverity.Medium)));
+        findings.AddRange(after.Except(before).Select(r => new PipelineDriftFinding(
+            PipelineDriftKinds.ResourceAdded, r.Environment, $"Azure resource {r.Resource} added to {PipelineShape.Label(r.Environment)}", PipelineDriftSeverity.Info)));
+    }
+
+    private static HashSet<(string Environment, string Resource)> ResourcePairs(PipelineShape shape)
+        => [.. shape.Infrastructure.SelectMany(e => e.Resources.Select(r => (e.Environment.ToLowerInvariant(), r.ToLowerInvariant())))];
 
     private static void CompareSteps(ProjectShape before, ProjectShape after, List<PipelineDriftFinding> findings)
     {
