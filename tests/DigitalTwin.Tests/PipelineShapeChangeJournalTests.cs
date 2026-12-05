@@ -17,13 +17,15 @@ public sealed class PipelineShapeChangeJournalTests
 {
     private static readonly DateTimeOffset T0 = DateTimeOffset.Parse("2026-12-05T06:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
 
-    private sealed class RecordingSink(bool fail = false) : IPipelineShapeChangeSink
+    private sealed class RecordingSink : IPipelineShapeChangeSink
     {
+        public bool Fails { get; init; }
+
         public List<(string SystemId, PipelineShapeChange Change)> Published { get; } = [];
 
         public Task PublishAsync(string systemId, PipelineShapeChange change, CancellationToken ct)
         {
-            if (fail)
+            if (Fails)
             {
                 throw new InvalidOperationException("journal unavailable");
             }
@@ -67,7 +69,7 @@ public sealed class PipelineShapeChangeJournalTests
     {
         var clock = new ManualClock(T0);
         var octopus = PipelineShapeServiceTests.Octopus();
-        using var service = Service(clock, new RecordingSink(fail: true), PipelineShapeServiceTests.GitHub(), octopus);
+        using var service = Service(clock, new RecordingSink { Fails = true }, PipelineShapeServiceTests.GitHub(), octopus);
         await service.DiscoverAsync(null, CancellationToken.None);
 
         octopus.Next = () => PipelineFixtures.Octopus(PipelineFixtures.ProcessWithoutSignOff());
@@ -123,6 +125,6 @@ public sealed class PipelineShapeChangeJournalTests
         Assert.Equal("cmdemo1: Pipeline shape changed: 1 difference", ev.Title);
         Assert.Equal(T0, ev.OccurredAt);
         Assert.Equal([fact.IdempotencyKey], ev.EvidenceKeys);
-        Assert.Contains(TranslationRules.All, r => r.Match == PipelineShapeChangedFact.EventType && r.Action == RuleAction.Translate);
+        Assert.Contains(TranslationRules.All, r => r is { Match: PipelineShapeChangedFact.EventType, Action: RuleAction.Translate });
     }
 }
