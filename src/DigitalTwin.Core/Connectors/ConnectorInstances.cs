@@ -28,7 +28,7 @@ public sealed partial class ConnectorInstanceCatalog
     public static readonly IReadOnlySet<ConnectorKind> ExtraKinds = new HashSet<ConnectorKind> { ConnectorKind.Octopus, ConnectorKind.Azure };
 
     /// <summary>Kinds that receive webhooks, so an extra instance of them names its webhook secret. Azure extras only poll.</summary>
-    public static readonly IReadOnlySet<ConnectorKind> WebhookKinds = new HashSet<ConnectorKind> { ConnectorKind.GitHub, ConnectorKind.Octopus };
+    private static readonly IReadOnlySet<ConnectorKind> WebhookKinds = new HashSet<ConnectorKind> { ConnectorKind.GitHub, ConnectorKind.Octopus };
 
     private readonly Dictionary<string, ConnectorInstanceDefinition> _byId;
 
