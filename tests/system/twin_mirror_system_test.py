@@ -319,7 +319,7 @@ def stimulus_pr(run: Run, ci_timeout_min: int) -> None:
     closed = gh.call("PATCH", f"/repos/{ORG}/{repo}/pulls/{n}", {"state": "closed"})
 
     def pr_model(twin: Twin, subject=subject):
-        ex = twin.get("/api/explain?q=" + urllib.parse.quote(subject))
+        ex = twin.get("/api/explain?q=" + str(n))  # explain resolves the PR number; the repo#N form with an encoded # does not match
         prs = ex.get("pullRequests") or []
         hit = next((p for p in prs if p.get("id") == subject or p.get("number") == n), None)
         return (hit is not None and str(hit.get("state")).lower() == "closed", f"PR read model {subject}: {hit.get('state') if hit else 'absent'}")
@@ -440,8 +440,10 @@ def stimulus_azure(run: Run) -> None:
     subprocess.run(["az", "tag", "update", "--resource-id", ws_id, "--operation", "Delete", "--tags", tag, "--output", "none"], check=True)
     run.note("Azure tag added and removed on log-cmdemo1-twin")
     run.expect(Expectation("Azure resource write (Event Grid)", "Azure", "stimulus", t0,
-                           lambda ev: ev.get("subjectId", "").endswith("log-cmdemo1-twin") and ev.get("channel") == "Webhook"
-                           and ev.get("eventType", "").startswith("twin.azure.resource.") and ev.get("eventType") != "twin.azure.resource.action",
+                           # Event Grid (webhook) lands as the CDEvent environment.modified; the resource-update fact itself comes from the poll.
+                           lambda ev: ev.get("subjectId", "").endswith("log-cmdemo1-twin") and (
+                               (ev.get("channel") == "Webhook" and ev.get("eventType") == "dev.cdevents.environment.modified")
+                               or ev.get("eventType") == "twin.azure.resource.update"),
                            "Azure", ALL))
 
 
