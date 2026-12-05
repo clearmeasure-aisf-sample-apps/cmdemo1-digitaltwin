@@ -25,7 +25,7 @@ public sealed record ConnectorInstanceDefinition(
 public sealed partial class ConnectorInstanceCatalog
 {
     /// <summary>Kinds that can run as an extra instance today. Others fail closed until their sources take per-instance settings.</summary>
-    public static readonly IReadOnlySet<ConnectorKind> ExtraKinds = new HashSet<ConnectorKind> { ConnectorKind.Octopus, ConnectorKind.Azure };
+    public static readonly IReadOnlySet<ConnectorKind> ExtraKinds = new HashSet<ConnectorKind> { ConnectorKind.Octopus, ConnectorKind.Azure, ConnectorKind.GitHub };
 
     /// <summary>Kinds that receive webhooks, so an extra instance of them names its webhook secret. Azure extras only poll.</summary>
     private static readonly HashSet<ConnectorKind> WebhookKinds = [ConnectorKind.GitHub, ConnectorKind.Octopus];

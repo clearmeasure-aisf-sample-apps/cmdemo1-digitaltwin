@@ -8,6 +8,9 @@ public sealed record OctopusInstanceScope(string InstanceId);
 /// <summary>An extra Azure instance's identity inside the poller: its cursor and the scope of its fact keys (#78 slice 4).</summary>
 public sealed record AzureInstanceScope(string InstanceId);
 
+/// <summary>An extra GitHub instance's identity inside the poller: its cursor and the scope of its fact keys (#78 slice 5).</summary>
+public sealed record GitHubInstanceScope(string InstanceId);
+
 /// <summary>
 /// Facts from an extra connector instance get their idempotency key scoped by the instance id, so two instances of the same tool
 /// (whose event ids repeat, for example <c>Events-123</c>) never dedupe each other. Default instances keep today's keys, so the

@@ -52,7 +52,7 @@ public sealed class ConnectorInstanceTests
     [Theory]
     [InlineData("octopus:cmdemo1", "Octopus", "contoso", "unique")]
     [InlineData("octopus:nowhere", "Octopus", "nowhere", "not a mirrored system")]
-    [InlineData("github:contoso", "GitHub", "contoso", "cannot run as extra instances yet")]
+    [InlineData("probes:contoso", "Probe", "contoso", "cannot run as extra instances yet")]
     [InlineData("Octopus Contoso", "Octopus", "contoso", "ids are lower-case")]
     public void AnInvalidExtraStopsStartup(string id, string kind, string system, string reason)
     {
