@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using DigitalTwin.Core.Connectors;
 
 namespace DigitalTwin.Core.Configuration;
@@ -13,7 +12,7 @@ public sealed record TwinSystemConfig(string File, string Json);
 /// reference (<c>https://{vault}.vault.azure.net/secrets/{name}</c>), and any other credential-looking value fails, naming the
 /// connector. Pure: the caller reads the files.
 /// </summary>
-public static partial class TwinConfigValidator
+public static class TwinConfigValidator
 {
     private static readonly HashSet<string> OverrideKeys = ["healthWindowMinutes", "integrationBuild", "correlationWindowMinutes"];
     private static readonly HashSet<string> SystemKeys = ["$comment", "system", "platform", "connectors", "overrides"];
@@ -21,14 +20,11 @@ public static partial class TwinConfigValidator
 
     private static readonly JsonDocumentOptions PlatformJson = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
-    [GeneratedRegex(@"^https://[a-z0-9-]{3,24}\.vault\.azure\.net/secrets/[A-Za-z0-9-]{1,127}$")]
-    private static partial Regex SecretReference();
-
+    private const string VaultSuffix = ".vault.azure.net/secrets/";
+    private static readonly System.Buffers.SearchValues<char> SlugCharacters = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789-");
+    private static readonly System.Buffers.SearchValues<char> SecretNameCharacters = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
     private static readonly System.Buffers.SearchValues<char> KeyCharacters = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
     private static readonly string[] CredentialMarkers = ["ghp_", "gho_", "ghs_", "github_pat_", "AccountKey=", "SharedAccessKey=", "-----BEGIN"];
-
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]*$")]
-    private static partial Regex Slug();
 
     /// <summary>All problems in the config, each naming its file and, where it applies, the connector. Empty means valid.</summary>
     public static IReadOnlyList<string> Validate(IEnumerable<TwinSystemConfig> systems, Func<string, string?> readPlatform)
@@ -72,7 +68,7 @@ public static partial class TwinConfigValidator
 
     private static IEnumerable<string> CheckSlug(string file, string slug, HashSet<string> seen)
     {
-        if (!Slug().IsMatch(slug))
+        if (!IsSlug(slug))
         {
             yield return $"{file}: system must be a lower-case slug";
         }
@@ -144,7 +140,7 @@ public static partial class TwinConfigValidator
         {
             return required ? [$"{label}: {field} is required"] : [];
         }
-        return SecretReference().IsMatch(value) ? [] : [$"{label}: {field} must be a Key Vault secret reference, not a value"];
+        return IsSecretReference(value) ? [] : [$"{label}: {field} must be a Key Vault secret reference, not a value"];
     }
 
     private static IEnumerable<string> CheckOverrides(string file, JsonElement root)
@@ -160,6 +156,25 @@ public static partial class TwinConfigValidator
 
     private static IEnumerable<string> CredentialLiterals(string file, JsonElement root)
         => HoldsCredential(root.GetRawText()) ? [$"{file}: holds a credential value; use a Key Vault secret reference"] : [];
+
+    /// <summary>A lower-case slug: letters, digits and '-', not starting with '-'.</summary>
+    private static bool IsSlug(string value)
+        => value.Length > 0 && value[0] != '-' && !value.AsSpan().ContainsAnyExcept(SlugCharacters);
+
+    /// <summary><c>https://{vault}.vault.azure.net/secrets/{name}</c>: vault 3-24 of [a-z0-9-], name 1-127 of [A-Za-z0-9-].</summary>
+    private static bool IsSecretReference(string value)
+    {
+        const string scheme = "https://";
+        var suffix = value.IndexOf(VaultSuffix, StringComparison.Ordinal);
+        if (!value.StartsWith(scheme, StringComparison.Ordinal) || suffix < 0)
+        {
+            return false;
+        }
+        var vault = value.AsSpan(scheme.Length, suffix - scheme.Length);
+        var name = value.AsSpan(suffix + VaultSuffix.Length);
+        return vault.Length is >= 3 and <= 24 && !vault.ContainsAnyExcept(SlugCharacters)
+            && name.Length is >= 1 and <= 127 && !name.ContainsAnyExcept(SecretNameCharacters);
+    }
 
     private static bool HoldsCredential(string text)
         => CredentialMarkers.Any(m => text.Contains(m, StringComparison.Ordinal)) || OctopusApiKey(text);

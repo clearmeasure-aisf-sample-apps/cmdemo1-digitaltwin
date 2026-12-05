@@ -58,6 +58,20 @@ public sealed class TwinConfigTests
         Assert.Empty(Validate(new TwinSystemConfig("contoso.system.json", json)));
     }
 
+    [Theory]
+    [InlineData("http://kvcontosotwin.vault.azure.net/secrets/key")]
+    [InlineData("https://kv.vault.azure.net/secrets/key")]
+    [InlineData("https://kvcontosotwin.vault.azure.net/secrets/")]
+    [InlineData("https://kvcontosotwin.vault.azure.net/secrets/a/b")]
+    [InlineData("https://KVCONTOSO.vault.azure.net/secrets/key")]
+    [InlineData("https://kvcontosotwin.example.net/key")]
+    public void MalformedSecretReferencesFail(string reference)
+    {
+        var errors = Validate(System("contoso", Connector("azure:contoso", "Azure", reference)));
+
+        Assert.Contains("contoso.system.json: connector 'azure:contoso': credentialSecret must be a Key Vault secret reference, not a value", errors);
+    }
+
     [Fact]
     public void UnknownConnectorTypeFailsNamingTheConnector()
     {
@@ -108,11 +122,12 @@ public sealed class TwinConfigTests
     [Fact]
     public void BadJsonAndBadSlugFail()
     {
-        var errors = Validate(new TwinSystemConfig("x.system.json", "{"), new TwinSystemConfig("Bad.system.json", """{"system":"Bad","platform":"p.json","overrides":[]}"""));
+        var errors = Validate(new TwinSystemConfig("x.system.json", "{"), new TwinSystemConfig("Bad.system.json", """{"system":"Bad","platform":"p.json","overrides":[]}"""), new TwinSystemConfig("-x.system.json", """{"system":"-x","platform":"p.json"}"""));
 
         Assert.Contains(errors, e => e.StartsWith("x.system.json: not valid JSON", StringComparison.Ordinal));
         Assert.Contains("Bad.system.json: system must be a lower-case slug", errors);
         Assert.Contains("Bad.system.json: overrides must be an object", errors);
+        Assert.Contains("-x.system.json: system must be a lower-case slug", errors);
     }
 
     private static IReadOnlyList<string> Validate(params TwinSystemConfig[] systems)
