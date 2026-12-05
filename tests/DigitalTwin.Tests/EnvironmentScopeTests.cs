@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using DigitalTwin.Core.Hierarchy;
+using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Projections;
 using DigitalTwin.Core.ReleaseAndDelivery;
@@ -35,6 +36,22 @@ public sealed class EnvironmentScopeTests
     [InlineData("prod", "pool", false)]
     public void AStageIsMirroredOnlyByItsOwnInstance(string scope, string? stage, bool kept)
         => Assert.Equal(kept, Scope(scope).IncludesStage(stage));
+
+    [Theory]
+    [InlineData("tdd", false)]
+    [InlineData("uat", true)]
+    [InlineData("prod", false)]
+    public void AWebhookEventWhoseMessageNamesNoStageTakesItsStageFromTheEnvironmentId(string scope, bool kept)
+    {
+        // An interruption taken during a uat deployment: the message does not say " to uat", only the environment id does.
+        const string body = """{"Payload":{"ServerUri":"https://clearmeasure.octopus.app","Event":{"Id":"Events-2051868","Category":"Modified","Message":"Took responsibility for interruption Sign-off","Occurred":"2026-12-05T05:27:10Z","RelatedDocumentIds":["Interruptions-8344","Deployments-61091","Environments-622","Projects-1121"]}}}""";
+        var raw = RawIntakeEvent.ForWebhook(EventSourceKind.Octopus, IntakeKind.OctopusWebhook, body, [], At);
+
+        var events = IntakeNormalizer.Normalize(raw, PlatformDefinition.Default);
+
+        Assert.Equal("uat", Assert.Single(events).StageName);
+        Assert.Equal(kept, Scope(scope).Apply([.. events]).Count == 1);
+    }
 
     [Theory]
     [InlineData("tdd", "rg-cmdemo1-nonprod", true)]

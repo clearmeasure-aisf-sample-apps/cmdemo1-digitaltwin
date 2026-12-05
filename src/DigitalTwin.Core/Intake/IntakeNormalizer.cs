@@ -36,7 +36,7 @@ public static class IntakeNormalizer
                 }
             case IntakeKind.OctopusWebhook:
                 {
-                    var normalized = OctopusEventNormalizer.NormalizeSubscriptionPayload(raw.Body, null, null, raw.ReceivedAt, platform);
+                    var normalized = OctopusEventNormalizer.NormalizeSubscriptionPayload(raw.Body, null, platform.Octopus.EnvironmentNamesById, raw.ReceivedAt, platform);
                     return normalized is null ? [] : [normalized];
                 }
             case IntakeKind.AzureWebhook:
