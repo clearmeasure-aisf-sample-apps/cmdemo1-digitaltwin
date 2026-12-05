@@ -214,6 +214,9 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
     public async Task<int> CountJournalRowsWithoutSystemAsync(CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        // A scan of the whole journal: on the Basic tier under live load it outlasts the default 30 s command timeout, which made
+        // the release's replay check fail with HTTP 500 (tdd 1.0.285).
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
         return await db.ObservedEvents.CountAsync(e => e.SystemId == null, ct);
     }
 
