@@ -22,7 +22,7 @@ public sealed record TranslationRule(string Id, string Match, bool IsPrefix, Rul
 public static class TranslationRules
 {
     /// <summary>Bump when a rule or translator changes meaning; it is part of every domain event id.</summary>
-    public const string Version = "1.5.0";
+    public const string Version = "1.6.0";
 
     public const string NoRuleId = "no-rule";
     public const string PlatformOwnRuleId = "platform.own";
@@ -58,6 +58,7 @@ public static class TranslationRules
     public const string RevisionChanged = "azure.revision";
     public const string AzureChange = "azure.change";
     public const string OctopusConfigChanged = "octopus.config";
+    public const string PipelineShapeChanged = "pipeline.shape";
     public const string OctopusUnexplained = "octopus.unexplained";
 
 
@@ -116,6 +117,9 @@ public static class TranslationRules
         U(OctopusConfigChanged, "twin.octopus.document.", "Octopus document created, modified or deleted", prefix: true),
         U(OctopusConfigChanged, "dev.cdevents.environment.created", "Octopus ephemeral environment created"),
         U(OctopusUnexplained, "twin.octopus.", "Octopus event with no lifecycle meaning yet", prefix: true),
+
+        // The twin's own discovery: a system's pipeline shape changed (#80)
+        T(PipelineShapeChanged, "twin.pipeline.shape.changed", "Discovered pipeline shape changed: before and after fingerprints with the differences"),
 
         // Explicit ignores
         I("twin.state.observed", "The twin's own read-model observation, not an infrastructure fact"),

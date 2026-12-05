@@ -68,6 +68,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<ITwinConnector, ProbeConnector>();
         services.AddSingleton<ConnectorHost>();
         services.TryAddSingleton(new PipelineBaselineCatalog([]));
+        services.TryAddSingleton<IPipelineShapeChangeSink, JournalPipelineShapeChangeSink>();
         services.AddSingleton<PipelineShapeService>();
         services.AddHostedService<PipelineShapeDiscoveryService>();
         services.AddSingleton<IBackfillCoordinator, BackfillCoordinator>();

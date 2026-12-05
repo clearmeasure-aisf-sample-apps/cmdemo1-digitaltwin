@@ -42,6 +42,9 @@ public static class DomainEventTypes
     public const string StageUnhealthy = nameof(StageUnhealthy);
     public const string StageRecovered = nameof(StageRecovered);
 
+    /// <summary>The system's discovered pipeline shape changed (#80); the differences are the evidence.</summary>
+    public const string PipelineShapeChanged = nameof(PipelineShapeChanged);
+
     /// <summary>ACL catch-all: an observed change in a system's infrastructure that no rule explains. Never dropped.</summary>
     public const string UnrecognizedInfrastructureChange = nameof(UnrecognizedInfrastructureChange);
 
@@ -54,6 +57,7 @@ public static class DomainEventTypes
         DeploymentQueued, DeploymentStarted, DeploymentStepStarted, DeploymentStepCompleted, DeploymentSucceeded, DeploymentFailed, DeploymentCanceled,
         ReleasePromoted, RolledOut, ChangeDelivered,
         StageUnhealthy, StageRecovered,
+        PipelineShapeChanged,
         UnrecognizedInfrastructureChange
     ];
 }

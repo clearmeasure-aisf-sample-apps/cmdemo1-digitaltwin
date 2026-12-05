@@ -169,6 +169,7 @@ public static partial class DomainTranslator
                 TranslationRules.DeploymentStep => DeploymentStep(input, system),
                 TranslationRules.WorkItemOpened => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemOpened, "opened"),
                 TranslationRules.WorkItemClosed => WorkItem(input, system, rule.Id, DomainEventTypes.WorkItemClosed, "closed"),
+                TranslationRules.PipelineShapeChanged => PipelineShape(input, system, rule.Id),
                 _ => null
             };
             if (draft is null)

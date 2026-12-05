@@ -83,7 +83,7 @@ public sealed class DomainEventQueryServiceTests : IAsyncLifetime, IAsyncDisposa
         var result = await domain.QueryAsync(Now.AddHours(-1), "cmdemo1", null, "prod", DomainEventTypes.DeploymentSucceeded, 10, CancellationToken.None);
 
         var deployment = Assert.Single(result.Events, e => e.DeploymentId == "Deployments-900");
-        Assert.Equal("1.5.0", result.TranslatorVersion);
+        Assert.Equal("1.6.0", result.TranslatorVersion);
         Assert.True(deployment.StepCoverage!.IsComplete);
         Assert.Equal(shapes.Get("cmdemo1")!.Current!.Fingerprint, deployment.StepCoverage.ShapeFingerprint);
         Assert.NotNull(deployment.StepTotals);
