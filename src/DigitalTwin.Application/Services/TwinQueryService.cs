@@ -241,7 +241,8 @@ public sealed class TwinQueryService(
             await timeTravel.GetHistoryStartAsync(ct),
             await WithSignalsAsync(SelectDashboardChains(chains), scope, ct),
             ChainDora.Calculate(doraChains, scope.Now, 7) with { SystemId = platform.SystemSlug },
-            ChainDora.Calculate(doraChains, scope.Now, 28) with { SystemId = platform.SystemSlug }) { SystemId = platform.SystemSlug };
+            ChainDora.Calculate(doraChains, scope.Now, 28) with { SystemId = platform.SystemSlug })
+        { SystemId = platform.SystemSlug };
     }
 
     /// <summary>DORA keys from change chains (deploy frequency, lead time, change failure rate, time to restore).</summary>
@@ -371,7 +372,8 @@ public sealed class TwinQueryService(
             workItems.GroupBy(w => w.Column, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase),
             workItems.Count(w => w.State == "open"),
-            drift.Select(d => $"{d.Severity}: {d.Summary}").ToList()) { SystemId = platform.SystemSlug };
+            drift.Select(d => $"{d.Severity}: {d.Summary}").ToList())
+        { SystemId = platform.SystemSlug };
     }
 
     /// <summary>What changed between two instants: versions and revisions per environment, Azure resources, drift, board.</summary>
@@ -403,7 +405,8 @@ public sealed class TwinQueryService(
 
         return new EnvironmentComparisonDto(a.AsOf, b.AsOf, stages,
             resB.Except(resA).Order(StringComparer.OrdinalIgnoreCase).ToList(), resA.Except(resB).Order(StringComparer.OrdinalIgnoreCase).ToList(),
-            resA.Count, resB.Count, a.ActiveDrift, b.ActiveDrift, board) { SystemId = platform.SystemSlug };
+            resA.Count, resB.Count, a.ActiveDrift, b.ActiveDrift, board)
+        { SystemId = platform.SystemSlug };
     }
 
     public async Task<IReadOnlyList<ObservedEvent>> QueryEventsAsync(
@@ -556,7 +559,8 @@ public sealed class TwinQueryService(
             matchedReleases,
             matchedDeliveries,
             matchedWorkloads,
-            WithSystem(matchedEvents)) { SystemId = platform.SystemSlug };
+            WithSystem(matchedEvents))
+        { SystemId = platform.SystemSlug };
     }
 
     public static WorkBoardSummary ComputeWorkSummary(IReadOnlyList<WorkItemSnapshot> items)

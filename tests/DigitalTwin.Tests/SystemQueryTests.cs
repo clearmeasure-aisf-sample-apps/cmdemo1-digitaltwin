@@ -330,8 +330,16 @@ public sealed class MultiSystemApiTests(SqlServerFixture sql)
         {
             var delivery = new DeliveryExecutionSnapshot
             {
-                DeploymentId = "Deployments-1", TaskId = "ServerTasks-1", ProjectSlug = project, PipelineId = pipeline, StageName = "prod",
-                ReleaseVersion = version, State = "succeeded", QueuedAt = now.AddHours(-1), StartedAt = now.AddHours(-1), FinishedAt = now.AddMinutes(-50),
+                DeploymentId = "Deployments-1",
+                TaskId = "ServerTasks-1",
+                ProjectSlug = project,
+                PipelineId = pipeline,
+                StageName = "prod",
+                ReleaseVersion = version,
+                State = "succeeded",
+                QueuedAt = now.AddHours(-1),
+                StartedAt = now.AddHours(-1),
+                FinishedAt = now.AddMinutes(-50),
                 TaskUrl = $"https://example.test/{project}"
             };
             var state = StateObservations.ToEvent(StateKinds.Delivery, delivery.DeploymentId, delivery, StateObservations.ContentHash(StateKinds.Delivery, delivery), EventSourceKind.Octopus, now.AddMinutes(-50));
