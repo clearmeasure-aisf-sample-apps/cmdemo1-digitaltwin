@@ -211,6 +211,12 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
         return count;
     }
 
+    public async Task<int> CountJournalRowsWithoutSystemAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ObservedEvents.CountAsync(e => e.SystemId == null, ct);
+    }
+
     public async Task<IReadOnlyList<ObservedEvent>> QueryEventsAsync(
         DateTimeOffset? since,
         DateTimeOffset? until,

@@ -78,6 +78,15 @@ public sealed partial class ReleasePipelineTests
         Assert.Contains("vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false'", workflow, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheReplayCheckForcesOneSemanticRebuildAndStillRequiresAnIdenticalSecondPass()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
+        Assert.Contains("/api/admin/rebuild/semantics", script, StringComparison.Ordinal);
+        Assert.Contains("FORCE_QUERY=\"&force=true\"", script, StringComparison.Ordinal);
+        Assert.Contains(".lastReport.identical == true", script, StringComparison.Ordinal);
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -46,7 +46,7 @@ echo "$INTAKE" | jq -e '.depth == 0 and .deadLetterCount == 0 and .capturedTotal
 echo "== Replay check 2: rebuild from raw events twice"
 rebuild() {
   local previous="$1" status=""
-  get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false" >/dev/null
+  get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false${FORCE_QUERY:-}" >/dev/null
   for i in $(seq 1 180); do
     status=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/status")
     if echo "$status" | jq -e --arg p "$previous" '.running == false and ((.lastReport != null and .lastReport.startedAt != $p) or .lastError != null)' >/dev/null; then break; fi
@@ -77,8 +77,20 @@ pass() {
     settle
   done
 }
-FIRST=$(pass "pass 1" "" '.lastError == null and .lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0') \
-  || { echo "Rebuild pass 1 did not reproduce identical read models" >&2; exit 1; }
+# ADR-055: journal rows that name no system were written under the old semantics (ADR-052 dropped other stages' facts), so
+# live state cannot equal a rebuild once. While any are left, pass 1 is a forced rebuild that must swap with no failed raw
+# events; pass 2 must then be identical in every fingerprint, as always, so a real replay defect still fails the release.
+LEGACY=$(get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" | jq -r '.legacyJournalRows // 0')
+if [ "$LEGACY" -gt 0 ]; then
+  echo "${LEGACY} journal rows predate ADR-055 (no system): pass 1 is a forced semantic rebuild"
+  FORCE_QUERY="&force=true"
+  FIRST=$(pass "pass 1 (semantic)" "" '.lastError == null and .lastReport.swapped == true and .lastReport.rawEventsFailed == 0') \
+    || { echo "Forced semantic rebuild (pass 1) did not swap cleanly" >&2; exit 1; }
+  FORCE_QUERY=""
+else
+  FIRST=$(pass "pass 1" "" '.lastError == null and .lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0') \
+    || { echo "Rebuild pass 1 did not reproduce identical read models" >&2; exit 1; }
+fi
 SECOND=$(pass "pass 2" "$(echo "$FIRST" | jq -r .lastReport.startedAt)" '.lastError == null and .lastReport.identical == true') \
   || { echo "Rebuild pass 2 was not identical" >&2; exit 1; }
 echo "Replay checks passed: $(echo "$SECOND" | jq -r .lastReport.rawEventsReplayed) raw events replayed twice with identical results"
