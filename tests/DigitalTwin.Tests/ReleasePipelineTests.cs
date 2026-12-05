@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Projections;
+using DigitalTwin.Persistence;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -105,7 +106,7 @@ public sealed partial class ReleasePipelineTests
     [Fact]
     public void TheJournalFingerprintIndexCoversEveryColumnTheReplayCheckReads()
     {
-        var ddl = DigitalTwin.Persistence.TwinDbContext.FingerprintIndexDdl("shadow");
+        var ddl = TwinDbContext.FingerprintIndexDdl("shadow");
         foreach (var column in new[] { "OccurredAt", "EventType", "SubjectType", "SubjectId", "IdempotencyKey", "ChainId", "Outcome" })
         {
             Assert.Contains("[" + column + "]", ddl, StringComparison.Ordinal);

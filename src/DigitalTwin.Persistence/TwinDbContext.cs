@@ -38,7 +38,7 @@ public class TwinDbContext : DbContext
         CREATE INDEX [{RecentJournalIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt] DESC, [Id] DESC) WHERE [EventType] <> N'twin.state.observed';
         """;
 
-    public const string FingerprintIndexName = "IX_ObservedEvents_Fingerprint";
+    private const string FingerprintIndexName = "IX_ObservedEvents_Fingerprint";
 
     /// <summary>
     /// ADR-055: the release replay check fingerprints the whole journal (live and shadow), filtered by time and the
