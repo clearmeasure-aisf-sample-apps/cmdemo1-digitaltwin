@@ -264,14 +264,16 @@ public sealed partial class EfTwinStore
     }
 
     /// <summary>
-    /// Computed in the database from two narrow covering indexes, never the journal's data pages: scanning a few hundred MB
-    /// of payloads takes minutes on a 5 DTU tier, and this runs while live intake is paused for a rebuild swap. State
-    /// observation keys embed their content hash; type, subject and time cover the rest. Read models are fingerprinted
-    /// in full separately. BINARY_CHECKSUM is case-sensitive; CHECKSUM_AGG is order-independent.
+    /// Computed in the database in one pass over the narrow covering fingerprint index (<see cref="TwinDbContext.FingerprintIndexDdl"/>),
+    /// never the journal's data pages: scanning a few hundred MB of payloads takes minutes on the Basic (5 DTU) tier, and
+    /// this runs while live intake is paused for a rebuild swap. State observation keys embed their content hash; type,
+    /// subject and time cover the rest. Read models are fingerprinted in full separately. BINARY_CHECKSUM is
+    /// case-sensitive; CHECKSUM_AGG is order-independent.
     /// </summary>
     private static async Task<string> JournalFingerprintSqlServerAsync(TwinDbContext db, DateTimeOffset? before, JournalCompactionScope? compacted, CancellationToken ct)
     {
-        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
+        // A cold read of the index on a 5 DTU database while pollers backfill can pass five minutes; it is one read-only pass.
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(15));
         var table = JournalTable(db);
         var parameters = new List<object>();
         var conditions = new List<string>();
@@ -288,11 +290,10 @@ public sealed partial class EfTwinStore
             conditions.Add("NOT (EventType <> {" + type + "} AND OccurredAt < {" + through + "} AND NOT " + KeptLifecycleSql(compacted.Keep, parameters) + ")");
         }
         var where = conditions.Count == 0 ? "" : " WHERE " + string.Join(" AND ", conditions);
-        var keysSql = "SELECT COUNT_BIG(*) AS [Count], ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM(IdempotencyKey)), 0) AS [Checksum] FROM " + table + where;
-        var shapeSql = "SELECT COUNT_BIG(*) AS [Count], ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM(EventType, SubjectType, SubjectId, OccurredAt)), 0) AS [Checksum] FROM " + table + where;
-        var keys = await db.Database.SqlQueryRaw<JournalChecksum>(keysSql, [.. parameters]).SingleAsync(ct);
-        var shape = await db.Database.SqlQueryRaw<JournalChecksum>(shapeSql, [.. parameters]).SingleAsync(ct);
-        return $"{keys.Count}:{keys.Checksum:x8}{shape.Checksum:x8}";
+        var sql = "SELECT COUNT_BIG(*) AS [Count], ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM(IdempotencyKey)), 0) AS [Keys], " +
+                  "ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM(EventType, SubjectType, SubjectId, OccurredAt)), 0) AS [Shape] FROM " + table + where;
+        var fingerprint = await db.Database.SqlQueryRaw<JournalChecksum>(sql, [.. parameters]).SingleAsync(ct);
+        return $"{fingerprint.Count}:{fingerprint.Keys:x8}{fingerprint.Shape:x8}";
     }
 
     private static async Task<string> JournalFingerprintStreamedAsync(TwinDbContext db, DateTimeOffset? before, JournalCompactionScope? compacted, CancellationToken ct)
@@ -312,7 +313,7 @@ public sealed partial class EfTwinStore
         return $"{count}:{Convert.ToHexStringLower(hash.GetHashAndReset())[..16]}";
     }
 
-    private sealed record JournalChecksum(long Count, int Checksum);
+    private sealed record JournalChecksum(long Count, int Keys, int Shape);
 
     private static async Task<string> Fingerprint<T>(IQueryable<T> rows, Func<T, string> key, CancellationToken ct) where T : class
     {

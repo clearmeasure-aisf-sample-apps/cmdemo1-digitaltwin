@@ -38,6 +38,18 @@ public class TwinDbContext : DbContext
         CREATE INDEX [{RecentJournalIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt] DESC, [Id] DESC) WHERE [EventType] <> N'twin.state.observed';
         """;
 
+    public const string FingerprintIndexName = "IX_ObservedEvents_Fingerprint";
+
+    /// <summary>
+    /// ADR-055: the release replay check fingerprints the whole journal (live and shadow), filtered by time and the
+    /// compaction keep rule. Every column that query reads is in this one narrow index, so on the Basic (5 DTU) tier it
+    /// reads a few tens of MB of index pages instead of the journal's payload pages (Deployments-61153 timed out on dbo).
+    /// </summary>
+    public static string FingerprintIndexDdl(string schema) => $"""
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = '{FingerprintIndexName}' AND object_id = OBJECT_ID('[{schema}].[ObservedEvents]'))
+        CREATE INDEX [{FingerprintIndexName}] ON [{schema}].[ObservedEvents] ([OccurredAt]) INCLUDE ([EventType], [SubjectType], [SubjectId], [IdempotencyKey], [ChainId], [Outcome]);
+        """;
+
     /// <summary>
     /// ADR-055: the replay check counts journal rows that name no system on every release. A filtered index keeps that count
     /// instant on a small database (it is empty once every row names its system), on the live tables and on a rebuild's shadow.
