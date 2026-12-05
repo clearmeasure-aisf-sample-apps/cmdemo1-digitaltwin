@@ -97,7 +97,9 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
         foreach (var system in registry.Systems)
         {
             var partition = PartitionOf(system);
-            deliveriesBySystem[system.SystemSlug] = partition is null ? [] : await partition.GetDeliveriesAsync(300, ct);
+            // A system without a partition of its own (ADR-046 routing on read) shares the primary store; ProductionVersions
+            // keeps only its own Octopus projects.
+            deliveriesBySystem[system.SystemSlug] = await (partition ?? store).GetDeliveriesAsync(300, ct);
             driftBySystem[system.SystemSlug] = partition is null ? null : (await partition.GetDriftFindingsAsync(includeResolved: false, ct)).Count;
         }
 

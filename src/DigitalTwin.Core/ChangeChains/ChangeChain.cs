@@ -1,4 +1,3 @@
-using DigitalTwin.Core.Observation;
 
 namespace DigitalTwin.Core.ChangeChains;
 

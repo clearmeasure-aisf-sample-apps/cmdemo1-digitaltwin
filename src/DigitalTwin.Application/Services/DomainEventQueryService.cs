@@ -158,7 +158,7 @@ public sealed class DomainEventQueryService(ITwinStore store, SystemRouter route
             .ToList();
 
     /// <summary>ADR-055: releases read from one system's partition are that system's, when the system declares the release's pipeline.</summary>
-    public static IReadOnlyList<ReleaseProvenance> Provenance(IEnumerable<ReleaseSnapshot> releases, SystemRegistry registry, string systemId)
+    private static List<ReleaseProvenance> Provenance(IEnumerable<ReleaseSnapshot> releases, SystemRegistry registry, string systemId)
     {
         var system = registry.Find(systemId);
         return system is null

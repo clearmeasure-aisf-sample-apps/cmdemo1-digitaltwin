@@ -1,7 +1,6 @@
 using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
-using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Projections;
 
@@ -11,12 +10,6 @@ namespace DigitalTwin.Core.Projections;
 /// </summary>
 public sealed class StateObservationPublisher(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, string? systemId = null)
 {
-    /// <summary>
-    /// ADR-055: a publisher for one watched system's own connector compares with that system's partition (<paramref name="store"/>)
-    /// and names the system on what it captures; the default publisher (null) is the primary system's.
-    /// </summary>
-    public string? SystemId => systemId;
-
     private const int MaxEventsPerBatch = 200;
 
     /// <summary>Publishes changed entities of an upsert read model. Returns the number of changed entities.</summary>

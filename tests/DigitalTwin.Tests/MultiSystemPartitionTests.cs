@@ -1,4 +1,3 @@
-using System.Text.Json;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Core.ChangeChains;
 using DigitalTwin.Core.Connectors;
@@ -43,7 +42,7 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         _registry = SystemFixtures.TwoSystems();
         _primary = new EfTwinStore(factory, "cmdemo1");
         _partitions = new SystemPartitionStores(_primary, _registry.Systems.Select(s => s.SystemSlug).ToList(), connectionString);
-        await _partitions.InitializeAsync(default);
+        await _partitions.InitializeAsync(CancellationToken.None);
         var clock = new ManualClock(Now);
         var primaryQueries = new TwinQueryService(_primary, new TwinTimeTravel(_primary, new DisabledJournalArchive(), clock), new RateLimits(), new IdleIntake(), _registry.Primary);
         _views = new SystemViews(_registry, _partitions, primaryQueries, new RateLimits(), new IdleIntake(), clock);
@@ -159,8 +158,8 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         Assert.Same(cmdemo1, _views.Queries("cmdemo1"));
         Assert.Null(_views.Queries("nope"));
 
-        var cmdemo1Deployments = await cmdemo1.GetDeploymentsAsync(null, null, 100, null, default);
-        var contosoDeployments = await contoso.GetDeploymentsAsync(null, null, 100, null, default);
+        var cmdemo1Deployments = await cmdemo1.GetDeploymentsAsync(null, null, 100, null, CancellationToken.None);
+        var contosoDeployments = await contoso.GetDeploymentsAsync(null, null, 100, null, CancellationToken.None);
         Assert.Equal(3, cmdemo1Deployments.Count);
         Assert.All(cmdemo1Deployments, d => Assert.Equal("app-ui", d.PipelineId));
         Assert.Equal(2, contosoDeployments.Count);
@@ -168,8 +167,8 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         Assert.Equal("1.0.1", contosoDeployments.Single(d => d.DeploymentId == "Deployments-1").ReleaseVersion);
         Assert.Equal("2.4.100", cmdemo1Deployments.Single(d => d.DeploymentId == "Deployments-1").ReleaseVersion);
 
-        var cmdemo1Chains = await cmdemo1.GetChangeChainsAsync(null, 20, null, default);
-        var contosoChains = await contoso.GetChangeChainsAsync(null, 20, null, default);
+        var cmdemo1Chains = await cmdemo1.GetChangeChainsAsync(null, 20, null, CancellationToken.None);
+        var contosoChains = await contoso.GetChangeChainsAsync(null, 20, null, CancellationToken.None);
         Assert.Equal("cmdemo1", cmdemo1Chains.SystemId);
         Assert.Equal("contoso", contosoChains.SystemId);
         var uiChain = Assert.Single(cmdemo1Chains.Chains);
@@ -179,19 +178,19 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         // Every environment of each system is mirrored, so each chain reaches its own production stage.
         Assert.Equal(ChainOutcome.Delivered, uiChain.Outcome);
         Assert.Equal(ChainOutcome.Delivered, webChain.Outcome);
-        Assert.Equal(["tdd", "uat", "prod"], uiChain.Stages.Where(s => s.Status == ChainStageStatus.Succeeded && s.Kind >= ChainStageKind.Tdd).Select(s => s.Kind.ToString().ToLowerInvariant()));
+        Assert.Equal(["tdd", "uat", "prod"], uiChain.Stages.Where(s => s is { Status: ChainStageStatus.Succeeded, Kind: >= ChainStageKind.Tdd }).Select(s => s.Kind.ToString().ToLowerInvariant()));
 
-        var contosoSummary = await contoso.GetSummaryAsync(null, default);
+        var contosoSummary = await contoso.GetSummaryAsync(null, CancellationToken.None);
         Assert.Equal("contoso", contosoSummary.SystemSlug);
         Assert.Equal(["dev", "prod"], contosoSummary.Stages.Select(s => s.Stage.Name).Where(n => n is "dev" or "prod"));
         Assert.DoesNotContain(contosoSummary.Pipelines, p => p.Definition.Id == "app-ui");
         Assert.Equal("1.0.1", contosoSummary.Pipelines.Single(p => p.Definition.Id == "storefront").StageVersions["prod"]);
-        var cmdemo1Summary = await cmdemo1.GetSummaryAsync(null, default);
+        var cmdemo1Summary = await cmdemo1.GetSummaryAsync(null, CancellationToken.None);
         Assert.Equal("cmdemo1", cmdemo1Summary.SystemSlug);
         Assert.Equal("2.4.100", cmdemo1Summary.Pipelines.Single(p => p.Definition.Id == "app-ui").StageVersions["prod"]);
 
-        Assert.Equal("contoso", (await contoso.GetChainDoraAsync(28, null, null, default)).SystemId);
-        Assert.Equal("contoso", (await contoso.GetDashboardStateAsync(null, default)).SystemId);
+        Assert.Equal("contoso", (await contoso.GetChainDoraAsync(28, null, null, CancellationToken.None)).SystemId);
+        Assert.Equal("contoso", (await contoso.GetDashboardStateAsync(null, CancellationToken.None)).SystemId);
     }
 
     [Fact]
@@ -201,23 +200,23 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         var cmdemo1Fact = SystemFixtures.Event(EventSourceKind.GitHub, url: "https://github.com/clearmeasure-aisf-sample-apps/cmdemo1-workorders/pull/1", at: Now.AddMinutes(-4));
         foreach (var facts in Partitioner(_registry).Normalize(RawIntakeEvent.ForObservedBatch([contosoFact, cmdemo1Fact], EventSourceKind.GitHub, IngestionChannel.Poll, Now)))
         {
-            await _partitions.Partition(facts.SystemId).AppendEventsIfNewAsync(facts.Events, default);
+            await _partitions.Partition(facts.SystemId).AppendEventsIfNewAsync(facts.Events, CancellationToken.None);
         }
         // A row written before ADR-055 has no system: it belongs to the partition it sits in.
         var legacy = SystemFixtures.Event(EventSourceKind.GitHub, url: "https://github.com/clearmeasure-aisf-sample-apps/cmdemo1-system/pull/2", at: Now.AddMinutes(-3));
-        await new EfTwinStore(new Factory(new DbContextOptionsBuilder<TwinDbContext>().UseSqlite($"Data Source={Path.Combine(_directory, "twin.db")}").Options)).AppendEventIfNewAsync(legacy, default);
+        await new EfTwinStore(new Factory(new DbContextOptionsBuilder<TwinDbContext>().UseSqlite($"Data Source={Path.Combine(_directory, "twin.db")}").Options)).AppendEventIfNewAsync(legacy, CancellationToken.None);
 
-        var contosoEvents = await _views.Queries("contoso")!.QueryEventsAsync(null, null, null, null, null, null, 50, default);
-        var cmdemo1Events = await _views.Queries(null)!.QueryEventsAsync(null, null, null, null, null, null, 50, default);
+        var contosoEvents = await _views.Queries("contoso")!.QueryEventsAsync(null, null, null, null, null, null, 50, CancellationToken.None);
+        var cmdemo1Events = await _views.Queries(null)!.QueryEventsAsync(null, null, null, null, null, null, 50, CancellationToken.None);
         Assert.Equal(["https://github.com/contoso-retail/contoso-api/pull/7"], contosoEvents.Select(e => e.SourceUrl));
         Assert.All(contosoEvents, e => Assert.Equal("contoso", e.SystemId));
         Assert.Equal(2, cmdemo1Events.Count);
         Assert.All(cmdemo1Events, e => Assert.Equal("cmdemo1", e.SystemId));
 
         var platform = new SystemQueryService(_primary, new SystemRouter(_registry), new ManualClock(Now), _partitions);
-        var contosoRouted = await platform.GetSystemEventsAsync("contoso", Now.AddHours(-1), null, 50, default);
+        var contosoRouted = await platform.GetSystemEventsAsync("contoso", Now.AddHours(-1), null, 50, CancellationToken.None);
         Assert.Equal("contoso-retail/contoso-api", Assert.Single(contosoRouted!.Events).RepositoryId);
-        var listed = await platform.ListSystemsAsync(default);
+        var listed = await platform.ListSystemsAsync(CancellationToken.None);
         Assert.Equal(1, listed.Systems.Single(s => s.Id == "contoso").EventsLast24Hours);
         Assert.Equal(2, listed.Systems.Single(s => s.Id == "cmdemo1").EventsLast24Hours);
         // Each system's drift comes from its own partition now, so contoso reports a count instead of "not observed".
@@ -235,8 +234,8 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
             return e;
         }).ToList();
         var store = _partitions.Partition(systemId);
-        await store.AppendEventsIfNewAsync(events, default);
-        await store.ApplyStateObservationsAsync(events, default);
+        await store.AppendEventsIfNewAsync(events, CancellationToken.None);
+        await store.ApplyStateObservationsAsync(events, CancellationToken.None);
     }
 
     private static ReleaseSnapshot Release(string id, string project, string pipeline, string deployable, string version) => new()

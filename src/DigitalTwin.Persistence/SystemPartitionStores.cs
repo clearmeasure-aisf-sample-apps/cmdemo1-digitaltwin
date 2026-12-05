@@ -123,10 +123,11 @@ public sealed class PartitionTwinDbContext(DbContextOptions<PartitionTwinDbConte
 }
 
 /// <summary>EF caches one model per context type; partitions differ only by schema, so the schema is part of the key.</summary>
+// ReSharper disable once ClassNeverInstantiated.Global (EF creates it through ReplaceService)
 internal sealed class PartitionModelCacheKeyFactory : IModelCacheKeyFactory
 {
     public object Create(DbContext context, bool designTime)
         => context is PartitionTwinDbContext partition
             ? (context.GetType(), partition.PartitionSchema, designTime)
-            : (object)(context.GetType(), designTime);
+            : (context.GetType(), designTime);
 }

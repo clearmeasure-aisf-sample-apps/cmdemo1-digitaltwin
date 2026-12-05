@@ -21,9 +21,6 @@ public sealed class TwinQueryService(
 {
     private IReadOnlyList<string> ActiveStageNames => platform.DeliveryStageNames;
 
-    /// <summary>The watched system this service answers for (ADR-055): every answer carries it.</summary>
-    public string SystemId => platform.SystemSlug;
-
     public string ProductionStage => platform.ProductionStage;
 
     /// <summary>Journal rows written before ADR-055 have no system; they belong to the partition they sit in, which is this system's.</summary>

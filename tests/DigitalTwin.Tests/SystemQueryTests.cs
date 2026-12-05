@@ -174,9 +174,9 @@ public sealed class SystemQueryServiceTests : IAsyncLifetime, IAsyncDisposable
             Delivery("cmdemo1-ui", "ui", "uat", "2.4.2909", Now.AddHours(-1)),
             Delivery("contoso-web", "web", "prod", "7.1.0", Now.AddHours(-3))
         };
-        var kind = DigitalTwin.Core.Projections.StateKinds.Delivery;
+        var kind = StateKinds.Delivery;
         await _store.ApplyStateObservationsAsync(deliveries
-            .Select(d => DigitalTwin.Core.Projections.StateObservations.ToEvent(kind, kind.Key(d), d, DigitalTwin.Core.Projections.StateObservations.ContentHash(kind, d), EventSourceKind.Octopus, Now))
+            .Select(d => StateObservations.ToEvent(kind, kind.Key(d), d, StateObservations.ContentHash(kind, d), EventSourceKind.Octopus, Now))
             .ToList(), default);
 
         var view = await _queries.ListSystemsAsync(default);
@@ -345,8 +345,8 @@ public sealed class MultiSystemApiTests(SqlServerFixture sql)
             var state = StateObservations.ToEvent(StateKinds.Delivery, delivery.DeploymentId, delivery, StateObservations.ContentHash(StateKinds.Delivery, delivery), EventSourceKind.Octopus, now.AddMinutes(-50));
             state.SystemId = system;
             var store = partitions.Partition(system);
-            await store.AppendEventsIfNewAsync([state], default);
-            await store.ApplyStateObservationsAsync([state], default);
+            await store.AppendEventsIfNewAsync([state], CancellationToken.None);
+            await store.ApplyStateObservationsAsync([state], CancellationToken.None);
         }
 
         var health = await client.GetFromJsonAsync<JsonElement>("/health", Json);

@@ -1,6 +1,5 @@
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Ports;
-using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Intake;
 
@@ -11,9 +10,6 @@ namespace DigitalTwin.Core.Intake;
 /// </summary>
 public sealed class ObservedEventIntake(IIntakePublisher publisher, ITwinStore store, TimeProvider timeProvider, string? systemId = null)
 {
-    /// <summary>ADR-055: the watched system this intake captures for (its partition is <paramref name="store"/>); null is the primary.</summary>
-    public string? SystemId => systemId;
-
     private const int MaxEventsPerBatch = 200;
 
     public async Task<int> PublishAsync(

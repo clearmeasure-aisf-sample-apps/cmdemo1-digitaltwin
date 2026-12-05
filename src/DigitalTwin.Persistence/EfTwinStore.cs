@@ -14,9 +14,6 @@ namespace DigitalTwin.Persistence;
 /// <param name="systemId">The watched system whose partition this store is (ADR-055); appended facts without one are stamped with it.</param>
 public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory, string? systemId = null) : ITwinStore
 {
-    /// <summary>The system whose partition this store reads and writes; null for a store outside the partitions (a rebuild's shadow).</summary>
-    public string? SystemId => systemId;
-
     public async Task<bool> AppendEventIfNewAsync(ObservedEvent observedEvent, CancellationToken ct)
     {
         var added = await AppendEventsReturnNewAsync([observedEvent], ct);

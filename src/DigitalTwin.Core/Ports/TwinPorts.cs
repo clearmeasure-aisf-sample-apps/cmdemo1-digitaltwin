@@ -246,30 +246,3 @@ public interface ISystemStores
     /// <summary>The partition of <paramref name="systemId"/>; throws for a system that is not watched.</summary>
     ITwinStore Partition(string systemId);
 }
-
-/// <summary>A fixed set of partitions (tests, and hosts without SQL persistence).</summary>
-public sealed class FixedSystemStores : ISystemStores
-{
-    private readonly Dictionary<string, ITwinStore> _stores;
-
-    public FixedSystemStores(IReadOnlyList<(string SystemId, ITwinStore Store)> partitions)
-    {
-        ArgumentNullException.ThrowIfNull(partitions);
-        if (partitions.Count == 0)
-        {
-            throw new ArgumentException("At least one system partition is required.", nameof(partitions));
-        }
-        _stores = partitions.ToDictionary(p => p.SystemId, p => p.Store, StringComparer.OrdinalIgnoreCase);
-        SystemIds = partitions.Select(p => p.SystemId).ToList();
-        PrimarySystemId = SystemIds[0];
-    }
-
-    public string PrimarySystemId { get; }
-
-    public IReadOnlyList<string> SystemIds { get; }
-
-    public ITwinStore Partition(string systemId)
-        => _stores.TryGetValue(systemId, out var store)
-            ? store
-            : throw new KeyNotFoundException($"System '{systemId}' is not watched by this twin.");
-}

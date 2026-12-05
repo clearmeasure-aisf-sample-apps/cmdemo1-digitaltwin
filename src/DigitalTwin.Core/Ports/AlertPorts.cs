@@ -13,6 +13,7 @@ public enum AlertKind
 public sealed record TwinAlert(AlertKind Kind, string Severity, string Key, string Title, string Text, string? Url, DateTimeOffset At)
 {
     /// <summary>The watched system a change alert is about (ADR-055); null for the twin's own conditions (intake, reconciliation).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 

@@ -2,7 +2,6 @@ using DigitalTwin.Core.Connectors;
 using DigitalTwin.Application.Pipelines;
 using System.Globalization;
 using System.Reflection;
-using System.Text;
 using DigitalTwin.Api.Auth;
 using DigitalTwin.Api.Realtime;
 using DigitalTwin.Application.Connectors;

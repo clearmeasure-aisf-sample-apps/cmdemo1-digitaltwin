@@ -87,6 +87,7 @@ public sealed record DashboardStateDto(
     ChainDoraMetrics? ChainDora28Days = null)
 {
     /// <summary>The watched system this answer is about (ADR-055).</summary>
+    // ReSharper disable once UnusedAutoPropertyAccessor.Global (serialized)
     public string? SystemId { get; init; }
 }
 

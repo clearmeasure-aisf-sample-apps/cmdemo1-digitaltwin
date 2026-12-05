@@ -45,8 +45,8 @@ public static partial class PersistenceServiceCollectionExtensions
 
     /// <summary>The watched systems in configuration order; a host without a registry watches the default system only.</summary>
     private static List<string> WatchedSystemIds(IServiceProvider sp)
-        => sp.GetService<DigitalTwin.Core.Systems.SystemRegistry>()?.Systems.Select(s => s.SystemSlug).ToList()
-            ?? [sp.GetService<DigitalTwin.Core.Hierarchy.PlatformDefinition>()?.SystemSlug ?? DigitalTwin.Core.Hierarchy.PlatformDefinition.Default.SystemSlug];
+        => sp.GetService<Core.Systems.SystemRegistry>()?.Systems.Select(s => s.SystemSlug).ToList()
+            ?? [sp.GetService<Core.Hierarchy.PlatformDefinition>()?.SystemSlug ?? Core.Hierarchy.PlatformDefinition.Default.SystemSlug];
 
     public static string ResolveConnectionString(IConfiguration configuration)
         => new[]
