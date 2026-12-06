@@ -80,28 +80,64 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
-    public void TheReplayCheckForcesOneSemanticRebuildAndStillRequiresAnIdenticalSecondPass()
+    public void NoDeployStepEverStartsARebuild()
     {
-        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
-        Assert.Contains("/api/admin/rebuild/semantics", script, StringComparison.Ordinal);
-        Assert.Contains("FORCE_QUERY=\"&force=true\"", script, StringComparison.Ordinal);
-        Assert.Contains(".lastReport.identical == true", script, StringComparison.Ordinal);
+        // ADR-064: the deploy, verify and revert steps run deploy-twin.sh, verify-twin.sh and replay-check.sh. None of them
+        // starts a rebuild, and the GitHub deploy has no opt-in rebuild either.
+        var root = RepoRoot();
+        foreach (var path in new[] { "deploy/scripts/deploy-twin.sh", "deploy/scripts/verify-twin.sh", "deploy/scripts/replay-check.sh", ".github/workflows/ci-deploy.yml" })
+        {
+            var text = File.ReadAllText(Path.Combine(root, path));
+            Assert.DoesNotMatch(@"-X POST[^\n]*/api/admin/rebuild(\?|"")", text);
+            Assert.DoesNotContain("force=true", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("verify_rebuild", text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
-    public void EveryEnvironmentRunsTheBoundedReplayCheckAfterOneSemanticRebuildWhenLegacyRowsRemain()
+    public void ADeployOrRevertCancelsARunningRebuildAndProceeds()
     {
-        // ADR-057/058: tdd, uat and prod gate on the bounded check; a full double rebuild is an operator run (REPLAY_MODE=full).
+        // ADR-064: a deploy (and so a revert, which is a deploy of the previous release) is never blocked by a rebuild.
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "deploy-twin.sh"));
+        var probe = script.IndexOf("/api/admin/rebuild/status", StringComparison.Ordinal);
+        var cancel = script.IndexOf("-X POST -H \"X-Twin-Key: ${TWIN_API_KEY}\" \"https://${FQDN}/api/admin/rebuild/cancel\"", StringComparison.Ordinal);
+        var bicep = script.IndexOf("az deployment group create", StringComparison.Ordinal);
+        Assert.True(probe > 0 && probe < cancel && cancel < bicep, "the deploy probes, cancels a running rebuild, then deploys");
+        Assert.Contains("REBUILD_CANCEL_WAIT_SECONDS:-300", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Deferring", script, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"Rebuild still running[^\n]*exit 1", script);
+    }
+
+    [Fact]
+    public void EveryEnvironmentGatesOnTheBoundedReplayCheckOnly()
+    {
+        // ADR-057/058/064: tdd, uat and prod gate on the bounded check. Rows from before ADR-055 are reported with a pointer to
+        // the maintenance job, and REPLAY_MODE=full is refused here.
         var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
-        Assert.Contains("REPLAY_MODE=\"${REPLAY_MODE:-bounded}\"", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("echo full || echo bounded", script, StringComparison.Ordinal);
-        var bounded = script.IndexOf("if [ \"$REPLAY_MODE\" = \"bounded\" ]", StringComparison.Ordinal);
-        var semantic = script.IndexOf("one forced semantic rebuild", bounded, StringComparison.Ordinal);
-        var sampled = script.IndexOf("/api/admin/replay-check?window=", bounded, StringComparison.Ordinal);
-        var exit = script.IndexOf("exit 0", bounded, StringComparison.Ordinal);
-        var full = script.IndexOf("rebuild from raw events twice\"", StringComparison.Ordinal);
-        Assert.True(bounded > 0 && bounded < semantic && semantic < sampled && sampled < exit && exit < full);
+        var refuse = script.IndexOf("is not run in a deploy (ADR-064)", StringComparison.Ordinal);
+        var legacy = script.IndexOf("/api/admin/rebuild/semantics", StringComparison.Ordinal);
+        var sampled = script.IndexOf("/api/admin/replay-check?window=", StringComparison.Ordinal);
+        Assert.True(refuse > 0 && refuse < legacy && legacy < sampled);
         Assert.Contains("'.passed == true'", script, StringComparison.Ordinal);
+        Assert.Contains("twin-rebuild.sh semantic", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RebuildsRunOnlyAsTheOperatorMaintenanceJob()
+    {
+        // ADR-064: the forced semantic rebuild and the full double rebuild live in twin-rebuild.sh, run by the
+        // Twin maintenance workflow on demand.
+        var root = RepoRoot();
+        var script = File.ReadAllText(Path.Combine(root, "deploy", "scripts", "twin-rebuild.sh"));
+        Assert.Contains("/api/admin/rebuild?wait=false${force}", script, StringComparison.Ordinal);
+        Assert.Contains("\"&force=true\"", script, StringComparison.Ordinal);
+        Assert.Contains(".lastReport.identical == true", script, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/rebuild/cancel", script, StringComparison.Ordinal);
+        var workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "twin-maintenance.yml"));
+        Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
+        Assert.Contains("bash deploy/scripts/twin-rebuild.sh \"$OPERATION\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("::add-mask::", workflow, StringComparison.Ordinal);
     }
 
     [Fact]

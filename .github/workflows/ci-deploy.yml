@@ -6,11 +6,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      verify_rebuild:
-        description: Rebuild all twin state from raw events twice and require identical read models (pauses live intake while it runs)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -230,7 +225,7 @@ jobs:
           ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: bash deploy/scripts/azure-login.sh
 
-      - name: Deploy the release candidate (rebuild deferral, Bicep, revision ready)
+      - name: Deploy the release candidate (cancels a running rebuild, Bicep, revision ready)
         id: direct
         if: vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false'
         env:
@@ -281,25 +276,9 @@ jobs:
         env:
           TWIN_URL: ${{ steps.bicep.outputs.twin_url }}
           TWIN_API_KEY: ${{ secrets.TWIN_API_KEY }}
-          VERIFY_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_rebuild }}
         run: |
           set -euo pipefail
           curl -fsS -m 120 -X POST -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/backfill" | jq '{gitHubOk, octopusOk, azureOk, probesOk, activeDriftCount, notes}'
-          # Full rebuild from raw events into shadow tables (opt-in: it is IO-heavy on the 5 DTU database; intake keeps flowing).
-          # Pass 1 may re-normalize the journal after a mapping change but must reproduce identical read models;
-          # pass 2 must then be identical in every fingerprint, journal included.
-          rebuild() {
-            local previous="$1"
-            curl -fsS -X POST -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/rebuild?wait=false" >/dev/null
-            for i in $(seq 1 360); do
-              STATUS=$(curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/rebuild/status")
-              if [ "$(echo "$STATUS" | jq -r .running)" = "false" ] && [ "$(echo "$STATUS" | jq -r --arg p "$previous" '(.lastReport != null and .lastReport.startedAt != $p) or .lastError != null')" = "true" ]; then break; fi
-              if [ $((i % 12)) -eq 0 ]; then echo "$STATUS" | jq -c '{running, startedAt, rawEventsReplayedSoFar}' >&2; fi
-              sleep 5
-            done
-            echo "$STATUS" | jq '{running, lastError, report: (.lastReport | {swapped, livePausedMilliseconds, stepSeconds, failures: (.failures // [])[:5], catchUpEventsReplayed, aborted, identical, readModelsIdentical, startedAt, finishedAt, rawEventsReplayed, rawEventsFailed, journalEventsRebuilt, differences, fingerprintAfter})}' >&2
-            echo "$STATUS"
-          }
           # Storage: database usage stays well under the Basic tier's 2 GB; old raw events live in the Blob archive.
           curl -fsS -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/admin/storage" \
             | jq '{database: {usedMb: .database.usedMb, maxMb: .database.maxMb, largestTablesMb: .database.largestTablesMb}, rawIntake: {total: .rawIntake.total, deadLettered: .rawIntake.deadLettered}, archive: {enabled: .archive.enabled, days: .archive.days, oldestDay: .archive.oldestDay}}'
@@ -310,14 +289,7 @@ jobs:
             echo "::warning title=Twin capacity alarm::Database at $(echo "$STORAGE" | jq -r .database.usedMb) MB, above 1500 MB of the Basic tier's 2 GB"
             echo "- Capacity alarm (not a release gate): database at $(echo "$STORAGE" | jq -r .database.usedMb) MB" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "${VERIFY_REBUILD}" = "true" ]; then
-            FIRST=$(rebuild "")
-            echo "$FIRST" | jq -e '.lastReport.swapped == true and .lastReport.readModelsIdentical == true and .lastReport.rawEventsFailed == 0' >/dev/null
-            SECOND=$(rebuild "$(echo "$FIRST" | jq -r .lastReport.startedAt)")
-            echo "$SECOND" | jq -e '.lastReport.identical == true' >/dev/null
-          else
-            echo "Rebuild verification skipped (run this workflow manually with verify_rebuild=true)."
-          fi
+          # Rebuilds are never part of a deploy (ADR-064): run them with the "Twin maintenance" workflow.
           # Time travel: state reconstructed from the journal ten minutes ago.
           AS_OF=$(date -u -d '10 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
           curl -fsS --retry 3 --retry-all-errors --retry-delay 20 -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "${TWIN_URL}/api/state-at?asOf=${AS_OF}" \
