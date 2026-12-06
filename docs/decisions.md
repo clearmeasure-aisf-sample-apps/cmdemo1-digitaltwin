@@ -763,5 +763,6 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A run reads more of Octopus: about 15 pages per list for 14 days at current volume. It is an operator job, not a poll.
   - Webhook-only facts from before a twin's raw horizon cannot be re-read; only polled sources are reconciled.
+  - The first live backfill (1.0.340, Dec 6, 2026) made the Octopus stages of all chains equal on tdd, uat and prod, but 35 of the newest 100 chains still differed in their WorkItem and PullRequest stages: prod had seen those pull requests as they merged, while tdd and uat read only the newest 15 a repository. Inside a history window the GitHub backfill therefore also pages each repository's pull requests (GraphQL, 50 a page, newest update first, at most 20 pages) back to the window's start and publishes them as the poll's own `SourceChangeSnapshot` upserts; a chain's work item follows from its pull request's linked issue.
   - Octopus answered 429 to the first live backfill on tdd (Dec 6, 2026). Every Octopus read now waits and retries on 429 (Retry-After, else 5, 10, 20, 40 s; 5 tries), and history pages are 300 ms apart, so the backfill slows down instead of failing.
 

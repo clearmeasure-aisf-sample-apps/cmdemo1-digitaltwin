@@ -106,14 +106,81 @@ public sealed class GitHubExtraInstanceTests : IAsyncLifetime, IAsyncDisposable
         Assert.Empty(await NoDriftReconciliation.Instance.EvaluateAsync(CancellationToken.None));
     }
 
-    private GitHubSyncService Sync(StubGitHub api, CapturingPublisher capture, string token)
+    [Fact]
+    public async Task AHistoryBackfillPagesPullRequestsBackToItsWindowAndAPollReadsNone()
+    {
+        // ADR-066: 120 pull requests, one updated every hour, newest first, 50 a page. A 70-hour window reads two pages and
+        // publishes the 70 inside it (the poll's own batch query returns none here); a backfill outside a window pages nothing.
+        var api = new PagedPullRequests(At, 120);
+        var window = new HistoryBackfillWindow();
+        var capture = new CapturingPublisher();
+        using (window.Open(At.AddHours(-69.5)))
+        {
+            await Sync(api, capture, "token", window).SyncAsync(true, CancellationToken.None);
+        }
+        var repo = PlatformDefinitionTests.Contoso().GitHub.ObservedRepositories[0];
+        Assert.Equal(2, api.Pages(repo));
+        var published = capture.All().Where(e => e.SubjectType == "source-change").Select(e => e.SubjectId).ToHashSet();
+        Assert.Contains($"{repo}#0", published);
+        Assert.Contains($"{repo}#69", published);
+        Assert.DoesNotContain($"{repo}#70", published);
+
+        var none = new PagedPullRequests(At, 120);
+        await Sync(none, new CapturingPublisher(), "token", window).SyncAsync(true, CancellationToken.None);
+        Assert.Equal(0, none.Pages(repo));
+    }
+
+    private GitHubSyncService Sync(HttpMessageHandler api, CapturingPublisher capture, string token, HistoryBackfillWindow? history = null)
     {
         var clock = new ManualClock(At);
         var options = Options.Create(new GitHubOptions { Token = token });
         var contoso = PlatformDefinitionTests.Contoso();
         var client = new GitHubApiClient(new HttpFactory(api), options, clock, contoso);
         return new GitHubSyncService(client, _store, new StateObservationPublisher(capture, _store, clock), new ObservedEventIntake(capture, _store, clock),
-            options, clock, NullLogger<GitHubSyncService>.Instance, contoso);
+            options, clock, NullLogger<GitHubSyncService>.Instance, contoso, history);
+    }
+
+    /// <summary>GraphQL answers for pull request history pages (cursor = number of items already read); everything else is empty.</summary>
+    private sealed class PagedPullRequests(DateTimeOffset now, int count) : HttpMessageHandler
+    {
+        private readonly Dictionary<string, int> _pages = new(StringComparer.Ordinal);
+
+        public int Pages(string repo) => _pages.GetValueOrDefault(repo);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var body = path.EndsWith("/actions/runs", StringComparison.Ordinal) ? PipelineFixtures.Read("runs-build.json")
+                : path.EndsWith("/issues", StringComparison.Ordinal) ? "[]" : """{"data":{}}""";
+            if (path.EndsWith("/graphql", StringComparison.Ordinal) && request.Content is not null)
+            {
+                var query = JsonElement.Parse(await request.Content.ReadAsStringAsync(cancellationToken)).GetProperty("query").GetString()!;
+                if (query.Contains("pageInfo", StringComparison.Ordinal))
+                {
+                    var repo = System.Text.RegularExpressions.Regex.Match(query, "name: \"([^\"]+)\"").Groups[1].Value;
+                    _pages[repo] = _pages.GetValueOrDefault(repo) + 1;
+                    var after = System.Text.RegularExpressions.Regex.Match(query, "after: \"(\\d+)\"");
+                    var skip = after.Success ? int.Parse(after.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+                    var take = Math.Max(0, Math.Min(50, count - skip));
+                    var nodes = Enumerable.Range(skip, take).Select(i => new
+                    {
+                        number = i,
+                        title = $"PR {i}",
+                        url = $"https://x/{i}",
+                        state = "MERGED",
+                        headRefName = $"b{i}",
+                        baseRefName = "main",
+                        createdAt = (now - TimeSpan.FromHours(i + 1)).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                        updatedAt = (now - TimeSpan.FromHours(i)).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                        mergedAt = (now - TimeSpan.FromHours(i)).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                        author = new { login = "dev", __typename = "User" },
+                        mergeCommit = new { oid = $"abc{i}" }
+                    }).ToList();
+                    body = JsonSerializer.Serialize(new { data = new { repository = new { pullRequests = new { pageInfo = new { hasNextPage = skip + take < count, endCursor = (skip + take).ToString(System.Globalization.CultureInfo.InvariantCulture) }, nodes } } } });
+                }
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
     }
 
     private sealed class StubGitHub : HttpMessageHandler

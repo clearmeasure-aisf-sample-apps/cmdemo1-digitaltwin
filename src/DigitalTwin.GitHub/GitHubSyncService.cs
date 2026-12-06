@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using DigitalTwin.Core.BuildAndArtifact;
+using DigitalTwin.Core.Connectors;
 using DigitalTwin.Core.ChangeChains;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Intake;
@@ -23,7 +24,8 @@ public sealed partial class GitHubSyncService(
     ObservedEventIntake intake,
     IOptions<GitHubOptions> options,
     TimeProvider timeProvider,
-    ILogger<GitHubSyncService> logger, PlatformDefinition platform) : IGitHubSyncService
+    ILogger<GitHubSyncService> logger, PlatformDefinition platform,
+    HistoryBackfillWindow? history = null) : IGitHubSyncService
 {
     private IReadOnlyList<string> ActiveStages => platform.DeliveryStageNames;
     private static readonly string[] AllWebhookEvents = ["*"];
@@ -119,6 +121,12 @@ public sealed partial class GitHubSyncService(
                         }
                     }
                 }
+            }
+
+            // ADR-066: a history backfill also pages pull requests back to its window (the poll reads the newest 15 a repository).
+            if (fullBackfill && history?.Since is { } since && !graphQlRateLimited)
+            {
+                await AddPullRequestHistoryAsync(targetRepos, since, now, prSnapshots, ct);
             }
 
             if (repoSnapshots.Count > 0) await state.PublishAsync(StateKinds.Repository, repoSnapshots, EventSourceKind.GitHub, ct);
@@ -420,6 +428,114 @@ public sealed partial class GitHubSyncService(
         }
     }
 
+    private const int HistoryPullRequestPages = 20;
+    private const int HistoryPullRequestPageSize = 50;
+
+    /// <summary>
+    /// Pull requests updated since <paramref name="since"/>, newest first, 50 a page and at most 20 pages a repository, as the
+    /// same snapshots the poll builds. They are upserts that publish only changed content, so a repeat publishes nothing (ADR-066).
+    /// </summary>
+    private async Task AddPullRequestHistoryAsync(IReadOnlyList<string> repos, DateTimeOffset since, DateTimeOffset now, List<SourceChangeSnapshot> prSnapshots, CancellationToken ct)
+    {
+        var known = prSnapshots.Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var repo in repos)
+        {
+            ct.ThrowIfCancellationRequested();
+            var pipelineId = platform.ResolvePipelineIdFromRepository(repo);
+            string? after = null;
+            for (var page = 0; page < HistoryPullRequestPages; page++)
+            {
+                var afterClause = after is null ? "" : $", after: \"{after}\"";
+                var query = $$"""
+                query {
+                  repository(owner: "{{platform.GitHub.Org}}", name: "{{repo}}") {
+                    pullRequests(first: {{HistoryPullRequestPageSize}}{{afterClause}}, states: [OPEN, CLOSED, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }) {
+                      pageInfo { hasNextPage endCursor }
+                      nodes { number title url state headRefName baseRefName createdAt updatedAt mergedAt author { login __typename } mergeCommit { oid } }
+                    }
+                  }
+                }
+                """;
+                var res = await gh.PostGraphQlAsync(query, null, ct);
+                if (!res.Success || string.IsNullOrWhiteSpace(res.Body))
+                {
+                    break;
+                }
+                using var doc = JsonDocument.Parse(res.Body);
+                if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
+                    || !data.TryGetProperty("repository", out var repoEl) || repoEl.ValueKind != JsonValueKind.Object
+                    || !repoEl.TryGetProperty("pullRequests", out var conn))
+                {
+                    break;
+                }
+                var reachedStart = false;
+                foreach (var pr in conn.GetProperty("nodes").EnumerateArray())
+                {
+                    var snapshot = ParsePullRequest(pr, repo, "main", pipelineId, now);
+                    if (snapshot.UpdatedAt < since)
+                    {
+                        reachedStart = true;
+                        break;
+                    }
+                    if (known.Add(snapshot.Id))
+                    {
+                        prSnapshots.Add(snapshot);
+                    }
+                }
+                var pageInfo = conn.GetProperty("pageInfo");
+                if (reachedStart || !pageInfo.GetProperty("hasNextPage").GetBoolean())
+                {
+                    break;
+                }
+                after = pageInfo.GetProperty("endCursor").GetString();
+            }
+        }
+    }
+
+    private static SourceChangeSnapshot ParsePullRequest(JsonElement pr, string repoName, string defaultBranch, string pipelineId, DateTimeOffset now)
+    {
+        var num = pr.GetProperty("number").GetInt32();
+        var state = (pr.GetProperty("state").GetString() ?? "OPEN").ToLowerInvariant();
+
+        var title = pr.GetProperty("title").GetString() ?? "";
+        var author = pr.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object && au.TryGetProperty("login", out var al)
+            ? al.GetString() ?? "unknown"
+            : "unknown";
+        var authorType = pr.TryGetProperty("author", out var au2) && au2.ValueKind == JsonValueKind.Object && au2.TryGetProperty("__typename", out var at)
+            ? at.GetString() ?? ""
+            : "";
+        var branch = pr.TryGetProperty("headRefName", out var hr) ? hr.GetString() ?? "" : "";
+        var baseBranch = pr.TryGetProperty("baseRefName", out var br) ? br.GetString() ?? defaultBranch : defaultBranch;
+        var mergeSha = pr.TryGetProperty("mergeCommit", out var mc) && mc.ValueKind == JsonValueKind.Object && mc.TryGetProperty("oid", out var oid)
+            ? oid.GetString()
+            : null;
+        var createdAt = pr.TryGetProperty("createdAt", out var ca) && DateTimeOffset.TryParse(ca.GetString(), out var cdt) ? cdt.ToUniversalTime() : now;
+        var updatedAt = pr.TryGetProperty("updatedAt", out var ua) && DateTimeOffset.TryParse(ua.GetString(), out var udt) ? udt.ToUniversalTime() : now;
+        var mergedAt = pr.TryGetProperty("mergedAt", out var ma) && ma.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(ma.GetString(), out var mdt)
+            ? mdt.ToUniversalTime()
+            : (DateTimeOffset?)null;
+
+        return new SourceChangeSnapshot
+        {
+            Id = $"{repoName}#{num}",
+            Repository = repoName,
+            Number = num,
+            Title = title,
+            Url = pr.TryGetProperty("url", out var pu) ? pu.GetString() ?? "" : "",
+            State = state,
+            HeadBranch = branch,
+            BaseBranch = baseBranch,
+            Author = author,
+            IsBot = authorType == "Bot" || author.Contains("bot", StringComparison.OrdinalIgnoreCase) || author.Contains("cursor", StringComparison.OrdinalIgnoreCase) || author.Contains("copilot", StringComparison.OrdinalIgnoreCase),
+            PipelineId = pipelineId,
+            LinkedIssueNumber = ExtractIssueNumber(title, branch),
+            MergeCommitSha = mergeSha,
+            CreatedAt = createdAt,
+            UpdatedAt = updatedAt,
+            MergedAt = mergedAt
+        };
+    }
+
     private async Task<GitHubFetchResult> FetchBatchRepositoriesGraphQlAsync(
         IReadOnlyList<string> repos,
         bool fullBackfill,
@@ -594,47 +710,9 @@ public sealed partial class GitHubSyncService(
             {
                 foreach (var pr in prsArr.EnumerateArray())
                 {
-                    var num = pr.GetProperty("number").GetInt32();
-                    var state = (pr.GetProperty("state").GetString() ?? "OPEN").ToLowerInvariant();
-                    if (state == "open") openPrs++;
-
-                    var title = pr.GetProperty("title").GetString() ?? "";
-                    var author = pr.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object && au.TryGetProperty("login", out var al)
-                        ? al.GetString() ?? "unknown"
-                        : "unknown";
-                    var authorType = pr.TryGetProperty("author", out var au2) && au2.ValueKind == JsonValueKind.Object && au2.TryGetProperty("__typename", out var at)
-                        ? at.GetString() ?? ""
-                        : "";
-                    var branch = pr.TryGetProperty("headRefName", out var hr) ? hr.GetString() ?? "" : "";
-                    var baseBranch = pr.TryGetProperty("baseRefName", out var br) ? br.GetString() ?? defaultBranch : defaultBranch;
-                    var mergeSha = pr.TryGetProperty("mergeCommit", out var mc) && mc.ValueKind == JsonValueKind.Object && mc.TryGetProperty("oid", out var oid)
-                        ? oid.GetString()
-                        : null;
-                    var createdAt = pr.TryGetProperty("createdAt", out var ca) && DateTimeOffset.TryParse(ca.GetString(), out var cdt) ? cdt.ToUniversalTime() : now;
-                    var updatedAt = pr.TryGetProperty("updatedAt", out var ua) && DateTimeOffset.TryParse(ua.GetString(), out var udt) ? udt.ToUniversalTime() : now;
-                    var mergedAt = pr.TryGetProperty("mergedAt", out var ma) && ma.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(ma.GetString(), out var mdt)
-                        ? mdt.ToUniversalTime()
-                        : (DateTimeOffset?)null;
-
-                    prSnapshots.Add(new SourceChangeSnapshot
-                    {
-                        Id = $"{repoName}#{num}",
-                        Repository = repoName,
-                        Number = num,
-                        Title = title,
-                        Url = pr.TryGetProperty("url", out var pu) ? pu.GetString() ?? "" : "",
-                        State = state,
-                        HeadBranch = branch,
-                        BaseBranch = baseBranch,
-                        Author = author,
-                        IsBot = authorType == "Bot" || author.Contains("bot", StringComparison.OrdinalIgnoreCase) || author.Contains("cursor", StringComparison.OrdinalIgnoreCase) || author.Contains("copilot", StringComparison.OrdinalIgnoreCase),
-                        PipelineId = pipelineId,
-                        LinkedIssueNumber = ExtractIssueNumber(title, branch),
-                        MergeCommitSha = mergeSha,
-                        CreatedAt = createdAt,
-                        UpdatedAt = updatedAt,
-                        MergedAt = mergedAt
-                    });
+                    var snapshot = ParsePullRequest(pr, repoName, defaultBranch, pipelineId, now);
+                    if (snapshot.State == "open") openPrs++;
+                    prSnapshots.Add(snapshot);
                 }
             }
 
