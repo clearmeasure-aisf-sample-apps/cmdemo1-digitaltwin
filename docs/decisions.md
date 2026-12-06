@@ -691,3 +691,15 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - "Added by" is the commit author of the system file's first commit. For a squash merge, that is the pull request's author at the merge time, not the person who pressed merge.
   - In this slice the plan is reported, not yet applied. The next slices add retirement (stop observing, keep history readable) and the start of newly added systems.
+
+## ADR-060: A System Removed from twin-config Is Retired at Once: No Longer Observed, History Kept (#77)
+- **Context**: #77 says that when a merged change removes a system from the config, the twin stops observing it and its history stays readable as a retired system. The reconciler (ADR-059) already plans retirements.
+- **Decision**:
+  - `SystemLifecycle` holds the set of retired systems. The reconciler sets it from the last good config each time it runs. At startup it is set from the stored last good config, before the first poll. A system that is configured again is un-retired the same way.
+  - A retired system's connectors stop polling and backfilling. They stay listed in connector health with the status `Retired`.
+  - A retired system stays in the registry, in its partition and in every read model. `GET /api/systems` and the dashboard list it with `retired: true`, and its events, releases, drift and chains stay readable.
+  - The primary system is never retired. A revision that drops it is rejected with a problem that names it, and the last good config stays. Ids that the registry does not know are ignored.
+  - Webhooks that still arrive for a retired system are captured as raw events as before (nothing is lost). Removing the system's hooks is left to whoever removes the system.
+- **Trade-offs**:
+  - Retirement is in memory and is rebuilt from the stored last good config at each start. That costs nothing new in storage, but a twin with background workers off never applies it.
+  - A newly added system still starts at the next deploy (next slice).
