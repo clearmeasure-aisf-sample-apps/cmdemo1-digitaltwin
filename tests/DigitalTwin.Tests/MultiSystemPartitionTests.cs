@@ -225,6 +225,16 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         Assert.Equal(2, listed.Systems.Single(s => s.Id == "cmdemo1").EventsLast24Hours);
         // Each system's drift comes from its own partition now, so contoso reports a count instead of "not observed".
         Assert.Equal(0, listed.Systems.Single(s => s.Id == "contoso").ActiveDriftCount);
+
+        // ADR-060: a retired system stays listed with its history, marked retired.
+        var lifecycle = new SystemLifecycle(_registry);
+        lifecycle.Apply(["contoso"]);
+        var afterRetire = new SystemQueryService(_primary, new SystemRouter(_registry), new ManualClock(Now), _partitions, lifecycle);
+        var retiredList = await afterRetire.ListSystemsAsync(CancellationToken.None);
+        Assert.True(retiredList.Systems.Single(s => s.Id == "contoso").Retired);
+        Assert.Equal(1, retiredList.Systems.Single(s => s.Id == "contoso").EventsLast24Hours);
+        Assert.False(retiredList.Systems.Single(s => s.Id == "cmdemo1").Retired);
+        Assert.Single((await afterRetire.GetSystemEventsAsync("contoso", Now.AddHours(-1), null, 50, CancellationToken.None))!.Events);
     }
 
     private async Task ProjectAsync(string systemId, params object[] items)

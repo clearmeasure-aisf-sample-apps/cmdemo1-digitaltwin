@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Systems;
 using DigitalTwin.Core.Hierarchy;
 using System.Net;
 using System.Net.Http.Headers;
@@ -81,6 +82,32 @@ public sealed class ConnectorHostTests
         var health = host.GetHealth().ToDictionary(h => h.InstanceId);
         Assert.Equal(ConnectorStatus.Healthy, health["octopus:a"].Status);
         Assert.Equal(ConnectorStatus.Unhealthy, health["github:b"].Status);
+    }
+
+    [Fact]
+    public async Task ARetiredSystemsConnectorsStopPollingAndShowAsRetired()
+    {
+        var lifecycle = new SystemLifecycle(SystemFixtures.TwoSystems());
+        var contoso = new FakeConnector("octopus:contoso", ConnectorKind.Octopus, systemId: "contoso");
+        var cmdemo1 = new FakeConnector("octopus:cmdemo1", ConnectorKind.Octopus, systemId: "cmdemo1");
+        var host = new ConnectorHost([contoso, cmdemo1], new ManualClock(T0), NullLogger<ConnectorHost>.Instance, lifecycle);
+        lifecycle.Apply(["contoso"]);
+
+        Assert.True(await host.RunOnceAsync(contoso, "poll", CancellationToken.None));
+        await host.RunOnceAsync(cmdemo1, "poll", CancellationToken.None);
+        var backfilled = await host.BackfillAllAsync(null, CancellationToken.None);
+
+        Assert.Equal(0, contoso.Polls);
+        Assert.Equal(0, contoso.Backfills);
+        Assert.Equal(1, cmdemo1.Polls);
+        Assert.Equal("octopus:cmdemo1", Assert.Single(backfilled).Connector.InstanceId);
+        var health = host.GetHealth().ToDictionary(h => h.InstanceId);
+        Assert.Equal(ConnectorStatus.Retired, health["octopus:contoso"].Status);
+        Assert.Equal(ConnectorStatus.Healthy, health["octopus:cmdemo1"].Status);
+
+        lifecycle.Apply([]);
+        await host.RunOnceAsync(contoso, "poll", CancellationToken.None);
+        Assert.Equal(1, contoso.Polls);
     }
 
     [Fact]

@@ -100,21 +100,71 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
 
         Assert.Equal("pending", status.State);
         Assert.Equal(["contoso"], status.Plan!.Added);
+        Assert.Empty(status.Retired);
         Assert.Equal(Second, status.Systems.Single(s => s.SystemId == "contoso").AddedIn);
         Assert.Equal(First, status.Systems.Single(s => s.SystemId == "cmdemo1").AddedIn);
     }
 
     [Fact]
-    public async Task ARemovedSystemIsPlannedForRetirement()
+    public async Task ARemovedSystemIsRetiredAtOnceAndComesBackWhenItIsConfiguredAgain()
     {
         _source.Next = Snapshot(Second, "cmdemo1");
         using var reconciler = Reconciler(SystemFixtures.TwoSystems());
 
         var status = await reconciler.RunAsync(CancellationToken.None);
 
-        Assert.Equal("pending", status.State);
+        Assert.Equal("in-sync", status.State);
         Assert.Equal(["contoso"], status.Plan!.Retired);
-        Assert.Empty(status.Plan.Added);
+        Assert.Equal(["contoso"], status.Retired);
+        Assert.True(_lifecycle.IsRetired("CONTOSO"));
+        Assert.False(_lifecycle.IsRetired("cmdemo1"));
+
+        _source.Next = Snapshot(Second, "cmdemo1", "contoso");
+        var restored = await reconciler.RunAsync(CancellationToken.None);
+
+        Assert.Empty(restored.Retired);
+        Assert.False(_lifecycle.IsRetired("contoso"));
+    }
+
+    [Fact]
+    public async Task AStoredRetirementAppliesAtStartupBeforeGitHubIsRead()
+    {
+        _source.Next = Snapshot(Second, "cmdemo1");
+        using (var first = Reconciler(SystemFixtures.TwoSystems()))
+        {
+            await first.RunAsync(CancellationToken.None);
+        }
+
+        _source.Next = null;
+        using var restarted = Reconciler(SystemFixtures.TwoSystems());
+        var status = await restarted.ApplyStoredAsync(CancellationToken.None);
+
+        Assert.Equal("not-checked", status.State);
+        Assert.Equal(["contoso"], status.Retired);
+        Assert.True(_lifecycle.IsRetired("contoso"));
+    }
+
+    [Fact]
+    public async Task ARevisionWithoutThePrimarySystemIsRejectedAndNothingIsRetired()
+    {
+        _source.Next = Snapshot(Second, "contoso");
+        using var reconciler = Reconciler(SystemFixtures.TwoSystems());
+
+        var status = await reconciler.RunAsync(CancellationToken.None);
+
+        Assert.Equal("rejected", status.State);
+        Assert.Contains(status.Problems, p => p.Contains("'cmdemo1' cannot be removed", StringComparison.Ordinal));
+        Assert.Null(status.LastGood);
+        Assert.Empty(_lifecycle.Retired);
+    }
+
+    [Fact]
+    public void ThePrimaryAndUnknownSystemsAreNeverRetired()
+    {
+        var lifecycle = new SystemLifecycle(SystemFixtures.TwoSystems());
+
+        Assert.Equal(["contoso"], lifecycle.Apply(["cmdemo1", "contoso", "nope"]));
+        Assert.False(lifecycle.IsRetired(null));
     }
 
     [Fact]
@@ -195,7 +245,7 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
     public async Task TheHostedServiceRunsTheReconcilerOnItsScheduleAndKeepsGoingAfterAFailure()
     {
         var flaky = new FlakySource(Snapshot(First, "cmdemo1"));
-        using var reconciler = new TwinConfigReconciler(flaky, _store, Single(), new ManualClock(Now));
+        using var reconciler = new TwinConfigReconciler(flaky, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now));
         using var service = new TwinConfigHostedService(reconciler, Options.Create(new PollingOptions { EnableBackgroundWorkers = true }),
             TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TwinConfigHostedService>.Instance,
             TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(20));
@@ -224,7 +274,13 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
         Assert.Equal("not-checked", (await reconciler.GetStatusAsync(CancellationToken.None)).State);
     }
 
-    private TwinConfigReconciler Reconciler(SystemRegistry registry) => new(_source, _store, registry, new ManualClock(Now));
+    private SystemLifecycle _lifecycle = null!;
+
+    private TwinConfigReconciler Reconciler(SystemRegistry registry)
+    {
+        _lifecycle = new SystemLifecycle(registry);
+        return new(_source, _store, registry, _lifecycle, new ManualClock(Now));
+    }
 
     private static SystemRegistry Single() => new([PlatformDefinition.Cmdemo1()]);
 
