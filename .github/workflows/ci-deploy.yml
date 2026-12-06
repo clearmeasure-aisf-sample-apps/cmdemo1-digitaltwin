@@ -196,6 +196,8 @@ jobs:
       - name: Release through Octopus (tdd, uat, prod)
         env:
           OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+          # Lets octopus-release.sh renew the ~1 h OIDC access token while it follows a long deployment (same identity).
+          OCTOPUS_SERVICE_ACCOUNT_ID: ${{ vars.OCTOPUS_SERVICE_ACCOUNT_ID }}
           VERSION: ${{ needs.release-candidate.outputs.version }}
           RELEASE_NOTES: "Build ${{ github.run_number }} of ${{ github.sha }}, committed ${{ github.event.head_commit.timestamp }}"
           PACKAGE_FILE: out/cmdemo1-digitaltwin.${{ needs.release-candidate.outputs.version }}.zip
