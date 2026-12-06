@@ -20,7 +20,7 @@ public sealed class RetentionOptions
     /// Raw archive retention (ADR-065): day files older than this many days before today (UTC) are deleted, one day per call,
     /// so a rebuild replays a bounded raw history. 0 keeps every day file.
     /// </summary>
-    public int ArchiveDays { get; set; }
+    public int ArchiveDays { get; init; }
     public TimeSpan Interval { get; set; } = TimeSpan.FromHours(24);
 }
 

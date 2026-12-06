@@ -177,12 +177,12 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         Assert.Null(report!.Skipped);
         Assert.Equal(old, report.ArchiveDaysDeleted);
         Assert.Equal(today.AddDays(-2), report.ArchiveKeptFrom);
-        Assert.Equal(recent, await archive.ListDaysAsync(default));
+        Assert.Equal(recent, await archive.ListDaysAsync(CancellationToken.None));
 
         // Idempotent: a second run finds nothing older to delete.
         var second = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
         Assert.Empty(second!.ArchiveDaysDeleted!);
-        Assert.Equal(recent, await archive.ListDaysAsync(default));
+        Assert.Equal(recent, await archive.ListDaysAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
         Assert.Empty(report!.ArchiveDaysDeleted!);
         Assert.Null(report.ArchiveKeptFrom);
-        Assert.Equal([old], await archive.ListDaysAsync(default));
+        Assert.Equal([old], await archive.ListDaysAsync(CancellationToken.None));
     }
 
     [Fact]
