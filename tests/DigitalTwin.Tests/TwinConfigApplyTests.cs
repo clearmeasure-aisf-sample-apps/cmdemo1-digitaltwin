@@ -168,7 +168,8 @@ public sealed class TwinConfigApplyTests : IAsyncLifetime
 
         var status = await reconciler.RunAsync(CancellationToken.None);
 
-        Assert.Equal((["contoso"], "a problem"), (status.Startup!.Added, status.Startup.Problem));
+        Assert.Equal(["contoso"], status.Startup!.Added);
+        Assert.Equal("a problem", status.Startup.Problem);
     }
 
     [Fact]
