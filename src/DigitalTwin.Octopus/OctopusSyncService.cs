@@ -542,23 +542,23 @@ public sealed partial class OctopusSyncService(
     }
 
     /// <summary>History backfill page limits (100 items a page): deployments, releases, tasks and interruptions; audit events.</summary>
-    internal const int HistoryMaxPages = 50;
-    internal const int MaxMissingReleasesPerSync = 40;
-    internal const int HistoryMaxEventPages = 200;
+    private const int HistoryMaxPages = 50;
+    private const int MaxMissingReleasesPerSync = 40;
+    private const int HistoryMaxEventPages = 200;
 
     /// <summary>
     /// Pages an Octopus list (newest first) with take=100&amp;skip until a page ends before <paramref name="since"/> (by
     /// <paramref name="timeProperty"/>), is short, or <paramref name="maxPages"/> is reached. Returns <c>{"Items":[...]}</c>
     /// with the items at or after <paramref name="since"/> (and any without a parsable time), like a single page.
     /// </summary>
-    internal static async Task<string> GetPagedSinceAsync(HttpClient client, string path, string timeProperty, DateTimeOffset since, int maxPages, CancellationToken ct)
+    private static async Task<string> GetPagedSinceAsync(HttpClient client, string path, string timeProperty, DateTimeOffset since, int maxPages, CancellationToken ct)
     {
-        const int Take = 100;
+        const int pageSize = 100;
         var separator = path.Contains('?', StringComparison.Ordinal) ? '&' : '?';
         var items = new List<JsonElement>();
         for (var page = 0; page < maxPages; page++)
         {
-            var json = await GetRequiredAsync(client, $"{path}{separator}take={Take}&skip={page * Take}", ct);
+            var json = await GetRequiredAsync(client, $"{path}{separator}take={pageSize}&skip={page * pageSize}", ct);
             using var doc = JsonDocument.Parse(json);
             var pageItems = doc.RootElement.GetProperty("Items").EnumerateArray().ToList();
             var reachedStart = false;
@@ -572,7 +572,7 @@ public sealed partial class OctopusSyncService(
                 }
                 items.Add(item.Clone());
             }
-            if (reachedStart || pageItems.Count < Take)
+            if (reachedStart || pageItems.Count < pageSize)
             {
                 break;
             }

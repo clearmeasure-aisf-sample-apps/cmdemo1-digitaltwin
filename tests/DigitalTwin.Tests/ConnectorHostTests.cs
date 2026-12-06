@@ -420,6 +420,12 @@ public sealed class HistoryBackfillServiceTests
         Assert.Null(window.Since);
         Assert.Equal(2, report.Sources.Count);
         Assert.All(report.Sources, s => Assert.True(s.Succeeded));
+        Assert.Equal(["github:a", "octopus:a"], report.Sources.Select(s => s.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["GitHub", "Octopus"], report.Sources.Select(s => s.Kind).Order(StringComparer.Ordinal));
+        Assert.All(report.Sources, s => Assert.Null(s.Error));
+        Assert.Equal(now.AddDays(-14), report.Since);
+        Assert.Equal(now, report.StartedAt);
+        Assert.Equal(now, report.FinishedAt);
         Assert.Same(report, service.LastReport);
 
         // Days are bounded, and a second run is the same request again (the sources dedupe what it re-reads).
