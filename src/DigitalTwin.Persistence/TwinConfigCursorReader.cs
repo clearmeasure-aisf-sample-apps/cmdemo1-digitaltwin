@@ -9,7 +9,7 @@ namespace DigitalTwin.Persistence;
 /// </summary>
 public static class TwinConfigCursorReader
 {
-    public const string CursorKey = "twin-config";
+    private const string CursorKey = "twin-config";
 
     public static async Task<string?> ReadAsync(IConfiguration configuration, CancellationToken ct)
     {

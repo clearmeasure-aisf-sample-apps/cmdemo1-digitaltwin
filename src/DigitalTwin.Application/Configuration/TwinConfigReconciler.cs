@@ -50,7 +50,7 @@ public sealed class TwinConfigReconciler(
     IOptions<TwinConfigOptions>? options = null,
     TwinConfigStartup? startup = null) : IDisposable
 {
-    public const string CursorKey = "twin-config";
+    private const string CursorKey = "twin-config";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private TwinConfigStatus? _status;

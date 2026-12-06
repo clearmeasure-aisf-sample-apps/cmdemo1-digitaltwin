@@ -160,6 +160,18 @@ public sealed class TwinConfigApplyTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheConfigStatusShowsWhatStartupAdded()
+    {
+        _source.Next = Snapshot(("cmdemo1", true));
+        using var reconciler = new TwinConfigReconciler(_source, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now),
+            startup: new TwinConfigStartup(["contoso"], "a problem"));
+
+        var status = await reconciler.RunAsync(CancellationToken.None);
+
+        Assert.Equal((["contoso"], "a problem"), (status.Startup!.Added, status.Startup.Problem));
+    }
+
+    [Fact]
     public async Task TheCursorReaderReturnsNothingWhenTheDatabaseHasNoTwinTables()
     {
         var empty = $"Data Source={Path.Combine(_directory, "empty.db")}";
