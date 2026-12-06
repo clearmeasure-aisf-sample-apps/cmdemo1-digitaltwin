@@ -383,6 +383,18 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
         Assert.Equal(reads, octopus.SingleReleaseReads);
     }
 
+    [Fact]
+    public async Task AnOctopusRateLimitIsWaitedOutAndRetriedNotFailed()
+    {
+        // ADR-066: 429 with Retry-After: 0 on the first two reads of each list; the poll still completes.
+        var octopus = new PagedOctopus(TaskDetailsFixtures.At, count: 5, every: TimeSpan.FromHours(1)) { RateLimitFirst = 2 };
+        var capture = new CapturingPublisher();
+        await Sync(octopus, capture).SyncAsync(false, CancellationToken.None);
+        Assert.Equal(5, capture.All().Count(e => e.SubjectType == "delivery"));
+        Assert.True(octopus.RateLimited >= 2);
+        Assert.Equal("ok", (await _store.GetCursorsAsync(CancellationToken.None)).Single(c => c.SourceKey == "octopus").Status);
+    }
+
     private OctopusSyncService Sync(HttpMessageHandler octopus, CapturingPublisher capture, int maxTasks = 10, OctopusInstanceScope? scope = null, string apiKey = "test-key", HistoryBackfillWindow? history = null)
     {
         var clock = new ManualClock(TaskDetailsFixtures.At);
@@ -483,10 +495,23 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
 
         public int SingleReleaseReads { get; private set; }
 
+        /// <summary>How many of the first requests answer 429 with Retry-After: 0.</summary>
+        public int RateLimitFirst { get; init; }
+
+        public int RateLimited { get; private set; }
+        private int _requests;
+
         public int Pages(string list) => _pages.GetValueOrDefault(list);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (++_requests <= RateLimitFirst)
+            {
+                RateLimited++;
+                var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+                return Task.FromResult(limited);
+            }
             var path = request.RequestUri!.AbsolutePath;
             var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
             var take = int.TryParse(query["take"], out var t) ? t : 30;
