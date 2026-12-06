@@ -146,7 +146,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         var status = await app.Services.GetRequiredService<RawIntakeIndexShedder>().EvaluateAsync(default);
         Assert.True(status.Present);
         Assert.Equal(IndexSheddingAction.Restore, status.LastAction);
-        await index.CreateAsync(default);
+        await index.CreateAsync(CancellationToken.None);
         Assert.Equal(1, await app.ScalarAsync(IndexCount));
 
         // With the index back, retention is on the seek path again and finds nothing left to move.
@@ -177,7 +177,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     private static async Task Track(TwinAppFactory app, Func<Task> action)
-        => await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => action()));
+        => await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync(_ => action());
 
     public void Dispose()
     {
