@@ -715,3 +715,8 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A restart drops in-flight work. Intake is durable (raw events and queues), so nothing is lost, but the twin is unavailable for a moment.
   - Startup makes one more short database read.
+
+## ADR-063: The Default System Is the Platform File in Git, Shipped with the App (#77)
+- **Context**: #77 migration says `docs/platforms/cmdemo1.platform.json` becomes the first system entry and the built-in `PlatformDefinition.Cmdemo1()` default goes away. A twin started without `Twin:Platform` or `Twin:Systems` settings still took its system from C# code.
+- **Decision**: The Api project embeds `docs/platforms/cmdemo1.platform.json`. `PlatformConfiguration.Load` uses it when no platform or systems setting exists, so the running twin's default system comes from the file in git and fails to start if the file is missing from the build. A test keeps the file and the code definition identical.
+- **Trade-offs**: `PlatformDefinition.Cmdemo1()` and `PlatformDefinition.Default` stay in Core as the fixture that unit tests and normalizers use when a caller passes no system (about 90 uses, almost all tests). Removing them is a test refactor with no effect on the running twin, so it is not part of this change.

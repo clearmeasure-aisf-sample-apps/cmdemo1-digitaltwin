@@ -194,6 +194,15 @@ public sealed class AnotherPlatformTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public void WithoutPlatformSettingsTheTwinObservesTheCmdemo1FileShippedInTheApp()
+    {
+        var loaded = DigitalTwin.Api.Platform.PlatformConfiguration.Load(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), loaded.ToJson());
+        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), DigitalTwin.Api.Platform.PlatformConfiguration.ShippedCmdemo1().ToJson());
+    }
+
+    [Fact]
     public void ANamedPlatformFileThatDoesNotExistStopsStartup()
     {
         using var app = new TwinAppFactory("Server=unused", new Dictionary<string, string?> { ["Twin:Platform:File"] = "/nonexistent/x.platform.json" });
