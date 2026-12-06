@@ -225,10 +225,14 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
         var snapshot = await source.ReadAsync(CancellationToken.None);
 
         Assert.NotNull(snapshot);
-        Assert.Equal(new TwinConfigRevision("head123", "jpalermo", Now), snapshot.Revision);
+        Assert.Equal(new TwinConfigRevision("head123", "jpalermo", Now, 140, "merger-one"), snapshot.Revision);
+        Assert.Equal(140, snapshot.Revision.PullRequest);
+        Assert.Equal("merger-one", snapshot.Revision.MergedBy);
         Assert.Equal(["cmdemo1.system.json", "contoso.system.json"], snapshot.Files.Select(f => f.File));
         Assert.Equal("""{"systemSlug":"contoso"}""", snapshot.Platforms["docs/platforms/contoso.platform.json"]);
         Assert.Equal(new TwinConfigRevision("first-contoso", "Someone Else", Now.AddDays(-3)), snapshot.AddedIn["contoso.system.json"]);
+        // A commit GitHub cannot match to a merged pull request keeps its author only.
+        Assert.Equal(new TwinConfigRevision("first-cmdemo1", "jpalermo", Now.AddDays(-5)), snapshot.AddedIn["cmdemo1.system.json"]);
         Assert.Empty(TwinConfigValidator.Validate(snapshot.Files, p => snapshot.Platforms.GetValueOrDefault(p)));
         Assert.DoesNotContain(github.Paths, p => p.Contains("README", StringComparison.Ordinal));
     }
@@ -342,6 +346,10 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
                     => Commits(("head123", "jpalermo", null, Now), ("first-cmdemo1", "jpalermo", null, Now.AddDays(-5))),
                 _ when path.StartsWith(repo + "commits?path=twin-config/systems/contoso", StringComparison.Ordinal)
                     => Commits(("first-contoso", null, "Someone Else", Now.AddDays(-3))),
+                _ when path == repo + "commits/head123/pulls"
+                    => """[{"number":139,"merged_at":null},{"number":140,"merged_at":"2026-12-05T20:00:00Z"}]""",
+                _ when path == repo + "pulls/140" => """{"number":140,"merged_by":{"login":"merger-one"}}""",
+                _ when path == repo + "commits/first-contoso/pulls" => "[]",
                 _ when path == repo + "contents/twin-config/systems?ref=head123"
                     => """[{"name":"README.md"},{"name":"contoso.system.json"},{"name":"cmdemo1.system.json"}]""",
                 _ when path == repo + "contents/twin-config/systems/cmdemo1.system.json?ref=head123"

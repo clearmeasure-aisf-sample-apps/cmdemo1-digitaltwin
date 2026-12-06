@@ -4,8 +4,11 @@ using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Configuration;
 
-/// <summary>A commit of the twin's GitOps config: its SHA, who made it and when (#77).</summary>
-public sealed record TwinConfigRevision(string Sha, string? Author, DateTimeOffset? At);
+/// <summary>
+/// A commit of the twin's GitOps config: its SHA, who made it and when (#77), and, when it came from a pull request, that pull
+/// request and who merged it (ADR-062).
+/// </summary>
+public sealed record TwinConfigRevision(string Sha, string? Author, DateTimeOffset? At, int? PullRequest = null, string? MergedBy = null);
 
 /// <summary>The twin config read at one revision: the system files, the platform files they name, and the revision that added each file.</summary>
 public sealed record TwinConfigSnapshot(
@@ -20,8 +23,25 @@ public interface ITwinConfigSource
     Task<TwinConfigSnapshot?> ReadAsync(CancellationToken ct);
 }
 
-/// <summary>One system in the last good config, with the revision that added it.</summary>
-public sealed record TwinConfigSystem(string SystemId, string File, TwinConfigRevision? AddedIn, bool Active = true);
+/// <summary>One system in the last good config, with the revision that added it and its health window override (ADR-062), if any.</summary>
+public sealed record TwinConfigSystem(string SystemId, string File, TwinConfigRevision? AddedIn, bool Active = true, int? HealthWindowMinutes = null);
+
+/// <summary>
+/// The overrides of the last good twin config (#77, ADR-062): only what cannot be discovered. The translator reads each system's
+/// health window from here; a new config revision changes it at once, without a restart.
+/// </summary>
+public sealed class TwinOverrides
+{
+    private volatile IReadOnlyDictionary<string, TimeSpan> _healthWindows = new Dictionary<string, TimeSpan>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The health window of each system whose config sets <c>overrides.healthWindowMinutes</c>.</summary>
+    public IReadOnlyDictionary<string, TimeSpan> HealthWindows => _healthWindows;
+
+    public void Apply(IEnumerable<TwinConfigSystem> systems)
+        => _healthWindows = systems
+            .Where(s => s.HealthWindowMinutes is > 0)
+            .ToDictionary(s => s.SystemId, s => TimeSpan.FromMinutes(s.HealthWindowMinutes.GetValueOrDefault()), StringComparer.OrdinalIgnoreCase);
+}
 
 /// <summary>What applying the config changes on a running twin: systems to start observing, to retire, and to keep.</summary>
 public sealed record TwinConfigPlan(IReadOnlyList<string> Added, IReadOnlyList<string> Retired, IReadOnlyList<string> Kept)
@@ -37,7 +57,7 @@ public static class TwinConfigReconciliation
     /// <summary>The systems in a validated snapshot, ordered by id.</summary>
     public static IReadOnlyList<TwinConfigSystem> Systems(TwinConfigSnapshot snapshot)
         => [.. snapshot.Files
-            .Select(f => new TwinConfigSystem(SystemId(f.Json), f.File, snapshot.AddedIn.GetValueOrDefault(f.File), IsActive(f.Json)))
+            .Select(f => new TwinConfigSystem(SystemId(f.Json), f.File, snapshot.AddedIn.GetValueOrDefault(f.File), IsActive(f.Json), HealthWindowMinutes(f.Json)))
             .OrderBy(s => s.SystemId, StringComparer.Ordinal)];
 
     /// <summary>Running systems missing from the config are retired; configured systems the twin does not run yet are added.</summary>
@@ -110,6 +130,15 @@ public static class TwinConfigReconciliation
     {
         using var doc = JsonDocument.Parse(json, Options);
         return !doc.RootElement.TryGetProperty("active", out var active) || active.ValueKind != JsonValueKind.False;
+    }
+
+    private static int? HealthWindowMinutes(string json)
+    {
+        using var doc = JsonDocument.Parse(json, Options);
+        return doc.RootElement.TryGetProperty("overrides", out var overrides) && overrides.ValueKind == JsonValueKind.Object
+            && overrides.TryGetProperty("healthWindowMinutes", out var minutes) && minutes.ValueKind == JsonValueKind.Number && minutes.TryGetInt32(out var value)
+            ? value
+            : null;
     }
 
     private static string SystemId(string json)
