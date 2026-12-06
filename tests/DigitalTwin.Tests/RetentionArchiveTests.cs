@@ -67,7 +67,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         Assert.Equal(await app.ScalarAsync("SELECT MAX(sequence) FROM twin.raw_intake_events"), latest[1].Sequence);
         var replay = await (await client.PostAsync("/api/admin/replay-check?window=500", null)).Content.ReadFromJsonAsync<BoundedReplayReport>();
         Assert.True(replay!.Passed);
-        Assert.InRange((long)replay.RawEvents, 1, totalRows);
+        Assert.InRange(replay.RawEvents, 1, totalRows);
         Assert.Equal(replay.PassA, replay.PassB);
 
         var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
