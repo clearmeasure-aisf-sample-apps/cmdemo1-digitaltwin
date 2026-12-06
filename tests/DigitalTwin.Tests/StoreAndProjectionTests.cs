@@ -86,6 +86,36 @@ public sealed class StoreAndProjectionTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task AnIdempotencyKeyLongerThanTheColumnIsFoundByTheKeyTheCallerHas()
+    {
+        // Azure Resource Graph change keys run past the 256-character column and are stored hash-suffixed; the bounded
+        // replay check and the intake ask with the full key and must find them (OD-15: 2,259 false "missing" facts in uat).
+        var longKey = "azure-arg:/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cmdemo1-nonprod/providers/"
+            + "Microsoft.OperationalInsights/workspaces/log-cmdemo1-twin/providers/Microsoft.Resources/changes/08584050967433715807_6e147669-ef33-4d3f-a7a6-7b1b523eb309";
+        var otherLongKey = longKey[..^1] + "0";
+        Assert.True(longKey.Length > 256);
+        var ev = new ObservedEvent
+        {
+            EventId = "arg-1",
+            IdempotencyKey = longKey,
+            Source = EventSourceKind.Azure,
+            SourceEventId = "arg-1",
+            EventType = "twin.azure.resource.update",
+            SubjectType = "azure-resource",
+            SubjectId = "log-cmdemo1-twin",
+            Predicate = "ResourceChanged",
+            OccurredAt = DateTimeOffset.UtcNow,
+            IngestedAt = DateTimeOffset.UtcNow,
+            Summary = "Resource changed"
+        };
+
+        Assert.True(await _store.AppendEventIfNewAsync(ev, CancellationToken.None));
+
+        var existing = await _store.FindExistingIdempotencyKeysAsync([longKey, otherLongKey, "github:unknown"], CancellationToken.None);
+        Assert.Equal([longKey], existing);
+    }
+
+    [Fact]
     public async Task DuplicateKeysKeepTheEarliestObservationRegardlessOfProcessingOrder()
     {
         static ObservedEvent Observation(DateTimeOffset ingestedAt, string summary) => new()
