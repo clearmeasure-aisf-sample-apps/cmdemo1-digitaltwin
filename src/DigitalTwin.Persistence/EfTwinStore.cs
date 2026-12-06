@@ -139,6 +139,24 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
         return e;
     }
 
+    /// <summary>Each requested key's stored form (hash-suffixed when longer than the column) mapped to the requested keys.</summary>
+    private async Task<Dictionary<string, List<string>>> StoredIdempotencyKeysAsync(IReadOnlyCollection<string> idempotencyKeys, CancellationToken ct)
+    {
+        var limits = await GetObservedEventColumnLimitsAsync(ct);
+        var max = limits.TryGetValue(nameof(ObservedEvent.IdempotencyKey), out var limit) ? limit : int.MaxValue;
+        var stored = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var key in idempotencyKeys.Distinct(StringComparer.Ordinal))
+        {
+            var storedKey = key.Length > max ? HashSuffixed(key, max) : key;
+            if (!stored.TryGetValue(storedKey, out var asked))
+            {
+                stored[storedKey] = asked = [];
+            }
+            asked.Add(key);
+        }
+        return stored;
+    }
+
     private static string HashSuffixed(string value, int max)
     {
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)))[..16];
@@ -186,15 +204,24 @@ public sealed partial class EfTwinStore(IDbContextFactory<TwinDbContext> factory
             return result;
         }
 
+        // Keys longer than the column are stored hash-suffixed (FitToColumns), so look them up by their stored form and
+        // answer with the caller's key; otherwise every long key (Azure Resource Graph changes) reads as missing.
+        var stored = await StoredIdempotencyKeysAsync(idempotencyKeys, ct);
         await using var db = await factory.CreateDbContextAsync(ct);
-        foreach (var chunk in idempotencyKeys.Distinct(StringComparer.Ordinal).Chunk(500))
+        foreach (var chunk in stored.Keys.Chunk(500))
         {
             var found = await db.ObservedEvents
                 .AsNoTracking()
                 .Where(e => chunk.Contains(e.IdempotencyKey))
                 .Select(e => e.IdempotencyKey)
                 .ToListAsync(ct);
-            result.UnionWith(found);
+            foreach (var key in found)
+            {
+                if (stored.TryGetValue(key, out var asked))
+                {
+                    result.UnionWith(asked);
+                }
+            }
         }
         return result;
     }
