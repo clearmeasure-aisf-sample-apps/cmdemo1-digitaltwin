@@ -1,7 +1,7 @@
 namespace DigitalTwin.Core.Systems;
 
 /// <summary>
-/// Which mirrored systems are retired (#77, ADR-059): removed from the twin's config, so the twin stops observing them while their
+/// Which mirrored systems are retired (#77, ADR-060): removed from the twin's config, so the twin stops observing them while their
 /// history stays readable. The primary system is never retired, and ids the registry does not know are ignored.
 /// </summary>
 public sealed class SystemLifecycle(SystemRegistry registry)

@@ -1,3 +1,5 @@
+using DigitalTwin.Application.Workers;
+using DigitalTwin.Application.Services;
 using System.Net;
 using System.Text;
 using DigitalTwin.Application.Configuration;
@@ -239,6 +241,39 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
         Assert.Null(await source.ReadAsync(CancellationToken.None));
     }
 
+    [Fact]
+    public async Task TheHostedServiceRunsTheReconcilerOnItsScheduleAndKeepsGoingAfterAFailure()
+    {
+        var flaky = new FlakySource(Snapshot(First, "cmdemo1"));
+        using var reconciler = new TwinConfigReconciler(flaky, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now));
+        using var service = new TwinConfigHostedService(reconciler, Options.Create(new PollingOptions { EnableBackgroundWorkers = true }),
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TwinConfigHostedService>.Instance,
+            TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(20));
+
+        await service.StartAsync(CancellationToken.None);
+        await TwinAppFactory.WaitUntilAsync(async () => (await reconciler.GetStatusAsync(CancellationToken.None)).State == "in-sync",
+            TimeSpan.FromSeconds(10), "the reconciler runs again after a failed run");
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, flaky.Failures);
+    }
+
+    [Fact]
+    public async Task TheHostedServiceDoesNothingWithBackgroundWorkersOff()
+    {
+        _source.Next = Snapshot(First, "cmdemo1");
+        using var reconciler = Reconciler(Single());
+        using var service = new TwinConfigHostedService(reconciler, Options.Create(new PollingOptions { EnableBackgroundWorkers = false }),
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TwinConfigHostedService>.Instance,
+            TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(20));
+
+        await service.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal("not-checked", (await reconciler.GetStatusAsync(CancellationToken.None)).State);
+    }
+
     private SystemLifecycle _lifecycle = null!;
 
     private TwinConfigReconciler Reconciler(SystemRegistry registry)
@@ -258,6 +293,22 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
 
     private static GitHubApiClient Client(HttpMessageHandler handler)
         => new(new HttpFactory(handler), Options.Create(new GitHubOptions()), new ManualClock(Now), PlatformDefinition.Cmdemo1());
+
+    /// <summary>Fails its first read, then returns the snapshot.</summary>
+    private sealed class FlakySource(TwinConfigSnapshot snapshot) : ITwinConfigSource
+    {
+        public int Failures { get; private set; }
+
+        public Task<TwinConfigSnapshot?> ReadAsync(CancellationToken ct)
+        {
+            if (Failures == 0)
+            {
+                Failures++;
+                throw new HttpRequestException("GitHub is down");
+            }
+            return Task.FromResult<TwinConfigSnapshot?>(snapshot);
+        }
+    }
 
     private sealed class FakeSource : ITwinConfigSource
     {

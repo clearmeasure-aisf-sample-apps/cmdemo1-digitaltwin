@@ -17,7 +17,7 @@ Created and owned by the twin (`deploy/octopus/terraform`):
 | Preflight release candidate | tdd, uat, prod | Gate. The image `cmdemo1/digitaltwin:<release>` must be in ACR. A Bicep what-if of the release for this environment's twin must delete nothing |
 | Deploy twin | tdd, uat, prod | `deploy/scripts/deploy-twin.sh` with `TWIN_ENVIRONMENT` = the Octopus environment: waits out a running rebuild, deploys, and waits until the revision serves the release number |
 | Register hooks and subscriptions | prod | `scripts/register-hooks.sh`, idempotent |
-| Verify twin | tdd, uat, prod | `deploy/scripts/verify-twin.sh`: Healthy, serving this release, MCP answering; capacity alarms. tdd and uat also run `deploy/scripts/replay-check.sh` |
+| Verify twin | tdd, uat, prod | `deploy/scripts/verify-twin.sh`: Healthy, serving this release, MCP answering; capacity alarms. tdd and uat also run `deploy/scripts/replay-check.sh` (bounded check, after one forced semantic rebuild while legacy rows remain; ADR-058) |
 
 ### One Twin Instance per Environment (#77)
 

@@ -23,7 +23,7 @@ using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 var deployedSystems = SystemsConfiguration.Load(builder.Configuration);
-// #77, ADR-060: systems that the stored last good twin-config adds start with this process.
+// #77, ADR-061: systems that the stored last good twin-config adds start with this process.
 var (systems, configAddedSystems, configStartupProblem) = TwinConfigReconciler.WithStoredSystems(
     deployedSystems, await TwinConfigCursorReader.ReadAsync(builder.Configuration, CancellationToken.None));
 // Single-system pollers and views take the primary system explicitly (#79); there is no ambient platform.

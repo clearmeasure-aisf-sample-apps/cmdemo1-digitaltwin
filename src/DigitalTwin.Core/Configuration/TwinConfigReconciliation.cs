@@ -67,7 +67,7 @@ public static class TwinConfigReconciliation
     }
 
     /// <summary>
-    /// The running registry plus the configured systems it does not have yet (ADR-060), each built from its platform file. When a
+    /// The running registry plus the configured systems it does not have yet (ADR-061), each built from its platform file. When a
     /// platform file is missing or does not build, or the combined registry is invalid, the running registry is returned unchanged
     /// with the reason.
     /// </summary>

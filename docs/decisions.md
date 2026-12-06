@@ -669,7 +669,16 @@ Following the domain research in the prompt's prior-art references:
   - A merge to `main` no longer proves that a full rebuild reproduces the read models. A defect that only shows on older events, or only in projection rebuild (not normalization), is caught at the next uat promotion, not at merge.
   - The tdd verify drops from about an hour to a few minutes, so merges no longer queue behind it.
 
-## ADR-058: A Twin Config Reconciler Reads twin-config from the Twin Repository and Keeps the Last Good Revision (#77)
+## ADR-058: uat (and Any Environment) Gates on the Bounded Replay Check; One Forced Semantic Rebuild First While Legacy Rows Remain
+- **Context**: ADR-057 kept the full double rebuild in uat. With every stage mirrored (ADR-055) on the Basic tier (decided Nov 22, 2026), the full double rebuild takes 75-105 minutes and saturates the database (97-100% DTU, bound by data reads). On Dec 5, 2026, uat failed it on SQL timeouts (Deployments-61153, -61156, -61167) while tdd passed it once in 104 minutes (Deployments-61164). Jeffrey chose to keep Basic and bound the uat check instead (Dec 5, 8:05 PM CT).
+- **Decision**:
+  - `replay-check.sh` runs the bounded check in every environment by default: tdd's window is 2000 raw events, uat's 5000. `REPLAY_MODE=full` keeps the full double rebuild as an operator run.
+  - While journal rows from before ADR-055 remain (`/api/admin/rebuild/semantics`), the bounded check first runs one forced semantic rebuild, which must swap with no failed raw events. That includes rows written by a revert to an older build.
+  - Journal compaction reads lifecycle candidates one UTC day per query, with longer command timeouts. A rebuild compacts from the start of history, and a single scan timed out at 5 minutes on a saturated Basic database.
+  - prod's Verify step has no replay check. After a prod rollout, the operator runs the forced rebuild and the bounded check against prod.
+- **Trade-offs**: A full replay is no longer proven at every promotion. A defect that only shows in projection rebuild of old events is caught by the forced semantic rebuild (which must replay every raw event without failure) or by an operator full run, not by the identical-twice comparison of the whole history.
+
+## ADR-059: A Twin Config Reconciler Reads twin-config from the Twin Repository and Keeps the Last Good Revision (#77)
 - **Context**: #77 asks for the twin's systems and connectors to be managed as code. `twin-config/` and its validator (#124) check a pull request. The running twin still had no view of which revision it follows, who added each system, or whether a bad revision was kept out.
 - **Decision**:
   - `TwinConfigReconciler` runs two minutes after start and then every ten minutes. It can also be run on demand with `POST /api/admin/config/reconcile`.
@@ -683,8 +692,8 @@ Following the domain research in the prompt's prior-art references:
   - "Added by" is the commit author of the system file's first commit. For a squash merge, that is the pull request's author at the merge time, not the person who pressed merge.
   - In this slice the plan is reported, not yet applied. The next slices add retirement (stop observing, keep history readable) and the start of newly added systems.
 
-## ADR-059: A System Removed from twin-config Is Retired at Once: No Longer Observed, History Kept (#77)
-- **Context**: #77 says that when a merged change removes a system from the config, the twin stops observing it and its history stays readable as a retired system. The reconciler (ADR-058) already plans retirements.
+## ADR-060: A System Removed from twin-config Is Retired at Once: No Longer Observed, History Kept (#77)
+- **Context**: #77 says that when a merged change removes a system from the config, the twin stops observing it and its history stays readable as a retired system. The reconciler (ADR-059) already plans retirements.
 - **Decision**:
   - `SystemLifecycle` holds the set of retired systems. The reconciler sets it from the last good config each time it runs. At startup it is set from the stored last good config, before the first poll. A system that is configured again is un-retired the same way.
   - A retired system's connectors stop polling and backfilling. They stay listed in connector health with the status `Retired`.
@@ -695,13 +704,13 @@ Following the domain research in the prompt's prior-art references:
   - Retirement is in memory and is rebuilt from the stored last good config at each start. That costs nothing new in storage, but a twin with background workers off never applies it.
   - A newly added system still starts at the next deploy (next slice).
 
-## ADR-060: A System Added to twin-config Starts with One Restart, Read from the Stored Last Good Config (#77)
+## ADR-061: A System Added to twin-config Starts with One Restart, Read from the Stored Last Good Config (#77)
 - **Context**: #77 says that once a pull request adding a system is merged, the twin starts mirroring it without being redeployed. The system registry, the partitions and the connector instances are built once, at startup. Making all of them change at run time would touch most of the service.
 - **Decision**:
-  - The last good config (ADR-058) also stores each system's platform file.
+  - The last good config (ADR-059) also stores each system's platform file.
   - At startup, `TwinConfigCursorReader` reads it before the service container is built. `TwinConfigReconciler.WithStoredSystems` adds the configured systems the deployment does not have, each built from its platform file with `PlatformDefinition.FromJson`, after the deployed systems, so the primary does not change. If anything fails (no stored config, an unreadable platform, a registry conflict), the twin starts with its deployed systems, and `GET /api/config` shows the reason under `startup`.
   - When a valid revision adds systems that do build, the reconciler stores the revision as `restartedFor` and stops the process once. Container Apps starts it again with the added systems, and their partitions are created at startup as usual. One restart per revision means a system that still does not start cannot cause a restart loop. `Twin:Config:RestartToApply=false` turns the restart off, and the system then starts at the next deploy.
-  - A system file can say `"active": false`. The system stays in the config but is not started, and it is retired if it was running (ADR-059). `contoso` is marked inactive because it is an example system and must not start anywhere.
+  - A system file can say `"active": false`. The system stays in the config but is not started, and it is retired if it was running (ADR-060). `contoso` is marked inactive because it is an example system and must not start anywhere.
   - Configured systems still need their extra connector instances in deployment config (ADR-047) to poll with their own credentials. Until then, they are mirrored from the default connectors' facts that route to them.
 - **Trade-offs**:
   - A restart drops in-flight work. Intake is durable (raw events and queues), so nothing is lost, but the twin is unavailable for a moment.

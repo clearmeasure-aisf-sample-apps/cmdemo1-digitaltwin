@@ -325,7 +325,7 @@ public static class TwinApiEndpoints
             return Results.Ok(new { legacyJournalRows = legacy, semanticRebuildRequired = legacy > 0 });
         });
 
-        // #77, ADR-058: the twin's GitOps config: last good revision, its systems and who added them, and the plan against this twin.
+        // #77, ADR-059: the twin's GitOps config: last good revision, its systems and who added them, and the plan against this twin.
         protectedApi.MapGet("/config", async (TwinConfigReconciler reconciler, CancellationToken ct) => Results.Ok(await reconciler.GetStatusAsync(ct)));
         protectedApi.MapPost("/admin/config/reconcile", async (TwinConfigReconciler reconciler, CancellationToken ct) => Results.Ok(await reconciler.RunAsync(ct)));
 

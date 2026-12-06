@@ -8,21 +8,21 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalTwin.Application.Configuration;
 
-/// <summary>
-/// Where the twin's config stands (#77). <see cref="State"/> is <c>in-sync</c>, <c>pending</c> (the last good config adds systems
-/// this twin does not run yet), <c>rejected</c> (the latest revision failed validation, so the last good config stays),
-/// <c>restarting</c> (to start added systems, ADR-060), <c>unreachable</c> or <c>not-checked</c>. Systems the last good config removed
-/// are retired at once (ADR-059).
-/// </summary>
-/// <summary>How the twin follows its config (ADR-060). <see cref="RestartToApply"/>: restart once to start systems a new revision adds.</summary>
+/// <summary>How the twin follows its config (ADR-061). <see cref="RestartToApply"/>: restart once to start systems a new revision adds.</summary>
 public sealed class TwinConfigOptions
 {
     public bool RestartToApply { get; set; } = true;
 }
 
-/// <summary>What this process added at startup from the stored last good config (ADR-060), and why it could not, if it could not.</summary>
+/// <summary>What this process added at startup from the stored last good config (ADR-061), and why it could not, if it could not.</summary>
 public sealed record TwinConfigStartup(IReadOnlyList<string> Added, string? Problem);
 
+/// <summary>
+/// Where the twin's config stands (#77). <see cref="State"/> is <c>in-sync</c>, <c>pending</c> (the last good config adds systems
+/// this twin does not run yet), <c>rejected</c> (the latest revision failed validation, so the last good config stays),
+/// <c>restarting</c> (to start added systems, ADR-061), <c>unreachable</c> or <c>not-checked</c>. Systems the last good config removed
+/// are retired at once (ADR-060).
+/// </summary>
 public sealed record TwinConfigStatus(
     string State,
     DateTimeOffset? CheckedAt,
@@ -35,7 +35,7 @@ public sealed record TwinConfigStatus(
     TwinConfigStartup? Startup = null);
 
 /// <summary>
-/// The twin config reconciler (#77, ADR-058). Each run reads the latest config revision and validates it with
+/// The twin config reconciler (#77, ADR-059). Each run reads the latest config revision and validates it with
 /// <see cref="TwinConfigValidator"/>. A valid revision becomes the last good config (kept in the store, so it survives restarts)
 /// and is compared with the systems this twin runs. An invalid revision is rejected with its problems, and the last good config
 /// stays in force.
@@ -80,7 +80,7 @@ public sealed class TwinConfigReconciler(
 
             var good = new LastGood(snapshot.Revision, TwinConfigReconciliation.Systems(snapshot), TwinConfigReconciliation.PlatformsBySystem(snapshot), lastGood?.RestartedFor);
             var (_, added, problem) = TwinConfigReconciliation.WithAddedSystems(registry, TwinConfigReconciliation.ActiveIds(good.Systems), good.Platforms ?? new Dictionary<string, string>());
-            // ADR-060: added systems start on a restart, which reads the stored last good config. Restart once per revision, so a
+            // ADR-061: added systems start on a restart, which reads the stored last good config. Restart once per revision, so a
             // system that still does not start cannot cause a restart loop.
             var restart = added.Count > 0 && lifetime is not null && (options?.Value.RestartToApply ?? true) && good.RestartedFor != good.Revision.Sha;
             if (restart)
@@ -125,7 +125,7 @@ public sealed class TwinConfigReconciler(
     private TwinConfigStatus Status(string? state, DateTimeOffset? checkedAt, LastGood? good, TwinConfigRevision? rejected, IReadOnlyList<string> problems)
     {
         var plan = good is null ? null : TwinConfigReconciliation.Plan(registry.Systems.Select(s => s.SystemSlug), TwinConfigReconciliation.ActiveIds(good.Systems));
-        // ADR-059: the last good config's retirements apply at once; systems it adds start at the next deploy.
+        // ADR-060: the last good config's retirements apply at once; ADR-061: systems it adds start with one restart.
         var retired = plan is null ? lifecycle.Retired.Order(StringComparer.OrdinalIgnoreCase).ToList() : lifecycle.Apply(plan.Retired);
         var resolved = state ?? (plan!.Added.Count == 0 ? "in-sync" : "pending");
         return new TwinConfigStatus(resolved, checkedAt, good?.Revision, good?.Systems ?? [], plan, rejected, problems, retired, startup);
@@ -138,7 +138,7 @@ public sealed class TwinConfigReconciler(
     }
 
     /// <summary>
-    /// At startup (ADR-060): the deployed registry plus the systems the stored last good config adds. Returns the deployed registry
+    /// At startup (ADR-061): the deployed registry plus the systems the stored last good config adds. Returns the deployed registry
     /// unchanged, with the reason, when nothing is stored or the added systems do not build.
     /// </summary>
     public static (SystemRegistry Registry, IReadOnlyList<string> Added, string? Problem) WithStoredSystems(SystemRegistry deployed, string? storedLastGood)

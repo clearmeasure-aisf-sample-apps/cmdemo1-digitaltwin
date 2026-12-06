@@ -12,7 +12,7 @@ using Xunit;
 
 namespace DigitalTwin.Tests;
 
-/// <summary>#77, ADR-060: systems a merged twin-config adds start with one restart, from the stored last good config.</summary>
+/// <summary>#77, ADR-061: systems a merged twin-config adds start with one restart, from the stored last good config.</summary>
 public sealed class TwinConfigApplyTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 5, 21, 0, 0, TimeSpan.Zero);

@@ -226,7 +226,7 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         // Each system's drift comes from its own partition now, so contoso reports a count instead of "not observed".
         Assert.Equal(0, listed.Systems.Single(s => s.Id == "contoso").ActiveDriftCount);
 
-        // ADR-059: a retired system stays listed with its history, marked retired.
+        // ADR-060: a retired system stays listed with its history, marked retired.
         var lifecycle = new SystemLifecycle(_registry);
         lifecycle.Apply(["contoso"]);
         var afterRetire = new SystemQueryService(_primary, new SystemRouter(_registry), new ManualClock(Now), _partitions, lifecycle);

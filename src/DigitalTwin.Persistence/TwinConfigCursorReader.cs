@@ -4,7 +4,7 @@ using Microsoft.Extensions.Configuration;
 namespace DigitalTwin.Persistence;
 
 /// <summary>
-/// Reads the stored last good twin config (ADR-060) before the service container is built, so systems a merged config added start
+/// Reads the stored last good twin config (ADR-061) before the service container is built, so systems a merged config added start
 /// with this process. Any failure (no database yet, no table, a timeout) returns null and the twin starts with its deployed systems.
 /// </summary>
 public static class TwinConfigCursorReader
