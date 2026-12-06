@@ -15,9 +15,9 @@ Created and owned by the twin (`deploy/octopus/terraform`):
 | Step | Environments | What it does |
 | --- | --- | --- |
 | Preflight release candidate | tdd, uat, prod | Gate. The image `cmdemo1/digitaltwin:<release>` must be in ACR. A Bicep what-if of the release for this environment's twin must delete nothing |
-| Deploy twin | tdd, uat, prod | `deploy/scripts/deploy-twin.sh` with `TWIN_ENVIRONMENT` = the Octopus environment: waits out a running rebuild, deploys, and waits until the revision serves the release number |
+| Deploy twin | tdd, uat, prod | `deploy/scripts/deploy-twin.sh` with `TWIN_ENVIRONMENT` = the Octopus environment: cancels a running rebuild (ADR-064; a deploy or revert is never blocked by one), deploys, and waits until the revision serves the release number |
 | Register hooks and subscriptions | prod | `scripts/register-hooks.sh`, idempotent |
-| Verify twin | tdd, uat, prod | `deploy/scripts/verify-twin.sh`: Healthy, serving this release, MCP answering; capacity alarms. tdd and uat also run `deploy/scripts/replay-check.sh` (bounded check, after one forced semantic rebuild while legacy rows remain; ADR-058) |
+| Verify twin | tdd, uat, prod | `deploy/scripts/verify-twin.sh`: Healthy, serving this release, MCP answering; capacity alarms. tdd and uat also run `deploy/scripts/replay-check.sh` (bounded check only; no rebuild, ADR-064) |
 
 ### One Twin Instance per Environment (#77)
 
@@ -35,9 +35,9 @@ All three are in `rg-cmdemo1-nonprod`, which is where the twin stays (ADR-056). 
 
 Replay checks (`replay-check.sh`), required in tdd and uat before a release is promoted:
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.
-2. Replay (ADR-057):
-   - tdd (every merge to `main`): the bounded check. The newest 2000 processed raw events (`REPLAY_WINDOW`) are normalized twice and must give identical facts. Facts missing from the live journal are reported as a warning. This takes a few minutes.
-   - uat (and `REPLAY_MODE=full` anywhere): a full rebuild from raw events, twice. Pass 1 swaps with identical read models and no failed raw events, and pass 2 is identical in every fingerprint. This takes about an hour on Basic.
+2. Replay (ADR-057/058/064), every environment: the bounded check. The newest processed raw events (`REPLAY_WINDOW`: 2000 in tdd, 5000 elsewhere) are normalized twice and must give identical facts. Facts missing from the live journal are reported as a warning. This takes a few minutes. No rebuild runs in a deploy: journal rows from before ADR-055 are reported with a pointer to the maintenance job.
+
+Rebuilds (a forced semantic rebuild, or the full double rebuild) run only from the "Twin maintenance" workflow (`deploy/scripts/twin-rebuild.sh`), on demand.
 
 Read only, never changed: the `tdd`, `uat` and `prod` environments, the Default Project Group, the `Hosted Ubuntu` worker pool, and the `docker-hub` and built-in feeds. No other project, lifecycle, team or user is touched.
 

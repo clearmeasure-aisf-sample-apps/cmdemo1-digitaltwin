@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys one twin release candidate: waits out a running rebuild, deploys infra/main.bicep with the image,
+# Deploys one twin release candidate: cancels a running rebuild (ADR-064, never blocked by one), deploys infra/main.bicep with the image,
 # then waits until the new revision is ready and serving VERSION.
 # TWIN_WHAT_IF=true is the gate used before the rollout: the image must be in the registry and a Bicep what-if of the
 # release must delete nothing; nothing is deployed.
@@ -48,25 +48,37 @@ if [ "$WHAT_IF" = "true" ]; then
 fi
 
 if [ "$WHAT_IF" != "true" ]; then
-echo "== Deferring while a twin rebuild is running"
-# Restarting mid-rebuild would discard its shadow tables (live state is safe, but the work is lost).
+echo "== A deploy or revert is never blocked by a rebuild (ADR-064)"
+# Rebuilds run only as an operator job (deploy/scripts/twin-rebuild.sh), never in a deploy step. If one is running, it is
+# cancelled: its shadow tables are discarded and live state is untouched (the swap is one transaction, so a cancel or a
+# restart mid-swap rolls back). The deploy waits at most REBUILD_CANCEL_WAIT_SECONDS for it to stop, then proceeds anyway.
 FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv 2>/dev/null || true)
 if [ -n "$FQDN" ]; then
-  for i in $(seq 1 120); do
-    # A twin scaled to zero takes over a minute to start (#1384), so allow 150 s. A failed read is "unknown" (deploy
-    # proceeds, as before); curl's reason is printed to stdout so it is logged without marking the step with a warning.
-    PROBE_ERR=$(mktemp)
-    RUNNING=$(curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>"$PROBE_ERR" | jq -r '.running' 2>/dev/null || echo unknown)
-    [ -s "$PROBE_ERR" ] && echo "Rebuild status probe failed: $(head -c 300 "$PROBE_ERR")"
-    rm -f "$PROBE_ERR"
-    if [ "$RUNNING" != "true" ]; then echo "No rebuild running (${RUNNING}); deploying."; break; fi
-    if [ "$i" -eq 120 ]; then echo "A rebuild has been running for an hour; deploy blocked. Cancel it with POST /api/admin/rebuild/cancel or wait." >&2; exit 1; fi
-    if [ $((i % 4)) -eq 1 ]; then
-      curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null \
-        | jq -c '{running, phase, rawEventsReplayedSoFar}' || echo "Rebuild status read failed; still waiting."
-    fi
-    sleep 30
-  done
+  status() {
+    # A twin scaled to zero takes over a minute to start (#1384), so allow 150 s. A failed read is "unknown"; curl's
+    # reason goes to the step log (fd 3), not stderr, so it does not mark the step with a warning.
+    local err; err=$(mktemp)
+    curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>"$err" | jq -r '.running' 2>/dev/null || echo unknown
+    [ -s "$err" ] && echo "Rebuild status probe failed: $(head -c 300 "$err")" >&3
+    rm -f "$err"
+  }
+  exec 3>&1
+  RUNNING=$(status)
+  if [ "$RUNNING" = "true" ]; then
+    curl -fsS -m 150 -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/status" 2>/dev/null \
+      | jq -c '{running, phase, rawEventsReplayedSoFar, startedAt}' || true
+    echo "A rebuild is running; cancelling it so this deploy proceeds (live state is untouched)."
+    curl -fsS -m 150 -X POST -H "X-Twin-Key: ${TWIN_API_KEY}" "https://${FQDN}/api/admin/rebuild/cancel" 2>/dev/null | jq -c . || echo "Cancel request failed; deploying anyway."
+    WAIT="${REBUILD_CANCEL_WAIT_SECONDS:-300}"
+    for _ in $(seq 1 $(( WAIT / 15 ))); do
+      RUNNING=$(status)
+      [ "$RUNNING" != "true" ] && break
+      sleep 15
+    done
+    echo "Rebuild running after cancel: ${RUNNING}; deploying."
+  else
+    echo "No rebuild running (${RUNNING}); deploying."
+  fi
 else
   echo "Twin not deployed yet."
 fi
