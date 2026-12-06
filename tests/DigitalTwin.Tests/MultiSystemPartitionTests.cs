@@ -235,6 +235,9 @@ public sealed class MultiSystemPartitionTests : IAsyncLifetime
         Assert.Equal(1, retiredList.Systems.Single(s => s.Id == "contoso").EventsLast24Hours);
         Assert.False(retiredList.Systems.Single(s => s.Id == "cmdemo1").Retired);
         Assert.Single((await afterRetire.GetSystemEventsAsync("contoso", Now.AddHours(-1), null, 50, CancellationToken.None))!.Events);
+        var retiredDashboard = await afterRetire.GetDashboardSystemsAsync(CancellationToken.None);
+        Assert.True(retiredDashboard.Systems.Single(s => s.Id == "contoso").Retired);
+        Assert.False(retiredDashboard.Systems.Single(s => s.Id == "cmdemo1").Retired);
     }
 
     private async Task ProjectAsync(string systemId, params object[] items)
