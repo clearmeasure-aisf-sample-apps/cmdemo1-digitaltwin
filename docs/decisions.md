@@ -677,3 +677,17 @@ Following the domain research in the prompt's prior-art references:
   - Journal compaction reads lifecycle candidates one UTC day per query, with longer command timeouts. A rebuild compacts from the start of history, and a single scan timed out at 5 minutes on a saturated Basic database.
   - prod's Verify step has no replay check. After a prod rollout, the operator runs the forced rebuild and the bounded check against prod.
 - **Trade-offs**: A full replay is no longer proven at every promotion. A defect that only shows in projection rebuild of old events is caught by the forced semantic rebuild (which must replay every raw event without failure) or by an operator full run, not by the identical-twice comparison of the whole history.
+
+## ADR-059: A Twin Config Reconciler Reads twin-config from the Twin Repository and Keeps the Last Good Revision (#77)
+- **Context**: #77 asks for the twin's systems and connectors to be managed as code. `twin-config/` and its validator (#124) check a pull request. The running twin still had no view of which revision it follows, who added each system, or whether a bad revision was kept out.
+- **Decision**:
+  - `TwinConfigReconciler` runs two minutes after start and then every ten minutes. It can also be run on demand with `POST /api/admin/config/reconcile`.
+  - `GitHubTwinConfigSource` reads the latest commit that touched `twin-config/` on the twin repository's default branch. At that commit it reads every `*.system.json` file and the platform file each one names. It takes the oldest commit for each system file as the revision that added it (the author and the commit time).
+  - Every revision is validated with `TwinConfigValidator`.
+    - A valid revision becomes the last good config. It is stored in the `twin-config` ingestion cursor, so it survives restarts, and it is compared with the systems the twin runs. The result is a plan: systems to add, to retire, and to keep.
+    - An invalid revision is `rejected` with its problems, each naming the file and connector, and the last good config stays.
+    - If GitHub cannot be read, the state is `unreachable` and the last good config stays.
+  - `GET /api/config` shows the state, the last good revision, each system with the revision that added it, the plan, and any rejected revision.
+- **Trade-offs**:
+  - "Added by" is the commit author of the system file's first commit. For a squash merge, that is the pull request's author at the merge time, not the person who pressed merge.
+  - In this slice the plan is reported, not yet applied. The next slices add retirement (stop observing, keep history readable) and the start of newly added systems.

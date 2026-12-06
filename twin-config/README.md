@@ -19,3 +19,7 @@ Unknown fields, unknown connector types, mismatched platforms and duplicate syst
 **Not yet wired.** This slice declares and validates the config only. Loading it at startup and the reconciler that applies a
 merged change without a redeploy are later #77 slices; until then the running twin reads `Twin:Platform` and
 `Twin:Connectors:Instances` as before.
+
+## How the running twin follows this folder (ADR-059)
+
+The twin's config reconciler reads the latest commit to `twin-config/` on the default branch every ten minutes. It validates that commit the same way CI does. A valid commit becomes the twin's last good config. An invalid commit is rejected, and the twin keeps the last good config. `GET /api/config` (behind the twin key) shows the revision, which commit added each system, and the add and retire plan against the running twin.
