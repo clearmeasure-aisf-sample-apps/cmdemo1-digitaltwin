@@ -170,7 +170,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         DateOnly[] recent = [today.AddDays(-2), today.AddDays(-1)];
         foreach (var day in old.Concat(recent))
         {
-            await archive.WriteDayAsync(day, AsyncEnumerable.Empty<RawIntakeEvent>(), default);
+            await archive.WriteDayAsync(day, AsyncEnumerable.Empty<RawIntakeEvent>(), CancellationToken.None);
         }
 
         var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
@@ -196,7 +196,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         using var client = app.CreateAuthedClient();
         var archive = app.Services.GetRequiredService<IRawIntakeArchive>();
         var old = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40);
-        await archive.WriteDayAsync(old, AsyncEnumerable.Empty<RawIntakeEvent>(), default);
+        await archive.WriteDayAsync(old, AsyncEnumerable.Empty<RawIntakeEvent>(), CancellationToken.None);
 
         var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
         Assert.Empty(report!.ArchiveDaysDeleted!);

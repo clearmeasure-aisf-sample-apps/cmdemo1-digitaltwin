@@ -87,15 +87,17 @@ public sealed class RawIntakeRetentionService(
         }
     }
 
+    /// <summary>The oldest raw archive day kept (ADR-065), or null when every day file is kept.</summary>
+    public static DateOnly? ArchiveKeptFrom(DateTimeOffset now, RetentionOptions options)
+        => options.ArchiveDays > 0 ? DateOnly.FromDateTime(now.UtcDateTime.Date).AddDays(-options.ArchiveDays) : null;
+
     public async Task<RetentionReport> RunAsync(double? olderThanDays, CancellationToken ct)
     {
         var startedAt = timeProvider.GetUtcNow();
         var cutoff = startedAt.AddDays(-(olderThanDays ?? options.Value.Days));
         var sizeBefore = await rawStore.GetSizeMbAsync(ct);
         var deleted = new List<DateOnly>();
-        DateOnly? keptFrom = options.Value.ArchiveDays > 0
-            ? DateOnly.FromDateTime(startedAt.UtcDateTime.Date).AddDays(-options.Value.ArchiveDays)
-            : null;
+        var keptFrom = ArchiveKeptFrom(startedAt, options.Value);
         RetentionReport Done(string? skipped, IReadOnlyList<RetentionDayResult> days, double sizeAfter)
             => LastReport = new RetentionReport(startedAt, timeProvider.GetUtcNow(), cutoff, archive.Location, skipped, days, sizeBefore, sizeAfter, deleted, keptFrom);
 
