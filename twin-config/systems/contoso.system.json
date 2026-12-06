@@ -1,6 +1,7 @@
 {
   "$comment": "Example second system (#79 fixture). Not active in any environment yet; it shows extra connector instances with Key Vault secret references (#77, #78).",
   "system": "contoso",
+  "active": false,
   "platform": "docs/platforms/contoso.platform.json",
   "connectors": [
     {
