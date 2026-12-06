@@ -8,7 +8,6 @@ using DigitalTwin.Core.Projections;
 using DigitalTwin.Messaging;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
-using Wolverine;
 using Wolverine.Tracking;
 using Xunit;
 using F = DigitalTwin.Tests.Infrastructure.TwinStateFixtures;
