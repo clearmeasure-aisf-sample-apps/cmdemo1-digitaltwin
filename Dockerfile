@@ -18,6 +18,7 @@ COPY src/DigitalTwin.Api/DigitalTwin.Api.csproj src/DigitalTwin.Api/
 RUN dotnet restore src/DigitalTwin.Api/DigitalTwin.Api.csproj
 
 COPY src/ src/
+COPY docs/platforms/cmdemo1.platform.json docs/platforms/
 RUN dotnet publish src/DigitalTwin.Api/DigitalTwin.Api.csproj \
     -c Release \
     -o /app/publish \

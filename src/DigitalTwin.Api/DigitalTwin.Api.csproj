@@ -9,6 +9,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- #77: the twin's default system is the platform file in git, shipped with the app, not a definition written in code. -->
+    <EmbeddedResource Include="..\..\docs\platforms\cmdemo1.platform.json" LogicalName="cmdemo1.platform.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DigitalTwin.Core\DigitalTwin.Core.csproj" />
     <ProjectReference Include="..\DigitalTwin.Application\DigitalTwin.Application.csproj" />
     <ProjectReference Include="..\DigitalTwin.GitHub\DigitalTwin.GitHub.csproj" />

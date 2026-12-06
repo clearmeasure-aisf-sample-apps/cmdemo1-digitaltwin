@@ -4,7 +4,7 @@ namespace DigitalTwin.Api.Platform;
 
 /// <summary>
 /// Chooses the observed platform from configuration: <c>Twin:Platform:Json</c> (the definition inline, e.g. a Container App setting)
-/// or <c>Twin:Platform:File</c> (a path to a *.platform.json). Without either, the twin observes cmdemo1.
+/// or <c>Twin:Platform:File</c> (a path to a *.platform.json). Without either, the twin observes cmdemo1 from <c>docs/platforms/cmdemo1.platform.json</c>, which ships inside the app (#77).
 /// </summary>
 public static class PlatformConfiguration
 {
@@ -26,6 +26,15 @@ public static class PlatformConfiguration
             return PlatformDefinition.FromJson(File.ReadAllText(file));
         }
 
-        return PlatformDefinition.Cmdemo1();
+        return ShippedCmdemo1();
+    }
+
+    /// <summary>The cmdemo1 platform file from the repository, embedded in this assembly at build time.</summary>
+    public static PlatformDefinition ShippedCmdemo1()
+    {
+        using var stream = typeof(PlatformConfiguration).Assembly.GetManifestResourceStream("cmdemo1.platform.json")
+            ?? throw new InvalidOperationException("The shipped cmdemo1.platform.json is missing from the build; set Twin:Platform:Json or Twin:Platform:File.");
+        using var reader = new StreamReader(stream);
+        return PlatformDefinition.FromJson(reader.ReadToEnd());
     }
 }

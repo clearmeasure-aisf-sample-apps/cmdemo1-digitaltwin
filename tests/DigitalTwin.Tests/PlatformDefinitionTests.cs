@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DigitalTwin.Api.Platform;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Core.ChangeChains;
 using DigitalTwin.Core.Hierarchy;
@@ -191,6 +192,15 @@ public sealed class AnotherPlatformTests(SqlServerFixture sql)
 
         var html = await (await client.GetAsync("/")).Content.ReadAsStringAsync();
         Assert.DoesNotContain("fleet", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void WithoutPlatformSettingsTheTwinObservesTheCmdemo1FileShippedInTheApp()
+    {
+        var loaded = PlatformConfiguration.Load(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), loaded.ToJson());
+        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), PlatformConfiguration.ShippedCmdemo1().ToJson());
     }
 
     [Fact]
