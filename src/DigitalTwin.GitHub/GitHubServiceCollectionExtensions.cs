@@ -20,6 +20,7 @@ public static class GitHubServiceCollectionExtensions
         services.AddSingleton<IGitHubSyncService, GitHubSyncService>();
         services.AddSingleton<ISourceReconciler, GitHubReconciler>();
         services.AddSingleton<IPipelineShapeSource, GitHubPipelineShapeSource>();
+        services.AddSingleton<DigitalTwin.Core.Configuration.ITwinConfigSource, GitHubTwinConfigSource>();
         return services;
     }
 

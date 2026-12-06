@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Configuration;
 using DigitalTwin.Core.Connectors;
 using DigitalTwin.Application.Pipelines;
 using System.Globalization;
@@ -324,6 +325,10 @@ public static class TwinApiEndpoints
             return Results.Ok(new { legacyJournalRows = legacy, semanticRebuildRequired = legacy > 0 });
         });
 
+        // #77, ADR-058: the twin's GitOps config: last good revision, its systems and who added them, and the plan against this twin.
+        protectedApi.MapGet("/config", async (TwinConfigReconciler reconciler, CancellationToken ct) => Results.Ok(await reconciler.GetStatusAsync(ct)));
+        protectedApi.MapPost("/admin/config/reconcile", async (TwinConfigReconciler reconciler, CancellationToken ct) => Results.Ok(await reconciler.RunAsync(ct)));
+
         // ADR-057: the per-release replay check on a bounded window (newest raw events normalized twice, facts in the journal).
         protectedApi.MapPost("/admin/replay-check", async (int? window, BoundedReplayCheck check, CancellationToken ct)
             => Results.Ok(await check.RunAsync(window ?? BoundedReplayCheck.DefaultWindow, ct)));
@@ -446,6 +451,8 @@ public static class TwinApiEndpoints
             - GET {{baseUrl}}/api/admin/storage[?detail=true] — Database usage, raw intake counts, journal composition (detail: payload MB per kind), archive days, last retention run [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/rebuild/cancel — Stop a running rebuild; its shadow tables are discarded and live state is untouched [X-Twin-Key]
             - GET {{baseUrl}}/api/admin/rebuild/preflight — What a rebuild would produce versus the live read models, per kind [X-Twin-Key]
+            - GET {{baseUrl}}/api/config — Twin config (#77): last good revision, its systems with the revision that added each, and the add/retire plan [X-Twin-Key]
+            - POST {{baseUrl}}/api/admin/config/reconcile — Read and validate the latest twin-config revision now [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/replay-check[?window=2000] — Bounded replay check (ADR-057): the newest processed raw events normalized twice must give identical facts, already in the journal [X-Twin-Key]
             - GET {{baseUrl}}/api/admin/rebuild/semantics — Journal rows from before ADR-055 (no system); the replay check forces its first pass while any are left [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/backfill — Re-poll GitHub, Octopus, Azure and probes now [X-Twin-Key]
