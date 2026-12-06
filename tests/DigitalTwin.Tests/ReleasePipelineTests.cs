@@ -89,6 +89,17 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
+    public void TddRunsTheBoundedReplayCheckAndUatKeepsTheFullDoubleRebuild()
+    {
+        // ADR-057: every merge deploys to tdd, so its verify uses the bounded check; uat still proves a full replay.
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
+        Assert.Contains("[ \"${TWIN_ENVIRONMENT:-}\" = \"uat\" ] && echo full || echo bounded", script, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/replay-check?window=", script, StringComparison.Ordinal);
+        Assert.Contains("'.passed == true'", script, StringComparison.Ordinal);
+        Assert.True(script.IndexOf("exit 0", StringComparison.Ordinal) < script.IndexOf("rebuild from raw events twice\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void TheTwinDatabasesAreOnlyEverDeployedOnBasic()
     {
         // Decided Nov 22, 2026: the twin databases stay on Basic. The template sets nothing else, and the deploy never keeps

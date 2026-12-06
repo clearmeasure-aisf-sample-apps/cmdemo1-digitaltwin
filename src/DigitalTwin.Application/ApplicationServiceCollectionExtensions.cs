@@ -54,6 +54,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<RawIntakeIndexShedder>();
         services.AddHostedService<RawIntakeRetentionHostedService>();
         services.AddSingleton<RebuildPreflight>();
+        services.AddSingleton<BoundedReplayCheck>();
         services.AddSingleton<IntakeRebuildService>();
         services.AddSingleton<FollowUpRefreshScheduler>();
         services.AddHostedService(sp => sp.GetRequiredService<FollowUpRefreshScheduler>());
