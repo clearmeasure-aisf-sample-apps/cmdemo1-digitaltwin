@@ -92,17 +92,8 @@ param platformTag string = 'clear-measure'
 @description('Platform definition JSON for a platform other than cmdemo1 (see docs/setup/README.md). Empty observes cmdemo1.')
 param platformJson string = ''
 
-@description('Database service objective. Basic by default; deploys keep a larger one an operator scaled to (deploy-twin.sh passes the current one), so a release never shrinks a database that needs room.')
-@allowed([
-  'Basic'
-  'S0'
-  'S1'
-  'S2'
-])
-param sqlSkuName string = 'Basic'
-
-@description('Database max size in bytes (2 GB on Basic). deploy-twin.sh passes the current one when the database is on a larger tier.')
-param sqlMaxSizeBytes int = 2147483648
+@description('The twin databases stay on Basic (5 DTU, 2 GB; decided Nov 22, 2026): this template only ever sets Basic. false leaves an existing database untouched (deploy-twin.sh passes it for prod while prod is off Basic, so a release neither keeps that tier by setting it nor shrinks it without a decision).')
+param manageSqlDatabaseTier bool = true
 
 @description('The twin\'s own environment (#77). prod is the live twin (names unchanged). tdd and uat test a release first: their own Container App, Basic database and intake queue, scale to zero, no archive, no polling or live webhooks.')
 @allowed([
@@ -235,17 +226,17 @@ resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
 }
 
 // Basic (5 DTU, 2 GB, fixed ~$5/mo) is always-on: avoids Serverless free-tier auto-pause lockout under continuous 45-60s polling.
-resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = {
+resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = if (manageSqlDatabaseTier) {
   parent: sqlServer
   name: sqlDbName
   location: sqlLocation
   tags: tags
   sku: {
-    name: sqlSkuName
-    tier: sqlSkuName == 'Basic' ? 'Basic' : 'Standard'
+    name: 'Basic'
+    tier: 'Basic'
   }
   properties: {
-    maxSizeBytes: sqlMaxSizeBytes
+    maxSizeBytes: 2147483648
   }
 }
 
@@ -499,6 +490,6 @@ output twinUrl string = 'https://${twinApp.properties.configuration.ingress.fqdn
 output managedEnvironmentName string = managedEnvironment.name
 output keyVaultName string = keyVault.name
 output sqlServerName string = sqlServer.name
-output sqlDatabaseName string = sqlDatabase.name
+output sqlDatabaseName string = sqlDbName
 output archiveAccountName string = archiveHere ? archiveAccountName : ''
 output intakeTransport string = intakeOnServiceBus ? 'AzureServiceBus' : 'SqlServer'

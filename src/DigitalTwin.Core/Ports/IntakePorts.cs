@@ -15,6 +15,8 @@ public interface IRawIntakeStore
 {
     Task<RawIntakeEvent?> GetAsync(Guid id, CancellationToken ct);
     Task<IReadOnlyList<RawIntakeEvent>> ReadPageAsync(long afterSequence, int take, CancellationToken ct);
+    /// <summary>The newest <paramref name="take"/> rows, oldest first (ADR-057 bounded replay check).</summary>
+    Task<IReadOnlyList<RawIntakeEvent>> ReadLatestAsync(int take, CancellationToken ct);
     Task MarkProcessedAsync(Guid id, int appliedCount, DateTimeOffset processedAt, CancellationToken ct);
     Task RecordFailureAsync(Guid id, string failure, bool deadLettered, DateTimeOffset failedAt, CancellationToken ct);
     Task<RawIntakeStats> GetStatsAsync(CancellationToken ct);

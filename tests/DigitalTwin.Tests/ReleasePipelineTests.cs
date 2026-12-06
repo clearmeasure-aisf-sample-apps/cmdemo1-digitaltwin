@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using DigitalTwin.Core.Hierarchy;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Projections;
+using DigitalTwin.Persistence;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -85,6 +86,43 @@ public sealed partial class ReleasePipelineTests
         Assert.Contains("/api/admin/rebuild/semantics", script, StringComparison.Ordinal);
         Assert.Contains("FORCE_QUERY=\"&force=true\"", script, StringComparison.Ordinal);
         Assert.Contains(".lastReport.identical == true", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TddRunsTheBoundedReplayCheckAndUatKeepsTheFullDoubleRebuild()
+    {
+        // ADR-057: every merge deploys to tdd, so its verify uses the bounded check; uat still proves a full replay.
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
+        Assert.Contains("[ \"${TWIN_ENVIRONMENT:-}\" = \"uat\" ] && echo full || echo bounded", script, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/replay-check?window=", script, StringComparison.Ordinal);
+        Assert.Contains("'.passed == true'", script, StringComparison.Ordinal);
+        Assert.True(script.IndexOf("exit 0", StringComparison.Ordinal) < script.IndexOf("rebuild from raw events twice\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheTwinDatabasesAreOnlyEverDeployedOnBasic()
+    {
+        // Decided Nov 22, 2026: the twin databases stay on Basic. The template sets nothing else, and the deploy never keeps
+        // or passes another tier (it only leaves an off-Basic prod database untouched, with a warning).
+        var bicep = File.ReadAllText(Path.Combine(RepoRoot(), "infra", "main.bicep"));
+        var deploy = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "deploy-twin.sh"));
+        Assert.DoesNotContain("sqlSkuName", bicep, StringComparison.Ordinal);
+        Assert.DoesNotContain("'S0'", bicep, StringComparison.Ordinal);
+        Assert.Contains("name: 'Basic'", bicep, StringComparison.Ordinal);
+        Assert.DoesNotContain("sqlSkuName", deploy, StringComparison.Ordinal);
+        Assert.DoesNotContain("sqlMaxSizeBytes", deploy, StringComparison.Ordinal);
+        Assert.Contains("manageSqlDatabaseTier = { value: false }", deploy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheJournalFingerprintIndexCoversEveryColumnTheReplayCheckReads()
+    {
+        var ddl = TwinDbContext.FingerprintIndexDdl("shadow");
+        foreach (var column in new[] { "OccurredAt", "EventType", "SubjectType", "SubjectId", "IdempotencyKey", "ChainId", "Outcome" })
+        {
+            Assert.Contains("[" + column + "]", ddl, StringComparison.Ordinal);
+        }
+        Assert.Contains("[shadow].[ObservedEvents]", ddl, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

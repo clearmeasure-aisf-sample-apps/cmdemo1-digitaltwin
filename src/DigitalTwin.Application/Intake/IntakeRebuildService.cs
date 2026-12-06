@@ -197,6 +197,9 @@ public sealed class IntakeRebuildService(
             }
 
             Step("catchUp");
+            _phase = "indexing shadow";
+            await target.PrepareForComparisonAsync(ct);
+            Step("indexShadow");
             _phase = "comparing journals";
             var journalBefore = timeProvider.GetUtcNow() - JournalComparisonLag;
             var compactedScope = boundary is { } b ? new JournalCompactionScope(b, JournalRetentionService.Keep) : null;
