@@ -192,6 +192,23 @@ public sealed class SqlRawIntakeStore(IOptions<MessagingOptions> options) : IRaw
         return list;
     }
 
+    public async Task<IReadOnlyList<RawIntakeEvent>> ReadLatestAsync(int take, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(ConnectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            $"SELECT TOP (@take) {Columns} FROM twin.raw_intake_events ORDER BY sequence DESC", conn);
+        cmd.Parameters.AddWithValue("@take", take);
+        var list = new List<RawIntakeEvent>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            list.Add(Read(reader));
+        }
+        list.Reverse();
+        return list;
+    }
+
     public async Task MarkProcessedAsync(Guid id, int appliedCount, DateTimeOffset processedAt, CancellationToken ct)
     {
         await using var conn = new SqlConnection(ConnectionString);

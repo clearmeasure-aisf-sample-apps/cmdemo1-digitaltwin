@@ -8,7 +8,6 @@ using DigitalTwin.Core.Projections;
 using DigitalTwin.Messaging;
 using DigitalTwin.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
-using Wolverine;
 using Wolverine.Tracking;
 using Xunit;
 using F = DigitalTwin.Tests.Infrastructure.TwinStateFixtures;
@@ -60,6 +59,16 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         var oldDay = (await rawStore.GetArchivableDaysAsync(DateTimeOffset.UtcNow.AddDays(-30), default)).Single();
         await archive.WriteDayAsync(oldDay, (await rawStore.ReadProcessedDayPageAsync(oldDay, 0, 1000, default)).ToAsyncEnumerable(), default);
         await AssertRebuildIdentical(client);
+
+        // ADR-057: the newest rows come back oldest first, and the bounded replay check over them is deterministic.
+        var latest = await rawStore.ReadLatestAsync(2, default);
+        Assert.Equal(2, latest.Count);
+        Assert.True(latest[0].Sequence < latest[1].Sequence);
+        Assert.Equal(await app.ScalarAsync("SELECT MAX(sequence) FROM twin.raw_intake_events"), latest[1].Sequence);
+        var replay = await (await client.PostAsync("/api/admin/replay-check?window=500", null)).Content.ReadFromJsonAsync<BoundedReplayReport>();
+        Assert.True(replay!.Passed);
+        Assert.InRange(replay.RawEvents, 1, totalRows);
+        Assert.Equal(replay.PassA, replay.PassB);
 
         var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
         Assert.Null(report!.Skipped);
@@ -136,7 +145,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
         var status = await app.Services.GetRequiredService<RawIntakeIndexShedder>().EvaluateAsync(default);
         Assert.True(status.Present);
         Assert.Equal(IndexSheddingAction.Restore, status.LastAction);
-        await index.CreateAsync(default);
+        await index.CreateAsync(CancellationToken.None);
         Assert.Equal(1, await app.ScalarAsync(IndexCount));
 
         // With the index back, retention is on the seek path again and finds nothing left to move.
@@ -167,7 +176,7 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     private static async Task Track(TwinAppFactory app, Func<Task> action)
-        => await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => action()));
+        => await app.Services.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync(_ => action());
 
     public void Dispose()
     {
