@@ -77,6 +77,9 @@ param retentionDays int = 30
 @description('Size budget for the raw intake table in SQL (MB): above it, the oldest complete days are archived early.')
 param retentionMaxRawMb int = 350
 
+@description('Days of raw archive day files kept (ADR-065): older files are deleted, so a rebuild replays a bounded raw history. 0 keeps all.')
+param retentionArchiveDays int = 2
+
 @description('Days of event journal kept whole in SQL; older days move to the archive with end-of-day state checkpoints (ADR-035).')
 param journalRetentionDays int = 14
 
@@ -305,6 +308,7 @@ var archiveEnv = archiveHere
       { name: 'Twin__Archive__ConnectionString', secretRef: 'archive-connection' }
       { name: 'Twin__Retention__Days', value: string(retentionDays) }
       { name: 'Twin__Retention__MaxRawMb', value: string(retentionMaxRawMb) }
+      { name: 'Twin__Retention__ArchiveDays', value: string(retentionArchiveDays) }
       { name: 'Twin__JournalRetention__Days', value: string(journalRetentionDays) }
       { name: 'Twin__JournalRetention__MaxJournalMb', value: string(journalMaxMb) }
     ]

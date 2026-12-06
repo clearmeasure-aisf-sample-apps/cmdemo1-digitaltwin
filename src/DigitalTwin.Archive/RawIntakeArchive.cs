@@ -33,4 +33,6 @@ public sealed class RawIntakeArchive(IArchiveFiles files) : IRawIntakeArchive
         await files.UploadAsync(RawIntakeArchiveFormat.FileName(day), async stream => count = await RawIntakeArchiveFormat.WriteAsync(stream, events, ct), ct);
         return count;
     }
+
+    public Task<bool> DeleteDayAsync(DateOnly day, CancellationToken ct) => files.DeleteAsync(RawIntakeArchiveFormat.FileName(day), ct);
 }

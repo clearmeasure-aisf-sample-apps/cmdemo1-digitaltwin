@@ -744,6 +744,16 @@ Following the domain research in the prompt's prior-art references:
   - A rollout cancels a maintenance rebuild in progress, so long rebuilds should be run when no release is rolling out; the operator reruns it afterwards.
   - Releases are no longer proven by a full replay anywhere in the pipeline. The bounded check covers the newest raw events in each environment; the full replay is an operator check.
 
+## ADR-065: The Raw Archive Keeps a Bounded Window (`Twin:Retention:ArchiveDays`, 2 Days on Every Twin)
+- **Context**: Raw archive day files were never deleted. By Dec 6, 2026 prod's archive held 13 day files (Nov 21–Dec 5, about 480k raw events), against about 2 on tdd and uat, whose archives started later. Prod's forced semantic rebuild replayed 574k raw events and ran 2 h 54 min on S0, and the 12 archive days were most of it. ADR-064 moves rebuilds out of the release path; this bounds how long one takes.
+- **Decision**:
+  - `RetentionOptions.ArchiveDays` (`Twin__Retention__ArchiveDays`, Bicep `retentionArchiveDays`, default 2 on every twin) is the raw archive's window. The daily retention run (and `POST /api/admin/retention/run`) deletes day files older than today (UTC) minus that many days, oldest first, one blob per call, after it has moved old SQL rows to the archive day by day in chunked deletes as before. 0 keeps every file. The report lists `archiveDaysDeleted` and `archiveKeptFrom`. A second run deletes nothing.
+  - Retention holds the maintenance lock, so it never deletes a file while a rebuild is replaying it.
+  - `IRawIntakeArchive.DeleteDayAsync` and `IArchiveFiles.DeleteAsync` are the only deletes; the container's 7-day blob soft delete keeps a deleted day recoverable for a week.
+- **Trade-offs**:
+  - A rebuild now replays only the raw horizon (the kept archive days plus SQL). Read models older than it are not reproduced, so an unforced rebuild aborts with differences and a forced one keeps only the horizon. The history backfill re-reads older Octopus and GitHub history afterwards, and the event journal and its archive (ADR-035) keep every normalized fact.
+  - Raw payloads older than the window are gone after soft delete expires. Webhook bodies cannot be re-fetched from the source; polled sources can.
+
 ## ADR-066: A Reconciliation Backfill Re-Reads Octopus History, Idempotently, So Every Twin Holds the Same Change Chains
 - **Context**: After ADR-055 every twin mirrors every environment, but each had been filtering to its own environment before. A poll reads only the newest page of each Octopus list (60 deployments, 50 releases, 50 interruptions, 50 audit events), so deployments older than that page were never recorded on the twins that had filtered them out. On Dec 6, 2026, 35 of the newest 100 change chains differed between tdd, uat and prod, mostly older dashboard, ui and system releases missing their other environments. A poll also recorded a deployment of a release older than the release page with the release id as its version.
 - **Decision**:

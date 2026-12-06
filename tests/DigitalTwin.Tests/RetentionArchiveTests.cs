@@ -154,6 +154,57 @@ public sealed class RetentionArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     [Fact]
+    public async Task RawArchiveDayFilesOlderThanTheKeptWindowAreDeletedOnceAndRecentOnesStay()
+    {
+        // ADR-065: Twin:Retention:ArchiveDays bounds the raw history a rebuild replays (prod had 12 archive days).
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:Retention:ArchiveDays"] = "2"
+        });
+        using var client = app.CreateAuthedClient();
+        var archive = app.Services.GetRequiredService<IRawIntakeArchive>();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        DateOnly[] old = [today.AddDays(-12), today.AddDays(-3)];
+        DateOnly[] recent = [today.AddDays(-2), today.AddDays(-1)];
+        foreach (var day in old.Concat(recent))
+        {
+            await archive.WriteDayAsync(day, AsyncEnumerable.Empty<RawIntakeEvent>(), default);
+        }
+
+        var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
+        Assert.Null(report!.Skipped);
+        Assert.Equal(old, report.ArchiveDaysDeleted);
+        Assert.Equal(today.AddDays(-2), report.ArchiveKeptFrom);
+        Assert.Equal(recent, await archive.ListDaysAsync(default));
+
+        // Idempotent: a second run finds nothing older to delete.
+        var second = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
+        Assert.Empty(second!.ArchiveDaysDeleted!);
+        Assert.Equal(recent, await archive.ListDaysAsync(default));
+    }
+
+    [Fact]
+    public async Task WithoutAnArchiveWindowEveryArchiveDayIsKept()
+    {
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot
+        });
+        using var client = app.CreateAuthedClient();
+        var archive = app.Services.GetRequiredService<IRawIntakeArchive>();
+        var old = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40);
+        await archive.WriteDayAsync(old, AsyncEnumerable.Empty<RawIntakeEvent>(), default);
+
+        var report = await (await client.PostAsync("/api/admin/retention/run", null)).Content.ReadFromJsonAsync<RetentionReport>();
+        Assert.Empty(report!.ArchiveDaysDeleted!);
+        Assert.Null(report.ArchiveKeptFrom);
+        Assert.Equal([old], await archive.ListDaysAsync(default));
+    }
+
+    [Fact]
     public async Task WithoutAnArchiveNothingIsPruned()
     {
         await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync());
