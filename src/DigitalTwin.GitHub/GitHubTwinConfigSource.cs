@@ -12,7 +12,7 @@ namespace DigitalTwin.GitHub;
 /// </summary>
 public sealed class GitHubTwinConfigSource(GitHubApiClient api, SystemRegistry registry) : ITwinConfigSource
 {
-    public const string SystemsFolder = "twin-config/systems";
+    private const string SystemsFolder = "twin-config/systems";
     private const string SystemSuffix = ".system.json";
     private static readonly JsonDocumentOptions Options = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 

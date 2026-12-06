@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Configuration;
 using DigitalTwin.Core.Ports;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,7 @@ public static class GitHubServiceCollectionExtensions
         services.AddSingleton<IGitHubSyncService, GitHubSyncService>();
         services.AddSingleton<ISourceReconciler, GitHubReconciler>();
         services.AddSingleton<IPipelineShapeSource, GitHubPipelineShapeSource>();
-        services.AddSingleton<DigitalTwin.Core.Configuration.ITwinConfigSource, GitHubTwinConfigSource>();
+        services.AddSingleton<ITwinConfigSource, GitHubTwinConfigSource>();
         return services;
     }
 
