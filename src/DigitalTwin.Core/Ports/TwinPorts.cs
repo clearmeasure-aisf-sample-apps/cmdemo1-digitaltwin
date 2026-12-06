@@ -120,6 +120,12 @@ public interface ITwinStore : ITwinReadModel
     /// </summary>
     Task RefreshJournalStatisticsAsync(CancellationToken ct);
 
+    /// <summary>
+    /// ADR-067: reorganizes the journal's indexes one at a time (online; work done before a timeout is kept), so pages left
+    /// half empty by compaction are given back. Throws with the indexes that failed, after trying every one.
+    /// </summary>
+    Task ReorganizeJournalAsync(CancellationToken ct);
+
     /// <summary>Days before <paramref name="before"/> still holding rows a compaction would remove (rows that arrived after their day was archived).</summary>
     Task<IReadOnlyList<DateOnly>> GetCompactableJournalDaysAsync(DateTimeOffset before, JournalKeepRule keep, CancellationToken ct);
 

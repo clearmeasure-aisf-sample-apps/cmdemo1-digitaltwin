@@ -5,6 +5,8 @@ name: Twin maintenance
 #   history-backfill                    re-reads Octopus history back `days` days and GitHub's full backfill; idempotent (ADR-066)
 #   raw-retention                       moves raw events older than Twin:Retention:Days from SQL to the archive, day by day,
 #                                       then deletes archive day files older than Twin:Retention:ArchiveDays (ADR-065)
+#   journal-retention                   archives and compacts one journal day per call, `calls` times (stops early when
+#                                       no day is left), then reorganizes the journal's indexes when `reorganize` (ADR-067)
 # A deploy of the same instance cancels a running rebuild and proceeds, so run rebuilds when no release is rolling out.
 # Secrets are read into the job's environment, masked, and never printed.
 on:
@@ -18,12 +20,20 @@ on:
       operation:
         description: Maintenance job
         type: choice
-        options: [status, semantic, full, cancel, history-backfill, raw-retention]
+        options: [status, semantic, full, cancel, history-backfill, raw-retention, journal-retention]
         default: status
       days:
         description: history-backfill window in days (1-60)
         type: number
         default: 14
+      calls:
+        description: journal-retention calls, one day each (1-30)
+        type: number
+        default: 1
+      reorganize:
+        description: journal-retention reorganizes the journal's indexes after the last call
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -71,6 +81,8 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           DAYS: ${{ inputs.days }}
+          CALLS: ${{ inputs.calls }}
+          REORGANIZE: ${{ inputs.reorganize }}
         run: |
           set -euo pipefail
           K="X-Twin-Key: ${TWIN_API_KEY}"
@@ -96,4 +108,5 @@ jobs:
               done
               echo "$STATUS" | jq '{lastError, report: (.lastReport | {startedAt, finishedAt, skipped, rawSizeMbBefore, rawSizeMbAfter, archiveKeptFrom, archiveDaysDeleted, days: [.days[]? | {day, archived, pruned, reason}]})}'
               echo "$STATUS" | jq -e '.lastError == null' >/dev/null || { echo "Raw retention failed" >&2; exit 1; } ;;
+            journal-retention) bash deploy/scripts/journal-retention.sh "$CALLS" "$REORGANIZE" ;;
           esac

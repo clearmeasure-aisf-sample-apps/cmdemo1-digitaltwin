@@ -259,6 +259,41 @@ public sealed partial class EfTwinStore
         return removable;
     }
 
+    private static readonly TimeSpan ReorganizeTimeout = TimeSpan.FromMinutes(20);
+
+    public async Task ReorganizeJournalAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        if (!db.Database.IsSqlServer())
+        {
+            return;
+        }
+        var table = JournalTable(db);
+        var indexes = await db.Database.SqlQueryRaw<string>(
+            "SELECT i.name AS [Value] FROM sys.indexes i WHERE i.object_id = OBJECT_ID({0}) AND i.name IS NOT NULL ORDER BY i.index_id", table).ToListAsync(ct);
+        await db.Database.OpenConnectionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY LOW", ct);
+        db.Database.SetCommandTimeout(ReorganizeTimeout);
+        var failures = new List<string>();
+        foreach (var name in indexes)
+        {
+            try
+            {
+                // Names come from sys.indexes for this table, never from input. REORGANIZE is online and commits as it goes.
+                var sql = "ALTER INDEX [" + name.Replace("]", "]]", StringComparison.Ordinal) + "] ON " + table + " REORGANIZE WITH (LOB_COMPACTION = ON)";
+                await db.Database.ExecuteSqlRawAsync(sql, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failures.Add($"{name}: {ex.GetBaseException().Message}");
+            }
+        }
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException("Reorganize failed for " + string.Join("; ", failures));
+        }
+    }
+
     public async Task RefreshJournalStatisticsAsync(CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

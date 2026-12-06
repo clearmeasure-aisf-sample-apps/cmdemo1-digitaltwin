@@ -144,6 +144,21 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
+    public void JournalRetentionIsAnOperatorJobOfOneDayPerCall()
+    {
+        // ADR-067: one journal day per call, detached from the ingress timeout, retried while another job holds the lock.
+        var root = RepoRoot();
+        var workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "twin-maintenance.yml"));
+        var script = File.ReadAllText(Path.Combine(root, "deploy", "scripts", "journal-retention.sh"));
+        Assert.Contains("journal-retention]", workflow, StringComparison.Ordinal);
+        Assert.Contains("bash deploy/scripts/journal-retention.sh \"$CALLS\" \"$REORGANIZE\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/journal-retention/run?maxDays=1&reorganize=$1&wait=false", script, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/journal-retention/status", script, StringComparison.Ordinal);
+        Assert.Contains(".lastReport.skipped", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("echo \"$TWIN_API_KEY", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheTwinDatabasesAreOnlyEverDeployedOnBasic()
     {
         // Decided Nov 22, 2026: the twin databases stay on Basic. The template sets nothing else, and the deploy never keeps

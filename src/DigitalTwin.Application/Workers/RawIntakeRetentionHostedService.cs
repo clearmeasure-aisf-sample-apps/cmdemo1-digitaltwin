@@ -83,7 +83,7 @@ public sealed partial class RawIntakeRetentionHostedService(
         }
         try
         {
-            var journal = await journalRetention.StartOrJoin(null).WaitAsync(ct);
+            var journal = await journalRetention.StartOrJoin(JournalRetentionRequest.Scheduled).WaitAsync(ct);
             var superseded = journal.Days.Sum(d => d.SupersededStateRemoved);
             var lifecycle = journal.Days.Sum(d => d.LifecycleRemoved);
             LogJournal(journal.Days.Count, superseded, lifecycle, journal.Skipped, journal.Backlog);

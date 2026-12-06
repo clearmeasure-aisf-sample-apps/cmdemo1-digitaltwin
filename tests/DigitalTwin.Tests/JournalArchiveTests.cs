@@ -376,6 +376,77 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
     }
 
     [Fact]
+    public async Task AnOperatorRunArchivesOneDayPerCallAndReportsTheMark()
+    {
+        var clock = new ManualClock(Day3.AddHours(12).AddMinutes(30));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:MaxJournalMb"] = "0"
+        }, s => s.AddSingleton<TimeProvider>(clock).Configure<JournalRetentionOptions>(o => o.MaxDaysPerRun = 5));
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var retention = app.Services.GetRequiredService<JournalRetentionService>();
+        DateOnly D(DateTimeOffset at) => DateOnly.FromDateTime(at.UtcDateTime);
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d3", "twin.test.unlisted", Day3.AddHours(1), null, EventOutcome.Success)
+        ], default);
+
+        // ADR-067: maxDays=1 wins over the scheduled cap (5 here): one day per call, each resuming at the mark.
+        var first = await retention.StartOrJoin(new JournalRetentionRequest(MaxDays: 1));
+        Assert.Equal(D(Day1), Assert.Single(first.Days).Day);
+        Assert.True(first.Backlog);
+        Assert.Null(first.ArchivedThroughBefore);
+        Assert.Equal(Day2, first.ArchivedThroughAfter);
+        Assert.Equal(Day3.AddHours(11).AddMinutes(30), first.Target);
+        Assert.Null(first.Reorganize);
+
+        var second = await retention.StartOrJoin(new JournalRetentionRequest(MaxDays: 1, Reorganize: true));
+        Assert.Equal(D(Day2), Assert.Single(second.Days).Day);
+        Assert.Equal(Day2, second.ArchivedThroughBefore);
+        Assert.Equal(Day3, second.ArchivedThroughAfter);
+        var reorganized = Assert.IsType<JournalReorganizeResult>(second.Reorganize);
+        Assert.Null(reorganized.Error);
+        Assert.True(reorganized.JournalMbBefore >= reorganized.JournalMbAfter);
+        Assert.Equal(1, await app.ScalarAsync("SELECT COUNT(*) FROM ObservedEvents WHERE EventType = 'twin.test.unlisted'"));
+    }
+
+    [Fact]
+    public async Task ADayBeforeTheMarkNeverHoldsTheBacklogInPlace()
+    {
+        var clock = new ManualClock(Day3.AddHours(12).AddMinutes(30));
+        await using var app = new TwinAppFactory(await sql.CreateDatabaseAsync(), new Dictionary<string, string?>
+        {
+            ["Twin:Archive:Provider"] = "FileSystem",
+            ["Twin:Archive:Path"] = _archiveRoot,
+            ["Twin:JournalRetention:MaxJournalMb"] = "0"
+        }, s =>
+        {
+            s.AddSingleton<TimeProvider>(clock).Configure<JournalRetentionOptions>(o => (o.MaxDaysPerRun, o.MaxLateDaysPerRun) = (1, 0));
+            // The store also answers with the day before the mark (uat, Nov 25 to Dec 6, 2026: the mark never moved).
+            s.AddSingleton<ITwinStore>(sp => EarlierDayStore.Over(ActivatorUtilities.CreateInstance<EfTwinStore>(sp)));
+        });
+        var store = app.Services.GetRequiredService<ITwinStore>();
+        var archive = app.Services.GetRequiredService<IJournalArchive>();
+        var retention = app.Services.GetRequiredService<JournalRetentionService>();
+        await store.AppendEventsIfNewAsync(
+        [
+            Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
+            Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
+        ], default);
+        await archive.WriteMetaAsync(new JournalArchiveMeta(Day1, Day2), default);
+
+        var report = await retention.RunAsync(olderThanDays: null, default);
+
+        Assert.Equal(DateOnly.FromDateTime(Day2.UtcDateTime), Assert.Single(report.Days).Day);
+        Assert.True(report.ArchivedThroughAfter > Day2);
+        Assert.True((await archive.ReadMetaAsync(default))!.ArchivedThrough > Day2);
+    }
+
+    [Fact]
     public async Task AFailedStatisticsRefreshIsReportedAndTheRunStillSucceeds()
     {
         var clock = new ManualClock(Day2.AddHours(12));
@@ -505,4 +576,46 @@ public class StatisticsTimeoutStore : DispatchProxy
             throw;
         }
     }
+}
+
+/// <summary>The real store, except that the journal's day list also starts one day before the asked-for start.</summary>
+public class EarlierDayStore : DispatchProxy
+{
+    [ThreadStatic]
+    private static ITwinStore? _next;
+
+    private readonly ITwinStore _inner = _next ?? throw new InvalidOperationException("Use EarlierDayStore.Over.");
+
+    public static ITwinStore Over(ITwinStore inner)
+    {
+        _next = inner;
+        try
+        {
+            return Create<ITwinStore, EarlierDayStore>();
+        }
+        finally
+        {
+            _next = null;
+        }
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod!.Name == nameof(ITwinStore.GetJournalDaysAsync) && args![0] is DateTimeOffset from)
+        {
+            return WithEarlierDayAsync(from, (Task<IReadOnlyList<DateOnly>>)targetMethod.Invoke(_inner, args)!);
+        }
+        try
+        {
+            return targetMethod.Invoke(_inner, args);
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+
+    private static async Task<IReadOnlyList<DateOnly>> WithEarlierDayAsync(DateTimeOffset from, Task<IReadOnlyList<DateOnly>> days)
+        => [DateOnly.FromDateTime(from.UtcDateTime).AddDays(-1), .. await days];
 }
