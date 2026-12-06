@@ -11,7 +11,7 @@ namespace DigitalTwin.Application.Configuration;
 /// <summary>How the twin follows its config (ADR-061). <see cref="RestartToApply"/>: restart once to start systems a new revision adds.</summary>
 public sealed class TwinConfigOptions
 {
-    public bool RestartToApply { get; set; } = true;
+    public bool RestartToApply { get; init; } = true;
 }
 
 /// <summary>What this process added at startup from the stored last good config (ADR-061), and why it could not, if it could not.</summary>
