@@ -134,6 +134,9 @@ public static partial class DomainTranslator
         /// deployment, partial when it was not. A deployment followed by an unhealthy episode is not rolled out: the
         /// StageUnhealthy event names it instead.
         /// </summary>
+        /// <summary>The system's health window: its twin config override (ADR-062), else <see cref="HealthWindow"/>.</summary>
+        private TimeSpan HealthWindowFor(string systemId) => healthWindows.GetValueOrDefault(systemId, HealthWindow);
+
         private void AddRollouts(List<HealthEpisode> episodes)
         {
             var succeeded = _order.Select(id => _events[id])
@@ -142,7 +145,8 @@ public static partial class DomainTranslator
                 .ToList();
             foreach (var deployment in succeeded)
             {
-                var settledAt = deployment.OccurredAt + HealthWindow;
+                var healthWindow = HealthWindowFor(deployment.SystemId);
+                var settledAt = deployment.OccurredAt + healthWindow;
                 if (asOf < settledAt)
                 {
                     continue;
@@ -168,8 +172,8 @@ public static partial class DomainTranslator
                     Title = $"{deployment.Deployable ?? "Release"} {deployment.Version ?? ""} rolled out to {Label(deployment.Stage)}".Replace("  ", " ", StringComparison.Ordinal),
                     Confidence = confirmed ? RolloutConfidence.Confirmed : RolloutConfidence.Partial,
                     Outcome = confirmed
-                        ? $"deployment succeeded, new revision observed, healthy for {HealthWindow.TotalMinutes:0} minutes"
-                        : $"deployment succeeded and healthy for {HealthWindow.TotalMinutes:0} minutes; no new revision observed",
+                        ? $"deployment succeeded, new revision observed, healthy for {healthWindow.TotalMinutes:0} minutes"
+                        : $"deployment succeeded and healthy for {healthWindow.TotalMinutes:0} minutes; no new revision observed",
                     DecidingSteps = []
                 };
                 _order.Add(id);
@@ -210,7 +214,7 @@ public static partial class DomainTranslator
                     continue;
                 }
                 var merged = merges.FirstOrDefault(e => string.Equals(e.SystemId, rollout.SystemId, StringComparison.OrdinalIgnoreCase) && SameCommit(e.Commit!, commit));
-                var delivery = Delivery(rollout, commit, merged, $"delivered:{pipelineKey}:{commit}");
+                var delivery = Delivery(rollout, commit, merged, $"delivered:{pipelineKey}:{commit}", HealthWindowFor(rollout.SystemId));
                 _events[delivery.Id] = delivery;
                 _order.Add(delivery.Id);
             }
@@ -240,7 +244,7 @@ public static partial class DomainTranslator
             return false;
         }
 
-        private static DomainEvent Delivery(DomainEvent rollout, string commit, DomainEvent? merged, string logical)
+        private static DomainEvent Delivery(DomainEvent rollout, string commit, DomainEvent? merged, string logical, TimeSpan healthWindow)
             => rollout with
             {
                 Id = EventId(TranslationRules.ChangeDelivered, rollout.SystemId, logical),
@@ -250,7 +254,7 @@ public static partial class DomainTranslator
                 PullRequest = merged?.PullRequest,
                 RepositoryId = merged?.RepositoryId ?? rollout.RepositoryId,
                 Title = $"{rollout.Deployable ?? "Release"} {rollout.Version}{ShortSha(commit)}{(merged?.PullRequest is { } pr ? $", change #{pr}," : "")} delivered to {Label(rollout.Stage)}",
-                Outcome = $"rolled out to {Label(rollout.Stage)} and healthy for {HealthWindow.TotalMinutes:0} minutes ({rollout.Confidence})",
+                Outcome = $"rolled out to {Label(rollout.Stage)} and healthy for {healthWindow.TotalMinutes:0} minutes ({rollout.Confidence})",
                 EvidenceKeys = merged is null ? rollout.EvidenceKeys : [.. rollout.EvidenceKeys.Concat(merged.EvidenceKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 EvidenceEventIds = merged is null ? rollout.EvidenceEventIds : [.. rollout.EvidenceEventIds.Concat(merged.EvidenceEventIds).Distinct().Order()]
             };

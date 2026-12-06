@@ -48,7 +48,8 @@ public sealed class TwinConfigReconciler(
     TimeProvider clock,
     IHostApplicationLifetime? lifetime = null,
     IOptions<TwinConfigOptions>? options = null,
-    TwinConfigStartup? startup = null) : IDisposable
+    TwinConfigStartup? startup = null,
+    TwinOverrides? overrides = null) : IDisposable
 {
     private const string CursorKey = "twin-config";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -124,6 +125,11 @@ public sealed class TwinConfigReconciler(
 
     private TwinConfigStatus Status(string? state, DateTimeOffset? checkedAt, LastGood? good, TwinConfigRevision? rejected, IReadOnlyList<string> problems)
     {
+        // ADR-062: the last good config's overrides apply at once, without a restart.
+        if (good is not null)
+        {
+            overrides?.Apply(good.Systems);
+        }
         var plan = good is null ? null : TwinConfigReconciliation.Plan(registry.Systems.Select(s => s.SystemSlug), TwinConfigReconciliation.ActiveIds(good.Systems));
         // ADR-060: the last good config's retirements apply at once; ADR-061: systems it adds start with one restart.
         var retired = plan is null ? lifecycle.Retired.Order(StringComparer.OrdinalIgnoreCase).ToList() : lifecycle.Apply(plan.Retired);

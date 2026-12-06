@@ -155,8 +155,16 @@ public static class TwinConfigValidator
         }
         return overrides.ValueKind != JsonValueKind.Object
             ? [$"{file}: overrides must be an object"]
-            : UnknownKeys(file, overrides, OverrideKeys, "override");
+            : UnknownKeys(file, overrides, OverrideKeys, "override")
+                .Concat(CheckMinutes(file, overrides, "healthWindowMinutes"))
+                .Concat(CheckMinutes(file, overrides, "correlationWindowMinutes"));
     }
+
+    /// <summary>A window override is a whole number of minutes from 1 to 1440 (a day).</summary>
+    private static IEnumerable<string> CheckMinutes(string file, JsonElement overrides, string key)
+        => !overrides.TryGetProperty(key, out var value) || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var minutes) && minutes is >= 1 and <= 1440)
+            ? []
+            : [$"{file}: overrides.{key} must be a whole number of minutes from 1 to 1440"];
 
     private static IEnumerable<string> CredentialLiterals(string file, JsonElement root)
         => HoldsCredential(root.GetRawText()) ? [$"{file}: holds a credential value; use a Key Vault secret reference"] : [];

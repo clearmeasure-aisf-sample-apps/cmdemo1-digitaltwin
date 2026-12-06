@@ -25,7 +25,7 @@ public sealed class GitHubTwinConfigSource(GitHubApiClient api, SystemRegistry r
         {
             return null;
         }
-        var revision = Revision(head.Value[0]);
+        var revision = await WithMergerAsync(repo, Revision(head.Value[0]), ct);
 
         var listing = await GetJsonAsync($"{repo}/contents/{SystemsFolder}?ref={revision.Sha}", ct);
         if (listing is not { ValueKind: JsonValueKind.Array })
@@ -53,7 +53,7 @@ public sealed class GitHubTwinConfigSource(GitHubApiClient api, SystemRegistry r
             var history = await GetJsonAsync($"{repo}/commits?path={SystemsFolder}/{name}&per_page=100", ct);
             if (history is { ValueKind: JsonValueKind.Array } && history.Value.GetArrayLength() > 0)
             {
-                addedIn[name] = Revision(history.Value[history.Value.GetArrayLength() - 1]);
+                addedIn[name] = await WithMergerAsync(repo, Revision(history.Value[history.Value.GetArrayLength() - 1]), ct);
             }
         }
         return new TwinConfigSnapshot(revision, files, platforms, addedIn);
@@ -69,6 +69,31 @@ public sealed class GitHubTwinConfigSource(GitHubApiClient api, SystemRegistry r
             ? when
             : null;
         return new TwinConfigRevision(sha, author, at);
+    }
+
+    /// <summary>
+    /// The merged pull request that brought the commit in and who merged it (ADR-062). A commit pushed directly, or one GitHub
+    /// cannot answer for right now, keeps its author only.
+    /// </summary>
+    private async Task<TwinConfigRevision> WithMergerAsync(string repo, TwinConfigRevision revision, CancellationToken ct)
+    {
+        var pulls = await GetJsonAsync($"{repo}/commits/{revision.Sha}/pulls", ct);
+        if (pulls is not { ValueKind: JsonValueKind.Array })
+        {
+            return revision;
+        }
+        var merged = pulls.Value.EnumerateArray()
+            .FirstOrDefault(p => p.TryGetProperty("merged_at", out var at) && at.ValueKind == JsonValueKind.String);
+        if (merged.ValueKind != JsonValueKind.Object || !merged.TryGetProperty("number", out var number) || !number.TryGetInt32(out var pr))
+        {
+            return revision;
+        }
+        var pull = await GetJsonAsync($"{repo}/pulls/{pr}", ct);
+        var mergedBy = pull is { ValueKind: JsonValueKind.Object } && pull.Value.TryGetProperty("merged_by", out var by)
+            && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("login", out var login)
+            ? login.GetString()
+            : null;
+        return revision with { PullRequest = pr, MergedBy = mergedBy };
     }
 
     private static string? PlatformPath(string json)

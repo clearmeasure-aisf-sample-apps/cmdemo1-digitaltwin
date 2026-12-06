@@ -51,6 +51,33 @@ public sealed class RolloutTranslationTests
             f.Source == EventSourceKind.Azure ? FactRoute.ForSystem("cmdemo1", null, null, "cmdemo1") : Router.Route(f),
             ObservedFactKeys.Extract(f))), Router.Registry, asOf: asOf);
 
+    private static TranslationResult Translate(DateTimeOffset asOf, IReadOnlyDictionary<string, TimeSpan> healthWindows, params ObservedEvent[] facts)
+        => DomainTranslator.Translate(facts.Select(f => new TranslationInput(f,
+            f.Source == EventSourceKind.Azure ? FactRoute.ForSystem("cmdemo1", null, null, "cmdemo1") : Router.Route(f),
+            ObservedFactKeys.Extract(f))), Router.Registry, asOf: asOf, healthWindows: healthWindows);
+
+    [Fact]
+    public void AHealthWindowOverrideMakesTheTwinWaitThatLongBeforeTheRollout()
+    {
+        // #77 acceptance: cmdemo1's overrides set a 30 minute health window (ADR-062).
+        var windows = new Dictionary<string, TimeSpan> { ["cmdemo1"] = TimeSpan.FromMinutes(30) };
+        var facts = new[] { ProdDeploy(T0), Revision(T0.AddMinutes(1)) };
+
+        Assert.DoesNotContain(Translate(T0.AddMinutes(20), windows, facts).Events, e => e.Type == DomainEventTypes.RolledOut);
+        var rolled = Assert.Single(Translate(T0.AddMinutes(31), windows, facts).Events, e => e.Type == DomainEventTypes.RolledOut);
+        Assert.Equal(T0.AddMinutes(30), rolled.OccurredAt);
+        Assert.Contains("healthy for 30 minutes", rolled.Outcome, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnhealthyProbeInsideTheOverriddenWindowStopsTheRollout()
+    {
+        var windows = new Dictionary<string, TimeSpan> { ["cmdemo1"] = TimeSpan.FromMinutes(30) };
+        var facts = new[] { ProdDeploy(T0), Revision(T0.AddMinutes(1)), Probe(T0.AddMinutes(25)) };
+
+        Assert.DoesNotContain(Translate(T0.AddMinutes(60), windows, facts).Events, e => e.Type == DomainEventTypes.RolledOut);
+    }
+
     [Fact]
     public void ADeploymentWithANewRevisionAndAHealthyWindowIsAConfirmedRollout()
     {
