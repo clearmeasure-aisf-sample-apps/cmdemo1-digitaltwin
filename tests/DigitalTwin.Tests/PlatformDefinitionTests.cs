@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DigitalTwin.Api.Platform;
 using DigitalTwin.Application.Services;
 using DigitalTwin.Core.ChangeChains;
 using DigitalTwin.Core.Hierarchy;
@@ -196,10 +197,10 @@ public sealed class AnotherPlatformTests(SqlServerFixture sql)
     [Fact]
     public void WithoutPlatformSettingsTheTwinObservesTheCmdemo1FileShippedInTheApp()
     {
-        var loaded = DigitalTwin.Api.Platform.PlatformConfiguration.Load(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        var loaded = PlatformConfiguration.Load(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
         Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), loaded.ToJson());
-        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), DigitalTwin.Api.Platform.PlatformConfiguration.ShippedCmdemo1().ToJson());
+        Assert.Equal(PlatformDefinition.Cmdemo1().ToJson(), PlatformConfiguration.ShippedCmdemo1().ToJson());
     }
 
     [Fact]
