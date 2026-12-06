@@ -52,7 +52,7 @@ public sealed partial class ConnectorHost
         ArgumentNullException.ThrowIfNull(connector);
         if (IsRetired(connector))
         {
-            // ADR-059: a retired system is no longer observed; its connectors stay listed, marked retired.
+            // ADR-060: a retired system is no longer observed; its connectors stay listed, marked retired.
             return true;
         }
         return await RecordAsync(connector, scheduleName, () => connector.PollAsync(scheduleName, ct), ct) is null;

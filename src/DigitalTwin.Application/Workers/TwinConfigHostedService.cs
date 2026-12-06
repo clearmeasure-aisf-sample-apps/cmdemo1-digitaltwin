@@ -11,9 +11,10 @@ public sealed partial class TwinConfigHostedService(
     TwinConfigReconciler reconciler,
     IOptions<PollingOptions> pollingOptions,
     TimeProvider timeProvider,
-    ILogger<TwinConfigHostedService> logger) : BackgroundService
+    ILogger<TwinConfigHostedService> logger,
+    TimeSpan? firstRun = null,
+    TimeSpan? interval = null) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Twin config: {State} at {Revision}")]
     private partial void LogRun(string state, string? revision);
@@ -27,17 +28,9 @@ public sealed partial class TwinConfigHostedService(
         {
             return;
         }
-        try
-        {
-            // ADR-059: retirements in the stored last good config apply before the first poll.
-            await reconciler.ApplyStoredAsync(stoppingToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-        {
-            LogFailed(ex);
-        }
-        await Task.Delay(TimeSpan.FromMinutes(2), timeProvider, stoppingToken);
-        using var timer = new PeriodicTimer(Interval, timeProvider);
+        await ApplyStoredAsync(stoppingToken);
+        await Task.Delay(firstRun ?? TimeSpan.FromMinutes(2), timeProvider, stoppingToken);
+        using var timer = new PeriodicTimer(interval ?? TimeSpan.FromMinutes(10), timeProvider);
         do
         {
             try
@@ -51,5 +44,18 @@ public sealed partial class TwinConfigHostedService(
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    /// <summary>ADR-060: retirements in the stored last good config apply before the first poll.</summary>
+    private async Task ApplyStoredAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await reconciler.ApplyStoredAsync(stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            LogFailed(ex);
+        }
     }
 }

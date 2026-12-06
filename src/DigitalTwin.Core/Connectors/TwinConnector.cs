@@ -46,7 +46,7 @@ public enum ConnectorStatus
     Pending,
     Healthy,
     Unhealthy,
-    /// <summary>Its system was removed from the twin's config, so it no longer polls (ADR-059).</summary>
+    /// <summary>Its system was removed from the twin's config, so it no longer polls (ADR-060).</summary>
     Retired
 }
 

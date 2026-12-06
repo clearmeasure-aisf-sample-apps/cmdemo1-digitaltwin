@@ -9,7 +9,7 @@ namespace DigitalTwin.Application.Configuration;
 /// <summary>
 /// Where the twin's config stands (#77). <see cref="State"/> is <c>in-sync</c>, <c>pending</c> (the last good config adds systems
 /// this twin does not run yet), <c>rejected</c> (the latest revision failed validation, so the last good config stays),
-/// <c>unreachable</c> or <c>not-checked</c>. Systems the last good config removed are retired at once (ADR-059).
+/// <c>unreachable</c> or <c>not-checked</c>. Systems the last good config removed are retired at once (ADR-060).
 /// </summary>
 public sealed record TwinConfigStatus(
     string State,
@@ -22,7 +22,7 @@ public sealed record TwinConfigStatus(
     IReadOnlyList<string> Retired);
 
 /// <summary>
-/// The twin config reconciler (#77, ADR-058). Each run reads the latest config revision and validates it with
+/// The twin config reconciler (#77, ADR-059). Each run reads the latest config revision and validates it with
 /// <see cref="TwinConfigValidator"/>. A valid revision becomes the last good config (kept in the store, so it survives restarts)
 /// and is compared with the systems this twin runs. An invalid revision is rejected with its problems, and the last good config
 /// stays in force.
@@ -91,7 +91,7 @@ public sealed class TwinConfigReconciler(ITwinConfigSource source, ITwinStore st
     private TwinConfigStatus Status(string? state, DateTimeOffset? checkedAt, LastGood? good, TwinConfigRevision? rejected, IReadOnlyList<string> problems)
     {
         var plan = good is null ? null : TwinConfigReconciliation.Plan(registry.Systems.Select(s => s.SystemSlug), good.Systems.Select(s => s.SystemId));
-        // ADR-059: the last good config's retirements apply at once; systems it adds start at the next deploy.
+        // ADR-060: the last good config's retirements apply at once; systems it adds start at the next deploy.
         var retired = plan is null ? lifecycle.Retired.Order(StringComparer.OrdinalIgnoreCase).ToList() : lifecycle.Apply(plan.Retired);
         var resolved = state ?? (plan!.Added.Count == 0 ? "in-sync" : "pending");
         return new TwinConfigStatus(resolved, checkedAt, good?.Revision, good?.Systems ?? [], plan, rejected, problems, retired);

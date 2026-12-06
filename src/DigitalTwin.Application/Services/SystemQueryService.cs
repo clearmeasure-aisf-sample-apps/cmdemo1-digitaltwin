@@ -121,7 +121,7 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             ProductionVersions(system, deliveriesBySystem[system.SystemSlug]),
             driftBySystem[system.SystemSlug],
             recent.Count(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase)),
-            // ADR-059: a retired system stays listed, with its history, and is marked retired.
+            // ADR-060: a retired system stays listed, with its history, and is marked retired.
             lifecycle?.IsRetired(system.SystemSlug) ?? false))
             .ToList();
 
