@@ -104,7 +104,9 @@ public sealed partial class EfTwinStore
         // the end of the day can pick this row (ties at the newest instant are all kept; the fold breaks them by key).
         // A DELETE TOP with that EXISTS scanned the whole clustered index (payloads in-row) once per batch on a Basic
         // tier: pick the ids from the narrow (EventType, SubjectType, SubjectId, OccurredAt) index, then delete by key.
-        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(10));
+        // A rebuild compacts the whole shadow history at once; on the Basic tier with every stage mirrored this read takes
+        // minutes while the database is saturated (ADR-058).
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(20));
         var supersededIds = new List<long>();
         await foreach (var subject in StateSubjectsAsync(db, end, inclusive: false, ct))
         {
@@ -128,10 +130,18 @@ public sealed partial class EfTwinStore
         // (cmdemo1-digitaltwin journal retention, Nov 30). Pick the ids from the narrow (EventType, OccurredAt) index
         // instead, decide by event type, fetch only undecided rows by clustered key, then delete by key.
         // The hint keeps the plan on the narrow index: it covers (EventType, OccurredAt, Id), so no payload page is read.
+        // ADR-058: one UTC day per query. A rebuild compacts from the start of history, and a single scan of every day timed
+        // out at 5 minutes on a saturated Basic database (uat Deployments-61167).
         var candidateSql = "SELECT e.* FROM " + table + " e WITH (INDEX(" + TwinDbContext.TypeTimeIndexName + ")) " +
                            "WHERE e.EventType <> {0} AND e.OccurredAt >= {1} AND e.OccurredAt < {2}";
-        var candidates = await db.ObservedEvents.FromSqlRaw(candidateSql, StateKinds.EventType, start, end).AsNoTracking()
-            .Select(e => new LifecycleCandidate(e.Id, e.OccurredAt, e.EventType)).ToListAsync(ct);
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(15));
+        var candidates = new List<LifecycleCandidate>();
+        foreach (var (dayStart, dayEnd) in await CompactionDaysAsync(db, table, start, end, ct))
+        {
+            candidates.AddRange(await db.ObservedEvents.FromSqlRaw(candidateSql, StateKinds.EventType, dayStart, dayEnd).AsNoTracking()
+                .Select(e => new LifecycleCandidate(e.Id, e.OccurredAt, e.EventType)).ToListAsync(ct));
+        }
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
         var removable = await RemovableLifecycleAsync(db, candidates, keep, ct);
         var lifecycle = 0;
         foreach (var chunk in removable.Select(r => r.Id).Chunk(CompactionBatch))
@@ -140,6 +150,30 @@ public sealed partial class EfTwinStore
             await Task.Delay(CompactionPause, ct);
         }
         return new JournalCompaction(superseded, lifecycle);
+    }
+
+    /// <summary>
+    /// Day windows covering [start, end) from the earliest lifecycle row (a seek on the (EventType, OccurredAt) index), so a
+    /// compaction from <see cref="DateTimeOffset.MinValue"/> does not walk empty days.
+    /// </summary>
+    private static async Task<List<(DateTimeOffset Start, DateTimeOffset End)>> CompactionDaysAsync(TwinDbContext db, string table, DateTimeOffset start, DateTimeOffset end, CancellationToken ct)
+    {
+        var earliestSql = "SELECT MIN(e.OccurredAt) AS [Value] FROM " + table + " e WITH (INDEX(" + TwinDbContext.TypeTimeIndexName + ")) " +
+                          "WHERE e.EventType <> {0} AND e.OccurredAt >= {1} AND e.OccurredAt < {2}";
+        var earliest = (await db.Database.SqlQueryRaw<DateTimeOffset?>(earliestSql, StateKinds.EventType, start, end).ToListAsync(ct)).FirstOrDefault();
+        var days = new List<(DateTimeOffset, DateTimeOffset)>();
+        if (earliest is null)
+        {
+            return days;
+        }
+        var from = new DateTimeOffset(earliest.Value.UtcDateTime.Date, TimeSpan.Zero);
+        while (from < end)
+        {
+            var next = from.AddDays(1);
+            days.Add((from < start ? start : from, next < end ? next : end));
+            from = next;
+        }
+        return days;
     }
 
     /// <summary>"<paramref name="keep"/> keeps this lifecycle row" as SQL; its values are appended to <paramref name="parameters"/>.</summary>
