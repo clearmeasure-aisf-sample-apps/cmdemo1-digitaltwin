@@ -191,6 +191,74 @@ public sealed class TwinConfigApplyTests : IAsyncLifetime
         Assert.Contains("contoso.system.json: active must be true or false", errors);
     }
 
+    [Fact]
+    public async Task AHealthWindowOverrideAppliesAtOnceAndIsDroppedWhenRemoved()
+    {
+        var overrides = new TwinOverrides();
+        _source.Next = WithOverrides("""{"healthWindowMinutes":30}""");
+        using var reconciler = new TwinConfigReconciler(_source, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now), _lifetime,
+            overrides: overrides);
+
+        var status = await reconciler.RunAsync(CancellationToken.None);
+
+        Assert.Equal("in-sync", status.State);
+        Assert.Equal(0, _lifetime.Stops);
+        Assert.Equal(30, Assert.Single(status.Systems).HealthWindowMinutes);
+        Assert.Equal(TimeSpan.FromMinutes(30), overrides.HealthWindows["cmdemo1"]);
+
+        _source.Next = WithOverrides("{}");
+        await reconciler.RunAsync(CancellationToken.None);
+
+        Assert.Empty(overrides.HealthWindows);
+        Assert.Equal(0, _lifetime.Stops);
+    }
+
+    [Fact]
+    public async Task StoredOverridesApplyAtStartup()
+    {
+        _source.Next = WithOverrides("""{"healthWindowMinutes":45}""");
+        using (var first = Reconciler(Single()))
+        {
+            await first.RunAsync(CancellationToken.None);
+        }
+        var overrides = new TwinOverrides();
+        using var restarted = new TwinConfigReconciler(_source, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now),
+            overrides: overrides);
+
+        await restarted.ApplyStoredAsync(CancellationToken.None);
+
+        Assert.Equal(TimeSpan.FromMinutes(45), overrides.HealthWindows["cmdemo1"]);
+    }
+
+    [Theory]
+    [InlineData("""{"healthWindowMinutes":0}""", "healthWindowMinutes")]
+    [InlineData("""{"healthWindowMinutes":"30"}""", "healthWindowMinutes")]
+    [InlineData("""{"healthWindowMinutes":2000}""", "healthWindowMinutes")]
+    [InlineData("""{"correlationWindowMinutes":7.5}""", "correlationWindowMinutes")]
+    public void AWindowOverrideMustBeWholeMinutesUpToADay(string overrides, string key)
+    {
+        var snapshot = WithOverrides(overrides);
+
+        var errors = TwinConfigValidator.Validate(snapshot.Files, p => snapshot.Platforms.GetValueOrDefault(p));
+
+        Assert.Contains($"cmdemo1.system.json: overrides.{key} must be a whole number of minutes from 1 to 1440", errors);
+    }
+
+    [Fact]
+    public void AValidWindowOverridePassesValidation()
+    {
+        var snapshot = WithOverrides("""{"healthWindowMinutes":30,"correlationWindowMinutes":20}""");
+
+        Assert.Empty(TwinConfigValidator.Validate(snapshot.Files, p => snapshot.Platforms.GetValueOrDefault(p)));
+    }
+
+    private static TwinConfigSnapshot WithOverrides(string overrides)
+        => Snapshot(("cmdemo1", true)) with
+        {
+            Files = [new TwinSystemConfig("cmdemo1.system.json",
+                $$"""{"system":"cmdemo1","platform":"cmdemo1.platform.json","connectors":[],"overrides":{{overrides}}}""")]
+        };
+
     private TwinConfigReconciler Reconciler(SystemRegistry registry, bool restart = true)
         => new(_source, _store, registry, new SystemLifecycle(registry), new ManualClock(Now), _lifetime,
             Options.Create(new TwinConfigOptions { RestartToApply = restart }));

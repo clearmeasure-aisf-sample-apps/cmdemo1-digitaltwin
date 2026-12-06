@@ -29,8 +29,9 @@ public static partial class DomainTranslator
     /// </param>
     /// <param name="provenance">Release version → commit per system and pipeline; a production rollout with provenance is a ChangeDelivered.</param>
     /// <param name="shapes">Each system's discovered pipeline shape (#80): expected steps and deployment step kinds. Without one, no step coverage.</param>
+    /// <param name="healthWindows">Per-system health window overrides from the twin config (ADR-062); other systems use <see cref="HealthWindow"/>.</param>
     public static TranslationResult Translate(IEnumerable<TranslationInput> inputs, SystemRegistry registry, TimeSpan? correlationWindow = null, DateTimeOffset? asOf = null,
-        IEnumerable<ReleaseProvenance>? provenance = null, IEnumerable<PipelineShape>? shapes = null)
+        IEnumerable<ReleaseProvenance>? provenance = null, IEnumerable<PipelineShape>? shapes = null, IReadOnlyDictionary<string, TimeSpan>? healthWindows = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(registry);
@@ -43,7 +44,8 @@ public static partial class DomainTranslator
         var now = asOf ?? (ordered.Count == 0 ? DateTimeOffset.MinValue : ordered[^1].Fact.OccurredAt);
         var shapeBySystem = (shapes ?? []).GroupBy(x => x.SystemId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.DiscoveredAt).ThenBy(x => x.Fingerprint, StringComparer.Ordinal).First(), StringComparer.OrdinalIgnoreCase);
-        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? [], shapeBySystem);
+        var session = new Session(registry, correlationWindow ?? DefaultCorrelationWindow, now, provenance?.ToList() ?? [], shapeBySystem,
+            healthWindows ?? new Dictionary<string, TimeSpan>());
         return session.Run(ordered);
     }
 
@@ -64,7 +66,7 @@ public static partial class DomainTranslator
     private static partial Regex ReleaseVersion();
 
     private sealed partial class Session(SystemRegistry registry, TimeSpan window, DateTimeOffset asOf, List<ReleaseProvenance> provenance,
-        Dictionary<string, PipelineShape> shapes)
+        Dictionary<string, PipelineShape> shapes, IReadOnlyDictionary<string, TimeSpan> healthWindows)
     {
         private readonly Dictionary<string, DomainEvent> _events = new(StringComparer.Ordinal);
         private readonly List<string> _order = [];

@@ -715,3 +715,16 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A restart drops in-flight work. Intake is durable (raw events and queues), so nothing is lost, but the twin is unavailable for a moment.
   - Startup makes one more short database read.
+
+## ADR-062: twin-config Overrides Apply Without a Restart, and Each Revision Names Who Merged It (#77)
+- **Context**: Two #77 acceptance criteria were still open. First, an override such as a 30-minute production health window must change when the twin reports a rollout. Second, the twin must show who merged the revision that added a system, not only who wrote the commit.
+- **Decision**:
+  - `TwinConfigSystem` carries `overrides.healthWindowMinutes`. The validator requires window overrides to be whole minutes from 1 to 1440.
+  - `TwinOverrides` is a singleton that holds each system's health window from the last good config. The reconciler refreshes it on every run and at startup from the stored config.
+  - `DomainEventQueryService` passes it to `DomainTranslator.Translate(healthWindows:)`. A system with an override is rolled out (and delivered) only after that many healthy minutes; other systems keep the 15-minute default. The translation is recomputed on each query, so a new value applies on the next query, with no restart.
+  - `GitHubTwinConfigSource` asks GitHub for the merged pull request of each revision (`commits/{sha}/pulls`, then `pulls/{n}`). `TwinConfigRevision` gains `PullRequest` and `MergedBy`. A commit pushed directly, or one GitHub cannot answer for, keeps its author only.
+  - `integrationBuild` and `correlationWindowMinutes` stay validated but are not applied yet. The integration build is discovered (#80), and the correlation window keeps its default.
+- **Trade-offs**:
+  - Changing the health window changes when rollouts already in the record are reported, because translation is recomputed from facts. This is intended: the config is the single source.
+  - Each config read makes up to two more GitHub calls per revision.
+
