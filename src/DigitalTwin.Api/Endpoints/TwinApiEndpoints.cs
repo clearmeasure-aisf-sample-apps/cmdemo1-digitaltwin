@@ -24,6 +24,9 @@ public static class TwinApiEndpoints
     /// <summary>ADR-055: a <c>system</c> the twin does not watch.</summary>
     private static IResult UnknownSystem(string? system) => Results.NotFound(new { error = $"No mirrored system '{system}'." });
 
+    private static object JournalStatus(JournalRetentionService journal)
+        => new { running = journal.Running, progress = journal.Progress, lastReport = journal.LastReport, lastError = journal.LastError };
+
     public static void MapTwinEndpoints(this WebApplication app)
     {
         var platform = app.Services.GetRequiredService<PlatformDefinition>();
@@ -283,13 +286,16 @@ public static class TwinApiEndpoints
         });
 
         // Journal retention: archive whole days (age or size budget), checkpoint them, compact SQL (ADR-035).
-        protectedApi.MapPost("/admin/journal-retention/run", async (double? olderThanDays, bool? wait, JournalRetentionService journal) =>
+        // ADR-067: maxDays caps the backlog days of this call (1 = one day per call); reorganize gives compacted pages back.
+        protectedApi.MapPost("/admin/journal-retention/run", async (double? olderThanDays, int? maxDays, bool? reorganize, bool? wait, JournalRetentionService journal) =>
         {
-            var running = journal.StartOrJoin(olderThanDays is null ? null : Math.Max(0, olderThanDays.Value));
+            var request = new JournalRetentionRequest(olderThanDays is null ? null : Math.Max(0, olderThanDays.Value), maxDays is null ? null : Math.Max(1, maxDays.Value), reorganize == true);
+            var running = journal.StartOrJoin(request);
             return wait == false
-                ? Results.Accepted("/api/admin/storage", new { running = journal.Running, progress = journal.Progress, lastReport = journal.LastReport, lastError = journal.LastError })
+                ? Results.Accepted("/api/admin/journal-retention/status", JournalStatus(journal))
                 : Results.Ok(await running);
         });
+        protectedApi.MapGet("/admin/journal-retention/status", (JournalRetentionService journal) => Results.Ok(JournalStatus(journal)));
 
         protectedApi.MapGet("/admin/storage", async (bool? detail, RawIntakeRetentionService retention, JournalRetentionService journalRetention, IRawIntakeArchive archive, IRawIntakeStore rawStore, ITwinStore store, StorageReadout readout, CancellationToken ct) =>
         {
@@ -458,7 +464,8 @@ public static class TwinApiEndpoints
             - POST {{baseUrl}}/api/admin/deadletters/replay — Replay dead letters (all, or ids in the JSON body) [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/rebuild[?force=true&wait=false] — Rebuild the journal and ALL read models from the raw history into shadow tables without pausing intake (the shadow journal is compacted to the archive boundary); swaps them in atomically only when the read models match live (or force); refuses with 409 when the projected peak exceeds Twin:Storage:RebuildPeakBudgetMb (force overrides) [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/retention/run[?olderThanDays=&wait=false] — Archive whole days of processed raw events to Blob Storage, then prune them from SQL [X-Twin-Key]
-            - POST {{baseUrl}}/api/admin/journal-retention/run[?olderThanDays=&wait=false] — Archive whole journal days to Blob with end-of-day state checkpoints, then compact SQL [X-Twin-Key]
+            - POST {{baseUrl}}/api/admin/journal-retention/run[?olderThanDays=&maxDays=1&reorganize=true&wait=false] — Archive whole journal days to Blob with end-of-day state checkpoints, then compact SQL; maxDays caps the days per call, reorganize gives compacted pages back (ADR-067) [X-Twin-Key]
+            - GET {{baseUrl}}/api/admin/journal-retention/status — The running journal retention pass (progress) and the last report [X-Twin-Key]
             - GET {{baseUrl}}/api/storage — Database MB against its cap, raw intake and journal sizes, archive days, and the projected rebuild peak against its budget (public)
             - GET {{baseUrl}}/api/admin/storage[?detail=true] — Database usage, raw intake counts, journal composition (detail: payload MB per kind), archive days, last retention run [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/backfill/history?days=14&wait=false — Reconciliation backfill: Octopus history back that many days and GitHub's full backfill; idempotent (status: GET /api/admin/backfill/history/status) [X-Twin-Key]

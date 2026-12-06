@@ -55,7 +55,20 @@ public sealed record JournalRetentionReport(
     double JournalMbBefore,
     double JournalMbAfter,
     bool Backlog = false,
-    string? StatisticsError = null);
+    string? StatisticsError = null,
+    DateTimeOffset? ArchivedThroughBefore = null,
+    DateTimeOffset? ArchivedThroughAfter = null,
+    DateTimeOffset? Target = null,
+    JournalReorganizeResult? Reorganize = null);
+
+/// <summary>ADR-067: page compaction of the journal's indexes after an operator run (rows deleted by compaction leave half-empty pages).</summary>
+public sealed record JournalReorganizeResult(double JournalMbBefore, double JournalMbAfter, string? Error);
+
+/// <summary>An operator's run (ADR-067): <paramref name="MaxDays"/> caps the backlog days it archives (1 = one day per call).</summary>
+public sealed record JournalRetentionRequest(double? OlderThanDays = null, int? MaxDays = null, bool Reorganize = false)
+{
+    public static readonly JournalRetentionRequest Scheduled = new();
+}
 
 /// <summary>
 /// Moves whole UTC days of the event journal into the archive (one file per day of occurrence, merged with any earlier
@@ -90,7 +103,10 @@ public sealed class JournalRetentionService(
     public string? Progress { get; private set; }
 
     /// <summary>Starts a run (or joins the running one), detached from callers: an HTTP timeout never cancels it.</summary>
-    public Task<JournalRetentionReport> StartOrJoin(double? olderThanDays)
+    public Task<JournalRetentionReport> StartOrJoin(double? olderThanDays) => StartOrJoin(new JournalRetentionRequest(olderThanDays));
+
+    /// <summary>Starts a run (or joins the running one, whatever it was asked for), detached from callers.</summary>
+    public Task<JournalRetentionReport> StartOrJoin(JournalRetentionRequest request)
     {
         lock (_lock)
         {
@@ -102,7 +118,7 @@ public sealed class JournalRetentionService(
             {
                 try
                 {
-                    var report = await RunAsync(olderThanDays, CancellationToken.None);
+                    var report = await RunAsync(request, CancellationToken.None);
                     LastError = null;
                     return report;
                 }
@@ -116,8 +132,11 @@ public sealed class JournalRetentionService(
         }
     }
 
-    public async Task<JournalRetentionReport> RunAsync(double? olderThanDays, CancellationToken ct)
+    public Task<JournalRetentionReport> RunAsync(double? olderThanDays, CancellationToken ct) => RunAsync(new JournalRetentionRequest(olderThanDays), ct);
+
+    private async Task<JournalRetentionReport> RunAsync(JournalRetentionRequest request, CancellationToken ct)
     {
+        var olderThanDays = request.OlderThanDays;
         var startedAt = timeProvider.GetUtcNow();
         var sizeBefore = await JournalMbAsync(ct);
         JournalRetentionReport Done(string? skipped, IReadOnlyList<JournalRetentionDay> days, double sizeAfter, bool backlog = false, string? statisticsError = null)
@@ -138,12 +157,16 @@ public sealed class JournalRetentionService(
         var results = new List<JournalRetentionDay>();
         var backlog = false;
         string? statisticsError;
+        DateTimeOffset? throughBefore;
+        DateTimeOffset target;
+        JournalReorganizeResult? reorganized = null;
         try
         {
             var archived = (await archive.ListDaysAsync(ct)).ToHashSet();
             var through = meta.ArchivedThrough ?? (archived.Count > 0 ? JournalArchiveFormat.StartOf(archived.Max().AddDays(1)) : DateTimeOffset.MinValue);
-            var (target, reason) = await TargetAsync(startedAt, olderThanDays, ct);
-            var run = new RunState(results, archived, olderThanDays is null);
+            throughBefore = through == DateTimeOffset.MinValue ? null : through;
+            (target, var reason) = await TargetAsync(startedAt, olderThanDays, ct);
+            var run = new RunState(results, archived, BacklogCap(request), LateCap(request));
 
             // The day the mark falls in is left to the main pass when it runs: it merges that day again anyway (one pass, not two).
             DateOnly? mainStartsAt = target > through && through != DateTimeOffset.MinValue ? JournalArchiveFormat.DayOf(through) : null;
@@ -152,24 +175,66 @@ public sealed class JournalRetentionService(
             {
                 var reached = await ArchiveBacklogAsync(run, through, target, reason, ct);
                 backlog = reached < target;
-                meta = meta with { ArchivedThrough = reached };
+                // The mark only moves forward (ADR-067): a run that found nothing past it leaves it where it was.
+                meta = meta with { ArchivedThrough = reached > through ? reached : through };
             }
             if (meta.HistoryStart is not null || meta.ArchivedThrough is not null)
             {
                 await archive.WriteMetaAsync(meta, ct);
             }
             statisticsError = await RefreshStatisticsAsync(results, ct);
+            if (request.Reorganize)
+            {
+                reorganized = await ReorganizeAsync(ct);
+            }
         }
         finally
         {
             Progress = null;
             timeTravel.InvalidateArchive();
         }
-        return Done(null, results, await JournalMbAsync(ct), backlog, statisticsError);
+        return LastReport = Done(null, results, await JournalMbAsync(ct), backlog, statisticsError) with
+        {
+            ArchivedThroughBefore = throughBefore,
+            ArchivedThroughAfter = meta.ArchivedThrough,
+            Target = target,
+            Reorganize = reorganized
+        };
     }
 
-    /// <summary>One run's results and archived days; <paramref name="Capped"/> for scheduled runs (no explicit age).</summary>
-    private sealed record RunState(List<JournalRetentionDay> Results, HashSet<DateOnly> Archived, bool Capped);
+    /// <summary>Backlog days a run may archive: scheduled runs the configured cap, explicit ages all, or the operator's MaxDays.</summary>
+    private int BacklogCap(JournalRetentionRequest request) => request switch
+    {
+        { MaxDays: { } max } => Math.Max(1, max),
+        { OlderThanDays: null } => Math.Max(1, options.Value.MaxDaysPerRun),
+        _ => int.MaxValue
+    };
+
+    private int LateCap(JournalRetentionRequest request)
+        => request.MaxDays is not null || request.OlderThanDays is null ? Math.Max(0, options.Value.MaxLateDaysPerRun) : int.MaxValue;
+
+    /// <summary>
+    /// ADR-067: compaction deletes most rows of a day but SQL Server keeps their pages, so the table's used pages stay near
+    /// their peak. Reorganizing the indexes (online, interruptible; finished work is kept) gives the pages back. Never fatal.
+    /// </summary>
+    private async Task<JournalReorganizeResult> ReorganizeAsync(CancellationToken ct)
+    {
+        Progress = "reorganizing the journal's indexes";
+        var before = await JournalMbAsync(ct);
+        string? error = null;
+        try
+        {
+            await store.ReorganizeJournalAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            error = $"{ex.GetType().Name}: {ex.GetBaseException().Message}";
+        }
+        return new JournalReorganizeResult(before, await JournalMbAsync(ct), error);
+    }
+
+    /// <summary>One run's results, archived days, and its day budgets (backlog, late).</summary>
+    private sealed record RunState(List<JournalRetentionDay> Results, HashSet<DateOnly> Archived, int MaxDays, int MaxLateDays);
 
     /// <summary>
     /// Age keeps whole days; over the size budget everything but the last hour goes (the day it ends in is merged again by
@@ -192,8 +257,7 @@ public sealed class JournalRetentionService(
     private async Task ArchiveLateDaysAsync(RunState run, DateTimeOffset through, DateOnly? leftToMainPass, CancellationToken ct)
     {
         Progress = "looking for rows that arrived after their day was archived";
-        var max = run.Capped ? Math.Max(0, options.Value.MaxLateDaysPerRun) : int.MaxValue;
-        foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Where(d => d != leftToMainPass).Take(max))
+        foreach (var day in (await store.GetCompactableJournalDaysAsync(through, Keep, ct)).Where(d => d != leftToMainPass).Take(run.MaxLateDays))
         {
             run.Results.Add(await ArchiveAsync(day, through, run.Archived.Contains(day), "late", ct));
             run.Archived.Add(day);
@@ -208,8 +272,11 @@ public sealed class JournalRetentionService(
     private async Task<DateTimeOffset> ArchiveBacklogAsync(RunState run, DateTimeOffset through, DateTimeOffset target, string reason, CancellationToken ct)
     {
         var from = through == DateTimeOffset.MinValue ? through : JournalArchiveFormat.StartOf(JournalArchiveFormat.DayOf(through));
-        var days = await store.GetJournalDaysAsync(from, target, ct);
-        var max = run.Capped ? Math.Max(1, options.Value.MaxDaysPerRun) : int.MaxValue;
+        // Only days from the mark's own day on: an earlier day here is a late day, and archiving it as the backlog would
+        // leave the mark where it was on every run (uat, Nov 25–Dec 6, 2026: ADR-067).
+        var firstDay = from == DateTimeOffset.MinValue ? DateOnly.MinValue : JournalArchiveFormat.DayOf(from);
+        var days = (await store.GetJournalDaysAsync(from, target, ct)).Where(d => d >= firstDay).ToList();
+        var max = run.MaxDays;
         foreach (var day in days.Take(max))
         {
             run.Results.Add(await ArchiveAsync(day, target, run.Archived.Contains(day), reason, ct));
