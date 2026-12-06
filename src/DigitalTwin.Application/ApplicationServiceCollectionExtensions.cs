@@ -78,6 +78,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<PipelineShapeService>();
         services.AddHostedService<PipelineShapeDiscoveryService>();
         services.AddSingleton<IBackfillCoordinator, BackfillCoordinator>();
+        services.AddSingleton<HistoryBackfillWindow>();
+        services.AddSingleton<HistoryBackfillService>();
         services.AddHostedService<TwinPollingHostedService>();
         return services;
     }

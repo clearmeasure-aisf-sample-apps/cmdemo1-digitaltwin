@@ -397,3 +397,49 @@ internal sealed class NullRealtime : IRealtimeEventPublisher
     public Task PublishEventAsync(ObservedEvent observedEvent, CancellationToken ct) => Task.CompletedTask;
     public Task PublishStateRefreshedAsync(string reason, DateTimeOffset at, CancellationToken ct) => Task.CompletedTask;
 }
+
+/// <summary>ADR-066: the reconciliation backfill opens the history window around Octopus and GitHub backfills only.</summary>
+public sealed class HistoryBackfillServiceTests
+{
+    [Fact]
+    public async Task ItBackfillsOctopusAndGitHubInsideTheWindowAndClosesIt()
+    {
+        var now = DateTimeOffset.Parse("2026-12-06T16:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var window = new HistoryBackfillWindow();
+        var octopus = new WindowConnector("octopus:a", ConnectorKind.Octopus, window);
+        var github = new WindowConnector("github:a", ConnectorKind.GitHub, window);
+        var azure = new WindowConnector("azure:a", ConnectorKind.Azure, window);
+        var host = new ConnectorHost([octopus, github, azure], new ManualClock(now), NullLogger<ConnectorHost>.Instance);
+        var service = new HistoryBackfillService(host, window, new NullRealtime(), new ManualClock(now));
+
+        var report = await service.StartOrJoin(days: 14);
+
+        Assert.Equal(now.AddDays(-14), octopus.SeenSince);
+        Assert.Equal(now.AddDays(-14), github.SeenSince);
+        Assert.Equal(0, azure.Backfills);
+        Assert.Null(window.Since);
+        Assert.Equal(2, report.Sources.Count);
+        Assert.All(report.Sources, s => Assert.True(s.Succeeded));
+        Assert.Same(report, service.LastReport);
+
+        // Days are bounded, and a second run is the same request again (the sources dedupe what it re-reads).
+        var clamped = await service.StartOrJoin(days: 1000);
+        Assert.Equal(HistoryBackfillService.MaxDays, clamped.Days);
+        Assert.Equal(2, octopus.Backfills);
+    }
+
+    private sealed class WindowConnector(string id, ConnectorKind kind, HistoryBackfillWindow window) : ITwinConnector
+    {
+        public DateTimeOffset? SeenSince { get; private set; }
+        public int Backfills { get; private set; }
+        public ConnectorDescriptor Descriptor { get; } = new(id, kind, "test", "scope");
+        public IReadOnlyList<ConnectorSchedule> Schedules { get; } = [new("poll", TimeSpan.FromMinutes(1))];
+        public Task<ConnectorPollResult> PollAsync(string scheduleName, CancellationToken ct) => Task.FromResult(ConnectorPollResult.Done);
+        public Task<ConnectorPollResult> BackfillAsync(CancellationToken ct)
+        {
+            Backfills++;
+            SeenSince ??= window.Since;
+            return Task.FromResult(ConnectorPollResult.Done);
+        }
+    }
+}

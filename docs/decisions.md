@@ -743,3 +743,14 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A rollout cancels a maintenance rebuild in progress, so long rebuilds should be run when no release is rolling out; the operator reruns it afterwards.
   - Releases are no longer proven by a full replay anywhere in the pipeline. The bounded check covers the newest raw events in each environment; the full replay is an operator check.
+
+## ADR-066: A Reconciliation Backfill Re-Reads Octopus History, Idempotently, So Every Twin Holds the Same Change Chains
+- **Context**: After ADR-055 every twin mirrors every environment, but each had been filtering to its own environment before. A poll reads only the newest page of each Octopus list (60 deployments, 50 releases, 50 interruptions, 50 audit events), so deployments older than that page were never recorded on the twins that had filtered them out. On Dec 6, 2026, 35 of the newest 100 change chains differed between tdd, uat and prod, mostly older dashboard, ui and system releases missing their other environments. A poll also recorded a deployment of a release older than the release page with the release id as its version.
+- **Decision**:
+  - `POST /api/admin/backfill/history?days=N` (default 14, at most 60; `wait=false` and `GET /api/admin/backfill/history/status`, detached from the caller) opens a `HistoryBackfillWindow` and runs the full backfill of the Octopus and GitHub connectors. Inside the window, Octopus pages its deployments, releases, deploy tasks, interruptions and audit events (100 a page, at most 50 pages, 200 for audit events) back to the window's start. Everything else is the poll's own code: deliveries and releases are state upserts that publish only changed content, and audit events are deduped by idempotency key, so a run can be repeated safely and a second run publishes nothing new.
+  - Every poll reads, by id, the releases its deployments name that are not on the release page (at most 40 a poll, cached in the process), so a delivery always carries its version and a later poll cannot flip it back.
+  - The "Twin maintenance" workflow runs it (`history-backfill`) on one twin or all three.
+- **Trade-offs**:
+  - A run reads more of Octopus: about 15 pages per list for 14 days at current volume. It is an operator job, not a poll.
+  - Webhook-only facts from before a twin's raw horizon cannot be re-read; only polled sources are reconciled.
+
