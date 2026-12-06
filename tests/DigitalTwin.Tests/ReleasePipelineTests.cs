@@ -89,14 +89,19 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
-    public void TddRunsTheBoundedReplayCheckAndUatKeepsTheFullDoubleRebuild()
+    public void EveryEnvironmentRunsTheBoundedReplayCheckAfterOneSemanticRebuildWhenLegacyRowsRemain()
     {
-        // ADR-057: every merge deploys to tdd, so its verify uses the bounded check; uat still proves a full replay.
+        // ADR-057/058: tdd, uat and prod gate on the bounded check; a full double rebuild is an operator run (REPLAY_MODE=full).
         var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "replay-check.sh"));
-        Assert.Contains("[ \"${TWIN_ENVIRONMENT:-}\" = \"uat\" ] && echo full || echo bounded", script, StringComparison.Ordinal);
-        Assert.Contains("/api/admin/replay-check?window=", script, StringComparison.Ordinal);
+        Assert.Contains("REPLAY_MODE=\"${REPLAY_MODE:-bounded}\"", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("echo full || echo bounded", script, StringComparison.Ordinal);
+        var bounded = script.IndexOf("if [ \"$REPLAY_MODE\" = \"bounded\" ]", StringComparison.Ordinal);
+        var semantic = script.IndexOf("one forced semantic rebuild", bounded, StringComparison.Ordinal);
+        var sampled = script.IndexOf("/api/admin/replay-check?window=", bounded, StringComparison.Ordinal);
+        var exit = script.IndexOf("exit 0", bounded, StringComparison.Ordinal);
+        var full = script.IndexOf("rebuild from raw events twice\"", StringComparison.Ordinal);
+        Assert.True(bounded > 0 && bounded < semantic && semantic < sampled && sampled < exit && exit < full);
         Assert.Contains("'.passed == true'", script, StringComparison.Ordinal);
-        Assert.True(script.IndexOf("exit 0", StringComparison.Ordinal) < script.IndexOf("rebuild from raw events twice\"", StringComparison.Ordinal));
     }
 
     [Fact]

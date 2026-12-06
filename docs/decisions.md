@@ -668,3 +668,12 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A merge to `main` no longer proves that a full rebuild reproduces the read models. A defect that only shows on older events, or only in projection rebuild (not normalization), is caught at the next uat promotion, not at merge.
   - The tdd verify drops from about an hour to a few minutes, so merges no longer queue behind it.
+
+## ADR-058: uat (and Any Environment) Gates on the Bounded Replay Check; One Forced Semantic Rebuild First While Legacy Rows Remain
+- **Context**: ADR-057 kept the full double rebuild in uat. With every stage mirrored (ADR-055) on the Basic tier (decided Nov 22, 2026), the full double rebuild takes 75-105 minutes and saturates the database (97-100% DTU, bound by data reads). On Dec 5, 2026, uat failed it on SQL timeouts (Deployments-61153, -61156, -61167) while tdd passed it once in 104 minutes (Deployments-61164). Jeffrey chose to keep Basic and bound the uat check instead (Dec 5, 8:05 PM CT).
+- **Decision**:
+  - `replay-check.sh` runs the bounded check in every environment by default: tdd's window is 2000 raw events, uat's 5000. `REPLAY_MODE=full` keeps the full double rebuild as an operator run.
+  - While journal rows from before ADR-055 remain (`/api/admin/rebuild/semantics`), the bounded check first runs one forced semantic rebuild, which must swap with no failed raw events. That includes rows written by a revert to an older build.
+  - Journal compaction reads lifecycle candidates one UTC day per query, with longer command timeouts. A rebuild compacts from the start of history, and a single scan timed out at 5 minutes on a saturated Basic database.
+  - prod's Verify step has no replay check. After a prod rollout, the operator runs the forced rebuild and the bounded check against prod.
+- **Trade-offs**: A full replay is no longer proven at every promotion. A defect that only shows in projection rebuild of old events is caught by the forced semantic rebuild (which must replay every raw event without failure) or by an operator full run, not by the identical-twice comparison of the whole history.
