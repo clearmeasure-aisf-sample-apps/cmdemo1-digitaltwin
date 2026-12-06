@@ -15,6 +15,12 @@ public sealed class RetentionOptions
     /// retention window, keeping the Basic tier database well under its cap.
     /// </summary>
     public double MaxRawMb { get; set; } = 350;
+
+    /// <summary>
+    /// Raw archive retention (ADR-065): day files older than this many days before today (UTC) are deleted, one day per call,
+    /// so a rebuild replays a bounded raw history. 0 keeps every day file.
+    /// </summary>
+    public int ArchiveDays { get; init; }
     public TimeSpan Interval { get; set; } = TimeSpan.FromHours(24);
 }
 
@@ -28,7 +34,9 @@ public sealed record RetentionReport(
     string? Skipped,
     IReadOnlyList<RetentionDayResult> Days,
     double RawSizeMbBefore = 0,
-    double RawSizeMbAfter = 0);
+    double RawSizeMbAfter = 0,
+    IReadOnlyList<DateOnly>? ArchiveDaysDeleted = null,
+    DateOnly? ArchiveKeptFrom = null);
 
 /// <summary>
 /// Moves whole UTC days of processed raw intake events older than the retention window into the archive, then deletes
@@ -79,13 +87,19 @@ public sealed class RawIntakeRetentionService(
         }
     }
 
+    /// <summary>The oldest raw archive day kept (ADR-065), or null when every day file is kept.</summary>
+    public static DateOnly? ArchiveKeptFrom(DateTimeOffset now, RetentionOptions options)
+        => options.ArchiveDays > 0 ? DateOnly.FromDateTime(now.UtcDateTime.Date).AddDays(-options.ArchiveDays) : null;
+
     public async Task<RetentionReport> RunAsync(double? olderThanDays, CancellationToken ct)
     {
         var startedAt = timeProvider.GetUtcNow();
         var cutoff = startedAt.AddDays(-(olderThanDays ?? options.Value.Days));
         var sizeBefore = await rawStore.GetSizeMbAsync(ct);
+        var deleted = new List<DateOnly>();
+        var keptFrom = ArchiveKeptFrom(startedAt, options.Value);
         RetentionReport Done(string? skipped, IReadOnlyList<RetentionDayResult> days, double sizeAfter)
-            => LastReport = new RetentionReport(startedAt, timeProvider.GetUtcNow(), cutoff, archive.Location, skipped, days, sizeBefore, sizeAfter);
+            => LastReport = new RetentionReport(startedAt, timeProvider.GetUtcNow(), cutoff, archive.Location, skipped, days, sizeBefore, sizeAfter, deleted, keptFrom);
 
         if (!archive.IsEnabled)
         {
@@ -115,6 +129,19 @@ public sealed class RawIntakeRetentionService(
             }
             results.Add(await ArchiveDayAsync(day, archivedDays, "size", ct));
             size = await rawStore.GetSizeMbAsync(ct);
+        }
+
+        // Raw archive retention (ADR-065): whole day files before the kept window, oldest first, one blob per call.
+        // SQL is not touched here; its rows already moved day by day above, in chunked deletes.
+        if (keptFrom is { } from)
+        {
+            foreach (var day in (await archive.ListDaysAsync(ct)).Where(d => d < from))
+            {
+                if (await archive.DeleteDayAsync(day, ct))
+                {
+                    deleted.Add(day);
+                }
+            }
         }
         return Done(null, results, size);
     }

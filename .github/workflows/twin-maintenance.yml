@@ -3,7 +3,8 @@ name: Twin maintenance
 # Operator jobs for the twin instances, run on demand and never as part of a deploy (ADR-064):
 #   status | semantic | full | cancel   rebuilds, through deploy/scripts/twin-rebuild.sh
 #   history-backfill                    re-reads Octopus history back `days` days and GitHub's full backfill; idempotent (ADR-066)
-#   raw-retention                       moves raw events older than Twin:Retention:Days from SQL to the archive, day by day
+#   raw-retention                       moves raw events older than Twin:Retention:Days from SQL to the archive, day by day,
+#                                       then deletes archive day files older than Twin:Retention:ArchiveDays (ADR-065)
 # A deploy of the same instance cancels a running rebuild and proceeds, so run rebuilds when no release is rolling out.
 # Secrets are read into the job's environment, masked, and never printed.
 on:

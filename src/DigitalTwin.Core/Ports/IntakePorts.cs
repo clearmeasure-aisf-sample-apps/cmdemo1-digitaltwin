@@ -66,6 +66,8 @@ public interface IRawIntakeArchive
     IAsyncEnumerable<RawIntakeEvent> ReadDayAsync(DateOnly day, CancellationToken ct);
     /// <summary>Replaces the day's file with <paramref name="events"/> (written completely before it becomes visible).</summary>
     Task<int> WriteDayAsync(DateOnly day, IAsyncEnumerable<RawIntakeEvent> events, CancellationToken ct);
+    /// <summary>Deletes the day's file (raw archive retention, ADR-065). False when there was none.</summary>
+    Task<bool> DeleteDayAsync(DateOnly day, CancellationToken ct);
 }
 
 /// <summary>Inbound port: applies one captured raw event to the twin model idempotently.</summary>

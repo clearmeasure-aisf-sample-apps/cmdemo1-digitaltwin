@@ -60,4 +60,5 @@ public sealed class DisabledRawIntakeArchive : IRawIntakeArchive
     public IAsyncEnumerable<RawIntakeEvent> ReadDayAsync(DateOnly day, CancellationToken ct) => AsyncEnumerable.Empty<RawIntakeEvent>();
     public Task<int> WriteDayAsync(DateOnly day, IAsyncEnumerable<RawIntakeEvent> events, CancellationToken ct)
         => throw new InvalidOperationException("No raw intake archive is configured.");
+    public Task<bool> DeleteDayAsync(DateOnly day, CancellationToken ct) => Task.FromResult(false);
 }

@@ -12,6 +12,9 @@ public interface IArchiveFiles
 
     /// <summary>Writes through a temporary copy, so a file is only ever replaced by a complete one.</summary>
     Task UploadAsync(string name, Func<Stream, Task> write, CancellationToken ct);
+
+    /// <summary>Deletes one file; false when it did not exist. Blob soft delete keeps a deleted file recoverable for 7 days.</summary>
+    Task<bool> DeleteAsync(string name, CancellationToken ct);
 }
 
 public sealed class BlobArchiveFiles(BlobContainerClient container) : IArchiveFiles
@@ -51,6 +54,9 @@ public sealed class BlobArchiveFiles(BlobContainerClient container) : IArchiveFi
             File.Delete(temp);
         }
     }
+
+    public async Task<bool> DeleteAsync(string name, CancellationToken ct)
+        => (await container.GetBlobClient(name).DeleteIfExistsAsync(cancellationToken: ct)).Value;
 }
 
 public sealed class FileSystemArchiveFiles(string root) : IArchiveFiles
@@ -86,5 +92,16 @@ public sealed class FileSystemArchiveFiles(string root) : IArchiveFiles
             await write(stream);
         }
         File.Move(temp, path, overwrite: true);
+    }
+
+    public Task<bool> DeleteAsync(string name, CancellationToken ct)
+    {
+        var path = Path.Combine(root, name);
+        if (!File.Exists(path))
+        {
+            return Task.FromResult(false);
+        }
+        File.Delete(path);
+        return Task.FromResult(true);
     }
 }
