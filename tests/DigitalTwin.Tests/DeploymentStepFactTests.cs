@@ -337,7 +337,53 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
         Assert.Contains("credential", error.Message, StringComparison.Ordinal);
     }
 
-    private OctopusSyncService Sync(StubOctopus octopus, CapturingPublisher capture, int maxTasks = 10, OctopusInstanceScope? scope = null, string apiKey = "test-key")
+    [Fact]
+    public async Task AHistoryBackfillPagesDeploymentsBackToItsWindowAndAPollReadsOnePage()
+    {
+        // ADR-066: 230 deployments, one every 2 hours, newest first. A full backfill inside a 10-day window pages back to the
+        // window's start (120 deployments, two pages and the page that crosses it); a poll and a plain backfill read one page.
+        var octopus = new PagedOctopus(TaskDetailsFixtures.At, count: 230, every: TimeSpan.FromHours(2));
+        var window = new HistoryBackfillWindow();
+        var capture = new CapturingPublisher();
+        using (window.Open(TaskDetailsFixtures.At.AddDays(-10)))
+        {
+            await Sync(octopus, capture, history: window).SyncAsync(true, CancellationToken.None);
+        }
+        var deliveries = capture.All().Where(e => e.SubjectType == "delivery").Select(e => e.SubjectId).ToHashSet();
+        Assert.Equal(121, deliveries.Count); // created at or after the window start: 0 h, 2 h, ... 240 h
+        Assert.Contains("Deployments-120", deliveries);
+        Assert.DoesNotContain("Deployments-121", deliveries);
+        Assert.Equal(2, octopus.Pages("/deployments"));
+        // Every delivery names its version: its release came from the paged release list, not its id.
+        Assert.All(capture.All().Where(e => e.SubjectType == "delivery"), e => Assert.Contains("\"releaseVersion\":\"1.0.", e.PayloadJson, StringComparison.Ordinal));
+
+        var poll = new PagedOctopus(TaskDetailsFixtures.At, count: 230, every: TimeSpan.FromHours(2));
+        var polled = new CapturingPublisher();
+        await Sync(poll, polled, history: window).SyncAsync(true, CancellationToken.None); // window closed: one page
+        Assert.Equal(1, poll.Pages("/deployments"));
+        Assert.Equal(100, polled.All().Count(e => e.SubjectType == "delivery"));
+    }
+
+    [Fact]
+    public async Task ADeploymentOfAReleaseOlderThanTheReleasePageIsRecordedWithItsVersion()
+    {
+        // The poll reads 50 releases; a deployment of an older release reads that release by id (ADR-066), so its delivery
+        // never flips between the release id and the version.
+        var octopus = new PagedOctopus(TaskDetailsFixtures.At, count: 80, every: TimeSpan.FromHours(1));
+        var capture = new CapturingPublisher();
+        var sync = Sync(octopus, capture);
+        await sync.SyncAsync(false, CancellationToken.None);
+        var old = capture.All().Single(e => e.SubjectType == "delivery" && e.SubjectId == "Deployments-55");
+        Assert.Contains("\"releaseVersion\":\"1.0.55\"", old.PayloadJson, StringComparison.Ordinal);
+        var reads = octopus.SingleReleaseReads;
+        Assert.True(reads > 0);
+
+        // The next poll reuses the releases it read: no second read per poll.
+        await sync.SyncAsync(false, CancellationToken.None);
+        Assert.Equal(reads, octopus.SingleReleaseReads);
+    }
+
+    private OctopusSyncService Sync(HttpMessageHandler octopus, CapturingPublisher capture, int maxTasks = 10, OctopusInstanceScope? scope = null, string apiKey = "test-key", HistoryBackfillWindow? history = null)
     {
         var clock = new ManualClock(TaskDetailsFixtures.At);
         return new OctopusSyncService(
@@ -347,7 +393,7 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
             new ObservedEventIntake(capture, _store, clock),
             Options.Create(new OctopusOptions { ApiKey = apiKey, StepDetailsMaxTasksPerPoll = maxTasks }),
             clock,
-            NullLogger<OctopusSyncService>.Instance, PlatformDefinition.Default, scope);
+            NullLogger<OctopusSyncService>.Instance, PlatformDefinition.Default, scope, history);
     }
 
     private sealed class Factory : IDbContextFactory<TwinDbContext>, IHttpClientFactory
@@ -428,6 +474,54 @@ public sealed class OctopusStepDetailsPollTests : IAsyncLifetime, IAsyncDisposab
                 LastDetailQuery = query;
             }
             return TaskDetailsFixtures.Read("details-ui-prod-success.json");
+        }
+    }
+    /// <summary>Octopus lists of <c>count</c> deployments, newest first, each of its own release, paged by take and skip.</summary>
+    private sealed class PagedOctopus(DateTimeOffset now, int count, TimeSpan every) : HttpMessageHandler
+    {
+        private readonly Dictionary<string, int> _pages = new(StringComparer.Ordinal);
+
+        public int SingleReleaseReads { get; private set; }
+
+        public int Pages(string list) => _pages.GetValueOrDefault(list);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+            var take = int.TryParse(query["take"], out var t) ? t : 30;
+            var skip = int.TryParse(query["skip"], out var k) ? k : 0;
+            string At(int i) => (now - every * i).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            string Page(string list, Func<int, string> item)
+            {
+                _pages[list] = _pages.GetValueOrDefault(list) + 1;
+                return $"{{\"Items\":[{string.Join(",", Enumerable.Range(skip, Math.Max(0, Math.Min(take, count - skip))).Select(item))}]}}";
+            }
+            string Release(int i) => $$"""{"Id":"Releases-{{i}}","ProjectId":"Projects-981","Version":"1.0.{{i}}","Assembled":"{{At(i)}}"}""";
+            string? body = path switch
+            {
+                _ when path.EndsWith("/projects", StringComparison.Ordinal) => """{"Items":[{"Id":"Projects-981","Name":"cmdemo1-ui","Slug":"cmdemo1-ui"}]}""",
+                _ when path.EndsWith("/environments", StringComparison.Ordinal) => """{"Items":[{"Id":"Environments-623","Name":"prod"}]}""",
+                _ when path.EndsWith("/channels", StringComparison.Ordinal) => """{"Items":[]}""",
+                _ when path.Contains("/releases/Releases-", StringComparison.Ordinal) => SingleRelease(path),
+                _ when path.EndsWith("/releases", StringComparison.Ordinal) => Page("/releases", Release),
+                _ when path.EndsWith("/deployments", StringComparison.Ordinal) => Page("/deployments", i =>
+                    $$"""{"Id":"Deployments-{{i}}","TaskId":"ServerTasks-{{i}}","ProjectId":"Projects-981","EnvironmentId":"Environments-623","ReleaseId":"Releases-{{i}}","Created":"{{At(i)}}"}"""),
+                _ when path.EndsWith("/tasks", StringComparison.Ordinal) && query["name"] == "Deploy" => Page("/tasks", i =>
+                    $$"""{"Id":"ServerTasks-{{i}}","State":"Success","QueueTime":"{{At(i)}}","StartTime":"{{At(i)}}","CompletedTime":"{{At(i)}}"}"""),
+                _ when path.EndsWith("/interruptions", StringComparison.Ordinal) => """{"Items":[]}""",
+                _ when path.EndsWith("/events", StringComparison.Ordinal) => """{"Items":[]}""",
+                _ => null
+            };
+            return Task.FromResult(body is null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+
+            string SingleRelease(string p)
+            {
+                SingleReleaseReads++;
+                return Release(int.Parse(p[(p.LastIndexOf('-') + 1)..], System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
     }
 }

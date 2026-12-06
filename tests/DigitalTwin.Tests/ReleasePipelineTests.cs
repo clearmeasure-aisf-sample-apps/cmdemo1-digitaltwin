@@ -138,6 +138,9 @@ public sealed partial class ReleasePipelineTests
         Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
         Assert.Contains("bash deploy/scripts/twin-rebuild.sh \"$OPERATION\"", workflow, StringComparison.Ordinal);
         Assert.Contains("::add-mask::", workflow, StringComparison.Ordinal);
+        // ADR-066: the reconciliation backfill is a maintenance job too, detached from the ingress timeout.
+        Assert.Contains("/api/admin/backfill/history?days=${DAYS}&wait=false", workflow, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/retention/run?wait=false", workflow, StringComparison.Ordinal);
     }
 
     [Fact]

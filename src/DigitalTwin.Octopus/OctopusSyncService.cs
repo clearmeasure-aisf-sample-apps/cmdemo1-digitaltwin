@@ -24,7 +24,8 @@ public sealed partial class OctopusSyncService(
     IOptions<OctopusOptions> options,
     TimeProvider timeProvider,
     ILogger<OctopusSyncService> logger, PlatformDefinition platform,
-    OctopusInstanceScope? instanceScope = null) : IOctopusSyncService
+    OctopusInstanceScope? instanceScope = null,
+    HistoryBackfillWindow? history = null) : IOctopusSyncService
 {
     /// <summary>
     /// Read models are keyed by Octopus ids, which repeat across instances, so within one partition only one instance writes them:
@@ -39,6 +40,10 @@ public sealed partial class OctopusSyncService(
     private readonly HashSet<string> _stepsRead = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _stepsReadOrder = new();
     private readonly Lock _stepsLock = new();
+
+    /// <summary>Releases read one by one because they were older than the release page (bounded; re-read after a restart).</summary>
+    private const int ReleaseCacheCapacity = 1000;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, JsonElement> _releasesById = new(StringComparer.OrdinalIgnoreCase);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Octopus task details for {TaskId} could not be read; its steps are retried next poll")]
     private partial void LogStepDetailsUnavailable(string taskId, Exception? ex);
@@ -84,12 +89,24 @@ public sealed partial class OctopusSyncService(
             var projectsJson = await GetRequiredAsync(client, $"/api/{space}/projects?take=100", ct);
             var envsJson = await GetRequiredAsync(client, $"/api/{space}/environments?take=100", ct);
             var channelsJson = await GetRequiredAsync(client, $"/api/{space}/channels?take=100", ct);
-            var releasesJson = await GetRequiredAsync(client, $"/api/{space}/releases?take={(fullBackfill ? 100 : 50)}", ct);
-            var deploymentsJson = await GetRequiredAsync(client, $"/api/{space}/deployments?take={(fullBackfill ? 100 : 60)}", ct);
-            var deployTasksJson = await GetRequiredAsync(client, $"/api/{space}/tasks?name=Deploy&take=100", ct);
+            // ADR-066: a full backfill inside a history window pages each list back to its start; otherwise the newest page.
+            var since = fullBackfill ? history?.Since : null;
+            var releasesJson = since is { } r0
+                ? await GetPagedSinceAsync(client, $"/api/{space}/releases", "Assembled", r0, HistoryMaxPages, ct)
+                : await GetRequiredAsync(client, $"/api/{space}/releases?take={(fullBackfill ? 100 : 50)}", ct);
+            var deploymentsJson = since is { } d0
+                ? await GetPagedSinceAsync(client, $"/api/{space}/deployments", "Created", d0, HistoryMaxPages, ct)
+                : await GetRequiredAsync(client, $"/api/{space}/deployments?take={(fullBackfill ? 100 : 60)}", ct);
+            var deployTasksJson = since is { } t0
+                ? await GetPagedSinceAsync(client, $"/api/{space}/tasks?name=Deploy", "QueueTime", t0, HistoryMaxPages, ct)
+                : await GetRequiredAsync(client, $"/api/{space}/tasks?name=Deploy&take=100", ct);
             var runbookTasksJson = await GetOptionalAsync(client, $"/api/{space}/tasks?name=RunbookRun&take=60", ct);
-            var interruptionsJson = await GetRequiredAsync(client, $"/api/{space}/interruptions?take=50", ct);
-            var eventsJson = await GetRequiredAsync(client, $"/api/{space}/events?take={(fullBackfill ? 100 : 50)}", ct);
+            var interruptionsJson = since is { } i0
+                ? await GetPagedSinceAsync(client, $"/api/{space}/interruptions", "Created", i0, HistoryMaxPages, ct)
+                : await GetRequiredAsync(client, $"/api/{space}/interruptions?take=50", ct);
+            var eventsJson = since is { } e0
+                ? await GetPagedSinceAsync(client, $"/api/{space}/events", "Occurred", e0, HistoryMaxEventPages, ct)
+                : await GetRequiredAsync(client, $"/api/{space}/events?take={(fullBackfill ? 100 : 50)}", ct);
             var runbooksJson = await GetOptionalAsync(client, $"/api/{space}/runbooks?take=50", ct);
             var runbookRunsJson = await GetOptionalAsync(client, $"/api/{space}/runbookRuns?take=40", ct);
             var freezesJson = await GetOptionalAsync(client, "/api/deploymentfreezes?skip=0&take=50", ct);
@@ -125,43 +142,78 @@ public sealed partial class OctopusSyncService(
 
             // Releases
             var releaseMap = new Dictionary<string, ReleaseSnapshot>(StringComparer.OrdinalIgnoreCase);
+            void AddRelease(JsonElement r)
+            {
+                var rid = r.GetProperty("Id").GetString()!;
+                var pid = r.GetProperty("ProjectId").GetString()!;
+                var cid = r.TryGetProperty("ChannelId", out var ch) ? ch.GetString() : null;
+                var version = r.GetProperty("Version").GetString() ?? "";
+                var notes = r.TryGetProperty("ReleaseNotes", out var rn) ? rn.GetString() : null;
+                var assembled = r.TryGetProperty("Assembled", out var asmb) && DateTimeOffset.TryParse(asmb.GetString(), out var adt) ? adt.ToUniversalTime() : now;
+                var projSlug = projectById.TryGetValue(pid, out var pInfo) ? pInfo.Slug : pid;
+                var sha = notes is not null ? CommitShaRegex().Match(notes).Groups["sha"].Value : null;
+                if (string.IsNullOrWhiteSpace(sha)) sha = null;
+                DateTimeOffset? committedAt = null;
+                if (notes is not null)
+                {
+                    var m = CommittedTimeRegex().Match(notes);
+                    if (m.Success && DateTimeOffset.TryParse(m.Groups["time"].Value, out var cdt))
+                    {
+                        committedAt = cdt.ToUniversalTime();
+                    }
+                }
+
+                releaseMap[rid] = new ReleaseSnapshot
+                {
+                    ReleaseId = rid,
+                    ProjectSlug = projSlug,
+                    DeployableName = platform.ResolveDeployableFromOctopusProject(projSlug),
+                    PipelineId = platform.ResolvePipelineIdFromOctopusProject(projSlug),
+                    ChannelName = cid is not null && channelById.TryGetValue(cid, out var cn) ? cn : "Default",
+                    Version = version,
+                    GitCommitSha = sha,
+                    CommittedAt = committedAt,
+                    CreatedAt = assembled,
+                    ReleaseNotes = notes,
+                    ReleaseUrl = $"{baseUri}/app#/{space}/projects/{projSlug}/deployments/releases/{version}"
+                };
+            }
             using (var rDoc = JsonDocument.Parse(releasesJson))
             {
                 foreach (var r in rDoc.RootElement.GetProperty("Items").EnumerateArray())
                 {
-                    var rid = r.GetProperty("Id").GetString()!;
-                    var pid = r.GetProperty("ProjectId").GetString()!;
-                    var cid = r.TryGetProperty("ChannelId", out var ch) ? ch.GetString() : null;
-                    var version = r.GetProperty("Version").GetString() ?? "";
-                    var notes = r.TryGetProperty("ReleaseNotes", out var rn) ? rn.GetString() : null;
-                    var assembled = r.TryGetProperty("Assembled", out var asmb) && DateTimeOffset.TryParse(asmb.GetString(), out var adt) ? adt.ToUniversalTime() : now;
-                    var projSlug = projectById.TryGetValue(pid, out var pInfo) ? pInfo.Slug : pid;
-                    var sha = notes is not null ? CommitShaRegex().Match(notes).Groups["sha"].Value : null;
-                    if (string.IsNullOrWhiteSpace(sha)) sha = null;
-                    DateTimeOffset? committedAt = null;
-                    if (notes is not null)
+                    AddRelease(r);
+                }
+            }
+            // A deployment of a release older than the release page would be recorded with its release id as its version, and
+            // a later read with the version would flip it back (ADR-066): read those releases one by one, a bounded number.
+            using (var dIds = JsonDocument.Parse(deploymentsJson))
+            {
+                var missing = dIds.RootElement.GetProperty("Items").EnumerateArray()
+                    .Select(d => d.TryGetProperty("ReleaseId", out var ri) ? ri.GetString() : null)
+                    .OfType<string>()
+                    .Where(id => !releaseMap.ContainsKey(id))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(MaxMissingReleasesPerSync)
+                    .ToList();
+                foreach (var id in missing)
+                {
+                    if (!_releasesById.TryGetValue(id, out var known))
                     {
-                        var m = CommittedTimeRegex().Match(notes);
-                        if (m.Success && DateTimeOffset.TryParse(m.Groups["time"].Value, out var cdt))
+                        var json = await GetOptionalAsync(client, $"/api/{space}/releases/{id}", ct);
+                        if (json is null)
                         {
-                            committedAt = cdt.ToUniversalTime();
+                            continue;
                         }
+                        using var one = JsonDocument.Parse(json);
+                        known = one.RootElement.Clone();
+                        if (_releasesById.Count >= ReleaseCacheCapacity)
+                        {
+                            _releasesById.Clear();
+                        }
+                        _releasesById[id] = known;
                     }
-
-                    releaseMap[rid] = new ReleaseSnapshot
-                    {
-                        ReleaseId = rid,
-                        ProjectSlug = projSlug,
-                        DeployableName = platform.ResolveDeployableFromOctopusProject(projSlug),
-                        PipelineId = platform.ResolvePipelineIdFromOctopusProject(projSlug),
-                        ChannelName = cid is not null && channelById.TryGetValue(cid, out var cn) ? cn : "Default",
-                        Version = version,
-                        GitCommitSha = sha,
-                        CommittedAt = committedAt,
-                        CreatedAt = assembled,
-                        ReleaseNotes = notes,
-                        ReleaseUrl = $"{baseUri}/app#/{space}/projects/{projSlug}/deployments/releases/{version}"
-                    };
+                    AddRelease(known);
                 }
             }
             if (WritesReadModels) await state.PublishAsync(StateKinds.Release, releaseMap.Values.ToList(), EventSourceKind.Octopus, ct);
@@ -487,6 +539,45 @@ public sealed partial class OctopusSyncService(
             await store.UpsertCursorAsync(cursor, ct);
             throw;
         }
+    }
+
+    /// <summary>History backfill page limits (100 items a page): deployments, releases, tasks and interruptions; audit events.</summary>
+    private const int HistoryMaxPages = 50;
+    private const int MaxMissingReleasesPerSync = 40;
+    private const int HistoryMaxEventPages = 200;
+
+    /// <summary>
+    /// Pages an Octopus list (newest first) with take=100&amp;skip until a page ends before <paramref name="since"/> (by
+    /// <paramref name="timeProperty"/>), is short, or <paramref name="maxPages"/> is reached. Returns <c>{"Items":[...]}</c>
+    /// with the items at or after <paramref name="since"/> (and any without a parsable time), like a single page.
+    /// </summary>
+    private static async Task<string> GetPagedSinceAsync(HttpClient client, string path, string timeProperty, DateTimeOffset since, int maxPages, CancellationToken ct)
+    {
+        const int pageSize = 100;
+        var separator = path.Contains('?', StringComparison.Ordinal) ? '&' : '?';
+        var items = new List<JsonElement>();
+        for (var page = 0; page < maxPages; page++)
+        {
+            var json = await GetRequiredAsync(client, $"{path}{separator}take={pageSize}&skip={page * pageSize}", ct);
+            using var doc = JsonDocument.Parse(json);
+            var pageItems = doc.RootElement.GetProperty("Items").EnumerateArray().ToList();
+            var reachedStart = false;
+            foreach (var item in pageItems)
+            {
+                if (item.TryGetProperty(timeProperty, out var t) && t.ValueKind == JsonValueKind.String
+                    && DateTimeOffset.TryParse(t.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) && at < since)
+                {
+                    reachedStart = true;
+                    continue;
+                }
+                items.Add(item.Clone());
+            }
+            if (reachedStart || pageItems.Count < pageSize)
+            {
+                break;
+            }
+        }
+        return JsonSerializer.Serialize(new { Items = items });
     }
 
     public async Task<WebhookRegistrationStatus> EnsureSubscriptionRegisteredAsync(string twinPublicBaseUrl, CancellationToken ct)

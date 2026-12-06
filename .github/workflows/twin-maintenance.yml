@@ -2,6 +2,7 @@ name: Twin maintenance
 
 # Operator jobs for the twin instances, run on demand and never as part of a deploy (ADR-064):
 #   status | semantic | full | cancel   rebuilds, through deploy/scripts/twin-rebuild.sh
+#   history-backfill                    re-reads Octopus history back `days` days and GitHub's full backfill; idempotent (ADR-066)
 #   raw-retention                       moves raw events older than Twin:Retention:Days from SQL to the archive, day by day
 # A deploy of the same instance cancels a running rebuild and proceeds, so run rebuilds when no release is rolling out.
 # Secrets are read into the job's environment, masked, and never printed.
@@ -16,8 +17,12 @@ on:
       operation:
         description: Maintenance job
         type: choice
-        options: [status, semantic, full, cancel, raw-retention]
+        options: [status, semantic, full, cancel, history-backfill, raw-retention]
         default: status
+      days:
+        description: history-backfill window in days (1-60)
+        type: number
+        default: 14
 
 permissions:
   contents: read
@@ -64,11 +69,30 @@ jobs:
       - name: ${{ inputs.operation }} on ${{ matrix.env }}
         env:
           OPERATION: ${{ inputs.operation }}
+          DAYS: ${{ inputs.days }}
         run: |
           set -euo pipefail
           K="X-Twin-Key: ${TWIN_API_KEY}"
           case "$OPERATION" in
             status|semantic|full|cancel) bash deploy/scripts/twin-rebuild.sh "$OPERATION" ;;
+            history-backfill)
+              curl -fsS -m 120 -X POST -H "$K" "${TWIN_URL}/api/admin/backfill/history?days=${DAYS}&wait=false" | jq -c .
+              for _ in $(seq 1 240); do
+                STATUS=$(curl -fsS -m 120 --retry 3 --retry-all-errors --retry-delay 15 -H "$K" "${TWIN_URL}/api/admin/backfill/history/status")
+                [ "$(echo "$STATUS" | jq -r .running)" = "false" ] && break
+                sleep 15
+              done
+              echo "$STATUS" | jq .
+              echo "$STATUS" | jq -e '.lastError == null and .lastReport != null and all(.lastReport.sources[]; .succeeded)' >/dev/null \
+                || { echo "History backfill did not complete on every source" >&2; exit 1; } ;;
             raw-retention)
-              curl -fsS -m 3600 -X POST -H "$K" "${TWIN_URL}/api/admin/retention/run" | jq . ;;
+              # Detached: the ingress closes requests after 240 s, so start it and follow /api/admin/storage.
+              curl -fsS -m 120 -X POST -H "$K" "${TWIN_URL}/api/admin/retention/run?wait=false" | jq -c .
+              for _ in $(seq 1 240); do
+                STATUS=$(curl -fsS -m 240 --retry 3 --retry-all-errors --retry-delay 15 -H "$K" "${TWIN_URL}/api/admin/storage" | jq -c .retention)
+                [ "$(echo "$STATUS" | jq -r .running)" = "false" ] && break
+                sleep 15
+              done
+              echo "$STATUS" | jq '{lastError, report: (.lastReport | {startedAt, finishedAt, skipped, rawSizeMbBefore, rawSizeMbAfter, archiveKeptFrom, archiveDaysDeleted, days: [.days[]? | {day, archived, pruned, reason}]})}'
+              echo "$STATUS" | jq -e '.lastError == null' >/dev/null || { echo "Raw retention failed" >&2; exit 1; } ;;
           esac

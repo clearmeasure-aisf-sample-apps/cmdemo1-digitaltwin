@@ -342,6 +342,18 @@ public static class TwinApiEndpoints
         protectedApi.MapPost("/admin/backfill", async (IBackfillCoordinator backfill, CancellationToken ct)
             => Results.Ok(await backfill.RebuildAllAsync("manual-admin-backfill", ct)));
 
+        // Reconciliation backfill (ADR-066): Octopus history back `days` days plus GitHub's full backfill. Idempotent; detached.
+        protectedApi.MapPost("/admin/backfill/history", async (int? days, bool? wait, HistoryBackfillService history) =>
+        {
+            var running = history.StartOrJoin(days ?? 14);
+            return wait == false
+                ? Results.Accepted("/api/admin/backfill/history/status", new { running = history.Running })
+                : Results.Ok(await running);
+        });
+
+        protectedApi.MapGet("/admin/backfill/history/status", (HistoryBackfillService history)
+            => Results.Ok(new { running = history.Running, lastReport = history.LastReport, lastError = history.LastError }));
+
         protectedApi.MapGet("/intake", async (string? system, SystemViews views, CancellationToken ct)
             => views.Queries(system) is not { } queries ? UnknownSystem(system) : Results.Ok(await queries.GetIntakeQueueAsync(ct)));
 
@@ -449,6 +461,7 @@ public static class TwinApiEndpoints
             - POST {{baseUrl}}/api/admin/journal-retention/run[?olderThanDays=&wait=false] — Archive whole journal days to Blob with end-of-day state checkpoints, then compact SQL [X-Twin-Key]
             - GET {{baseUrl}}/api/storage — Database MB against its cap, raw intake and journal sizes, archive days, and the projected rebuild peak against its budget (public)
             - GET {{baseUrl}}/api/admin/storage[?detail=true] — Database usage, raw intake counts, journal composition (detail: payload MB per kind), archive days, last retention run [X-Twin-Key]
+            - POST {{baseUrl}}/api/admin/backfill/history?days=14&wait=false — Reconciliation backfill: Octopus history back that many days and GitHub's full backfill; idempotent (status: GET /api/admin/backfill/history/status) [X-Twin-Key]
             - POST {{baseUrl}}/api/admin/rebuild/cancel — Stop a running rebuild; its shadow tables are discarded and live state is untouched [X-Twin-Key]
             - GET {{baseUrl}}/api/admin/rebuild/preflight — What a rebuild would produce versus the live read models, per kind [X-Twin-Key]
             - GET {{baseUrl}}/api/config — Twin config (#77): last good revision, its systems with the revision that added each, and the add/retire plan [X-Twin-Key]
