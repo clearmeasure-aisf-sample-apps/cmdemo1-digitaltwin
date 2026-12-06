@@ -246,7 +246,7 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
     {
         var flaky = new FlakySource(Snapshot(First, "cmdemo1"));
         using var reconciler = new TwinConfigReconciler(flaky, _store, Single(), new SystemLifecycle(Single()), new ManualClock(Now));
-        using var service = new TwinConfigHostedService(reconciler, Options.Create(new PollingOptions { EnableBackgroundWorkers = true }),
+        using var service = new TwinConfigHostedService(reconciler, Workers(on: true),
             TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TwinConfigHostedService>.Instance,
             TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(20));
 
@@ -263,7 +263,7 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
     {
         _source.Next = Snapshot(First, "cmdemo1");
         using var reconciler = Reconciler(Single());
-        using var service = new TwinConfigHostedService(reconciler, Options.Create(new PollingOptions { EnableBackgroundWorkers = false }),
+        using var service = new TwinConfigHostedService(reconciler, Workers(on: false),
             TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TwinConfigHostedService>.Instance,
             TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(20));
 
@@ -280,6 +280,13 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
     {
         _lifecycle = new SystemLifecycle(registry);
         return new(_source, _store, registry, _lifecycle, new ManualClock(Now));
+    }
+
+    private static IOptions<PollingOptions> Workers(bool on)
+    {
+        var options = new PollingOptions();
+        options.EnableBackgroundWorkers = on;
+        return Options.Create(options);
     }
 
     private static SystemRegistry Single() => new([PlatformDefinition.Cmdemo1()]);
