@@ -134,7 +134,7 @@ public sealed class JournalRetentionService(
 
     public Task<JournalRetentionReport> RunAsync(double? olderThanDays, CancellationToken ct) => RunAsync(new JournalRetentionRequest(olderThanDays), ct);
 
-    public async Task<JournalRetentionReport> RunAsync(JournalRetentionRequest request, CancellationToken ct)
+    private async Task<JournalRetentionReport> RunAsync(JournalRetentionRequest request, CancellationToken ct)
     {
         var olderThanDays = request.OlderThanDays;
         var startedAt = timeProvider.GetUtcNow();

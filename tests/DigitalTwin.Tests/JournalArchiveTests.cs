@@ -393,7 +393,7 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
             Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
             Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success),
             Lifecycle("d3", "twin.test.unlisted", Day3.AddHours(1), null, EventOutcome.Success)
-        ], default);
+        ], CancellationToken.None);
 
         // ADR-067: maxDays=1 wins over the scheduled cap (5 here): one day per call, each resuming at the mark.
         var first = await retention.StartOrJoin(new JournalRetentionRequest(MaxDays: 1));
@@ -436,14 +436,14 @@ public sealed class JournalArchiveTests(SqlServerFixture sql) : IDisposable
         [
             Lifecycle("d1", "twin.test.unlisted", Day1.AddHours(1), null, EventOutcome.Success),
             Lifecycle("d2", "twin.test.unlisted", Day2.AddHours(1), null, EventOutcome.Success)
-        ], default);
-        await archive.WriteMetaAsync(new JournalArchiveMeta(Day1, Day2), default);
+        ], CancellationToken.None);
+        await archive.WriteMetaAsync(new JournalArchiveMeta(Day1, Day2), CancellationToken.None);
 
-        var report = await retention.RunAsync(olderThanDays: null, default);
+        var report = await retention.RunAsync(olderThanDays: null, CancellationToken.None);
 
         Assert.Equal(DateOnly.FromDateTime(Day2.UtcDateTime), Assert.Single(report.Days).Day);
         Assert.True(report.ArchivedThroughAfter > Day2);
-        Assert.True((await archive.ReadMetaAsync(default))!.ArchivedThrough > Day2);
+        Assert.True((await archive.ReadMetaAsync(CancellationToken.None))!.ArchivedThrough > Day2);
     }
 
     [Fact]
