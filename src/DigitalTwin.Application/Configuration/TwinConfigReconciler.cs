@@ -21,7 +21,7 @@ public sealed record TwinConfigStatus(
     IReadOnlyList<string> Problems);
 
 /// <summary>
-/// The twin config reconciler (#77, ADR-058). Each run reads the latest config revision and validates it with
+/// The twin config reconciler (#77, ADR-059). Each run reads the latest config revision and validates it with
 /// <see cref="TwinConfigValidator"/>. A valid revision becomes the last good config (kept in the store, so it survives restarts)
 /// and is compared with the systems this twin runs. An invalid revision is rejected with its problems, and the last good config
 /// stays in force.

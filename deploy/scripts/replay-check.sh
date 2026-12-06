@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Replay checks for the twin's tdd and uat instances (#77): a release must pass them there before prod deploys it.
 #   1. Durable intake: signed test webhooks are captured and processed into the event journal, with no dead letters.
-#   2. Replay. tdd (every merge): the bounded check (ADR-057). uat or REPLAY_MODE=full: rebuild all twin state from raw events
-#      twice; pass 1 must swap with identical read models and no failed raw events; pass 2 must be identical in every
-#      fingerprint, journal included.
+#   2. Replay. Every environment runs the bounded check (ADR-057, extended to uat by ADR-058): while journal rows from
+#      before ADR-055 remain, first one forced semantic rebuild that must swap with no failed raw events; then the newest
+#      REPLAY_WINDOW raw events normalized twice must give identical facts. REPLAY_MODE=full keeps the full double rebuild
+#      (pass 1 swaps with identical read models, pass 2 identical in every fingerprint) for an operator run.
 # tdd and uat have their own small database (each mirrors every stage, ADR-055), so the rebuild is quick and never touches prod.
 # Needs TWIN_URL, TWIN_API_KEY and WEBHOOK_SECRET (that environment's own values). Secrets are never echoed.
 set -euo pipefail
@@ -44,24 +45,9 @@ echo "$INTAKE" | jq -c '{transport, depth, deadLetterCount, capturedTotal, proce
 echo "$INTAKE" | jq -e '.depth == 0 and .deadLetterCount == 0 and .capturedTotal == .processedTotal' >/dev/null \
   || { echo "Intake did not settle with zero dead letters" >&2; exit 1; }
 
-# ADR-057: which replay check runs. tdd follows every merge to main, so it runs the bounded check (minutes): the newest
-# REPLAY_WINDOW processed raw events normalized twice must give identical facts that are already in the journal. uat (and
-# REPLAY_MODE=full anywhere) keeps the full double rebuild below, which takes about an hour on the Basic tier.
-REPLAY_MODE="${REPLAY_MODE:-$([ "${TWIN_ENVIRONMENT:-}" = "uat" ] && echo full || echo bounded)}"
-if [ "$REPLAY_MODE" = "bounded" ]; then
-  echo "== Replay check 2 (bounded, ADR-057): newest ${REPLAY_WINDOW:-2000} raw events normalized twice"
-  REPORT=$(curl -fsS -m 600 --retry 2 --retry-all-errors --retry-delay 15 -X POST -H "$K" "${TWIN_URL}/api/admin/replay-check?window=${REPLAY_WINDOW:-2000}")
-  echo "$REPORT" | jq -c '{rawEvents, facts, passA, passB, identical, journalComplete, missingFromJournal, stateFactsMissingFromJournal, failures, sampleMissing, sampleFailures}'
-  echo "$REPORT" | jq -e '.passed == true' >/dev/null \
-    || { echo "Bounded replay check failed: the two passes differ or a raw event did not normalize" >&2; exit 1; }
-  # Reported, not yet failed (ADR-057): facts in the window that are not in the live journal.
-  echo "$REPORT" | jq -e '.journalComplete == true' >/dev/null \
-    || echo "::warning::$(echo "$REPORT" | jq -r .missingFromJournal) facts in the window are not in the live journal (see sampleMissing)"
-  echo "Replay checks passed: $(echo "$REPORT" | jq -r .rawEvents) raw events normalized twice with identical facts ($(echo "$REPORT" | jq -r .passA))"
-  exit 0
-fi
-
-echo "== Replay check 2: rebuild from raw events twice"
+# ADR-058: every environment runs the bounded check. A full double rebuild takes 75-105 minutes on the Basic tier with
+# every stage mirrored (Dec 5: uat timed out in it twice), so it is an operator run (REPLAY_MODE=full), not a release gate.
+REPLAY_MODE="${REPLAY_MODE:-bounded}"
 rebuild() {
   local previous="$1" status=""
   get -X POST -H "$K" "${TWIN_URL}/api/admin/rebuild?wait=false${FORCE_QUERY:-}" >/dev/null
@@ -98,6 +84,33 @@ pass() {
     settle
   done
 }
+if [ "$REPLAY_MODE" = "bounded" ]; then
+  # ADR-055 semantic change: journal rows that name no system were written under ADR-052 (also by a revert to a build from
+  # before it), so live state cannot equal a rebuild. One forced rebuild brings the journal to the new semantics; it must
+  # swap with no failed raw events. An unreadable count skips it (the bounded check below still gates the release).
+  LEGACY=$( (get -H "$K" "${TWIN_URL}/api/admin/rebuild/semantics" || echo '{}') | jq -r '.legacyJournalRows // 0')
+  if [ "$LEGACY" -gt 0 ]; then
+    echo "== Replay check 2a: ${LEGACY} journal rows predate ADR-055 (no system): one forced semantic rebuild"
+    FORCE_QUERY="&force=true"
+    pass "semantic rebuild" "" '.lastError == null and .lastReport.swapped == true and .lastReport.rawEventsFailed == 0' >/dev/null \
+      || { echo "Forced semantic rebuild did not swap cleanly" >&2; exit 1; }
+    FORCE_QUERY=""
+    settle
+  fi
+  WINDOW="${REPLAY_WINDOW:-$([ "${TWIN_ENVIRONMENT:-}" = "tdd" ] && echo 2000 || echo 5000)}"
+  echo "== Replay check 2 (bounded, ADR-057/058): newest ${WINDOW} raw events normalized twice"
+  REPORT=$(curl -fsS -m 600 --retry 2 --retry-all-errors --retry-delay 15 -X POST -H "$K" "${TWIN_URL}/api/admin/replay-check?window=${WINDOW}")
+  echo "$REPORT" | jq -c '{rawEvents, facts, passA, passB, identical, journalComplete, missingFromJournal, stateFactsMissingFromJournal, failures, sampleMissing, sampleFailures}'
+  echo "$REPORT" | jq -e '.passed == true' >/dev/null \
+    || { echo "Bounded replay check failed: the two passes differ or a raw event did not normalize" >&2; exit 1; }
+  # Reported, not yet failed (ADR-057): facts in the window that are not in the live journal.
+  echo "$REPORT" | jq -e '.journalComplete == true' >/dev/null \
+    || echo "::warning::$(echo "$REPORT" | jq -r .missingFromJournal) facts in the window are not in the live journal (see sampleMissing)"
+  echo "Replay checks passed: $(echo "$REPORT" | jq -r .rawEvents) raw events normalized twice with identical facts ($(echo "$REPORT" | jq -r .passA))"
+  exit 0
+fi
+
+echo "== Replay check 2 (full, REPLAY_MODE=full): rebuild from raw events twice"
 # ADR-055: journal rows that name no system were written under the old semantics (ADR-052 dropped other stages' facts), so
 # live state cannot equal a rebuild once. While any are left, pass 1 is a forced rebuild that must swap with no failed raw
 # events; pass 2 must then be identical in every fingerprint, as always, so a real replay defect still fails the release.
