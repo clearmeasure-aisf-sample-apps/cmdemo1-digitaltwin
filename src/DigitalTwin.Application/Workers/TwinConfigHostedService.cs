@@ -11,9 +11,10 @@ public sealed partial class TwinConfigHostedService(
     TwinConfigReconciler reconciler,
     IOptions<PollingOptions> pollingOptions,
     TimeProvider timeProvider,
-    ILogger<TwinConfigHostedService> logger) : BackgroundService
+    ILogger<TwinConfigHostedService> logger,
+    TimeSpan? firstRun = null,
+    TimeSpan? interval = null) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Twin config: {State} at {Revision}")]
     private partial void LogRun(string state, string? revision);
@@ -27,8 +28,8 @@ public sealed partial class TwinConfigHostedService(
         {
             return;
         }
-        await Task.Delay(TimeSpan.FromMinutes(2), timeProvider, stoppingToken);
-        using var timer = new PeriodicTimer(Interval, timeProvider);
+        await Task.Delay(firstRun ?? TimeSpan.FromMinutes(2), timeProvider, stoppingToken);
+        using var timer = new PeriodicTimer(interval ?? TimeSpan.FromMinutes(10), timeProvider);
         do
         {
             try
