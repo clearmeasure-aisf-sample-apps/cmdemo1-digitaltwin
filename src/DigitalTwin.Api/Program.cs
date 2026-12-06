@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Configuration;
 using System.Text.Json.Serialization;
 using DigitalTwin.Application.Intake;
 using DigitalTwin.Api.Auth;
@@ -21,10 +22,14 @@ using DigitalTwin.Probes;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
-var systems = SystemsConfiguration.Load(builder.Configuration);
+var deployedSystems = SystemsConfiguration.Load(builder.Configuration);
+// #77, ADR-060: systems that the stored last good twin-config adds start with this process.
+var (systems, configAddedSystems, configStartupProblem) = TwinConfigReconciler.WithStoredSystems(
+    deployedSystems, await TwinConfigCursorReader.ReadAsync(builder.Configuration, CancellationToken.None));
 // Single-system pollers and views take the primary system explicitly (#79); there is no ambient platform.
 builder.Services.AddSingleton(systems.Primary);
 builder.Services.AddSingleton(systems);
+builder.Services.AddSingleton(new TwinConfigStartup(configAddedSystems, configStartupProblem));
 builder.Services.AddSingleton<SystemRouter>();
 builder.Services.AddSingleton(new PipelineBaselineCatalog(PipelineBaselinesConfiguration.Load(builder.Configuration, systems)));
 

@@ -30,6 +30,7 @@ public static class ApplicationServiceCollectionExtensions
         services.Configure<ReconciliationOptions>(configuration.GetSection("Twin:Reconciliation"));
         services.AddSingleton<ReconciliationService>();
         services.AddHostedService<ReconciliationHostedService>();
+        services.Configure<DigitalTwin.Application.Configuration.TwinConfigOptions>(configuration.GetSection("Twin:Config"));
         services.AddSingleton<DigitalTwin.Core.Systems.SystemLifecycle>();
         services.AddSingleton<DigitalTwin.Application.Configuration.TwinConfigReconciler>();
         services.AddHostedService<TwinConfigHostedService>();

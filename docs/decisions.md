@@ -694,3 +694,15 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - Retirement is in memory and is rebuilt from the stored last good config at each start. That costs nothing new in storage, but a twin with background workers off never applies it.
   - A newly added system still starts at the next deploy (next slice).
+
+## ADR-060: A System Added to twin-config Starts with One Restart, Read from the Stored Last Good Config (#77)
+- **Context**: #77 says that once a pull request adding a system is merged, the twin starts mirroring it without being redeployed. The system registry, the partitions and the connector instances are built once, at startup. Making all of them change at run time would touch most of the service.
+- **Decision**:
+  - The last good config (ADR-058) also stores each system's platform file.
+  - At startup, `TwinConfigCursorReader` reads it before the service container is built. `TwinConfigReconciler.WithStoredSystems` adds the configured systems the deployment does not have, each built from its platform file with `PlatformDefinition.FromJson`, after the deployed systems, so the primary does not change. If anything fails (no stored config, an unreadable platform, a registry conflict), the twin starts with its deployed systems, and `GET /api/config` shows the reason under `startup`.
+  - When a valid revision adds systems that do build, the reconciler stores the revision as `restartedFor` and stops the process once. Container Apps starts it again with the added systems, and their partitions are created at startup as usual. One restart per revision means a system that still does not start cannot cause a restart loop. `Twin:Config:RestartToApply=false` turns the restart off, and the system then starts at the next deploy.
+  - A system file can say `"active": false`. The system stays in the config but is not started, and it is retired if it was running (ADR-059). `contoso` is marked inactive because it is an example system and must not start anywhere.
+  - Configured systems still need their extra connector instances in deployment config (ADR-047) to poll with their own credentials. Until then, they are mirrored from the default connectors' facts that route to them.
+- **Trade-offs**:
+  - A restart drops in-flight work. Intake is durable (raw events and queues), so nothing is lost, but the twin is unavailable for a moment.
+  - Startup makes one more short database read.

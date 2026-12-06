@@ -15,7 +15,7 @@ public sealed record TwinSystemConfig(string File, string Json);
 public static class TwinConfigValidator
 {
     private static readonly HashSet<string> OverrideKeys = ["healthWindowMinutes", "integrationBuild", "correlationWindowMinutes"];
-    private static readonly HashSet<string> SystemKeys = ["$comment", "system", "platform", "connectors", "overrides"];
+    private static readonly HashSet<string> SystemKeys = ["$comment", "system", "active", "platform", "connectors", "overrides"];
     private static readonly HashSet<string> ConnectorKeys = ["id", "kind", "credentialSecret", "webhookSecret"];
 
     private static readonly JsonDocumentOptions PlatformJson = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
@@ -61,6 +61,10 @@ public static class TwinConfigValidator
             errors.AddRange(CheckPlatform(config.File, slug, Text(root, "platform"), readPlatform));
             errors.AddRange(Items(root, "connectors").SelectMany(c => CheckConnector(config.File, slug, c)));
             errors.AddRange(CheckOverrides(config.File, root));
+            if (root.TryGetProperty("active", out var active) && active.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                errors.Add($"{config.File}: active must be true or false");
+            }
             errors.AddRange(CredentialLiterals(config.File, root));
         }
         return errors;

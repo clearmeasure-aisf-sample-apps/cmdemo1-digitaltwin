@@ -1,4 +1,6 @@
 using System.Text.Json;
+using DigitalTwin.Core.Hierarchy;
+using DigitalTwin.Core.Systems;
 
 namespace DigitalTwin.Core.Configuration;
 
@@ -19,7 +21,7 @@ public interface ITwinConfigSource
 }
 
 /// <summary>One system in the last good config, with the revision that added it.</summary>
-public sealed record TwinConfigSystem(string SystemId, string File, TwinConfigRevision? AddedIn);
+public sealed record TwinConfigSystem(string SystemId, string File, TwinConfigRevision? AddedIn, bool Active = true);
 
 /// <summary>What applying the config changes on a running twin: systems to start observing, to retire, and to keep.</summary>
 public sealed record TwinConfigPlan(IReadOnlyList<string> Added, IReadOnlyList<string> Retired, IReadOnlyList<string> Kept)
@@ -35,7 +37,7 @@ public static class TwinConfigReconciliation
     /// <summary>The systems in a validated snapshot, ordered by id.</summary>
     public static IReadOnlyList<TwinConfigSystem> Systems(TwinConfigSnapshot snapshot)
         => [.. snapshot.Files
-            .Select(f => new TwinConfigSystem(SystemId(f.Json), f.File, snapshot.AddedIn.GetValueOrDefault(f.File)))
+            .Select(f => new TwinConfigSystem(SystemId(f.Json), f.File, snapshot.AddedIn.GetValueOrDefault(f.File), IsActive(f.Json)))
             .OrderBy(s => s.SystemId, StringComparer.Ordinal)];
 
     /// <summary>Running systems missing from the config are retired; configured systems the twin does not run yet are added.</summary>
@@ -47,6 +49,67 @@ public static class TwinConfigReconciliation
             [.. want.Where(s => !have.Contains(s)).Order(StringComparer.Ordinal)],
             [.. have.Where(s => !want.Contains(s)).Order(StringComparer.Ordinal)],
             [.. have.Where(want.Contains).Order(StringComparer.Ordinal)]);
+    }
+
+    /// <summary>Each configured system's platform file content, by system id (systems whose platform file was not read are left out).</summary>
+    public static IReadOnlyDictionary<string, string> PlatformsBySystem(TwinConfigSnapshot snapshot)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in snapshot.Files)
+        {
+            using var doc = JsonDocument.Parse(file.Json, Options);
+            if (doc.RootElement.TryGetProperty("platform", out var path) && path.GetString() is { } p && snapshot.Platforms.TryGetValue(p, out var platform))
+            {
+                result[SystemId(file.Json)] = platform;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The running registry plus the configured systems it does not have yet (ADR-060), each built from its platform file. When a
+    /// platform file is missing or does not build, or the combined registry is invalid, the running registry is returned unchanged
+    /// with the reason.
+    /// </summary>
+    public static (SystemRegistry Registry, IReadOnlyList<string> Added, string? Problem) WithAddedSystems(
+        SystemRegistry running, IEnumerable<string> configured, IReadOnlyDictionary<string, string> platformsBySystem)
+    {
+        var toAdd = configured.Where(id => running.Find(id) is null).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+        if (toAdd.Count == 0)
+        {
+            return (running, [], null);
+        }
+        try
+        {
+            var added = new List<PlatformDefinition>();
+            foreach (var id in toAdd)
+            {
+                if (!platformsBySystem.TryGetValue(id, out var json))
+                {
+                    return (running, [], $"system '{id}' has no readable platform file");
+                }
+                var definition = PlatformDefinition.FromJson(json);
+                if (!string.Equals(definition.SystemSlug, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (running, [], $"system '{id}' names a platform file for '{definition.SystemSlug}'");
+                }
+                added.Add(definition);
+            }
+            return (new SystemRegistry(running.Systems.Concat(added)), toAdd, null);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException or ArgumentException or KeyNotFoundException)
+        {
+            return (running, [], $"adding {string.Join(", ", toAdd)} failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>The ids of the systems the twin should observe: every configured system not marked <c>"active": false</c>.</summary>
+    public static IEnumerable<string> ActiveIds(IEnumerable<TwinConfigSystem> systems) => systems.Where(s => s.Active).Select(s => s.SystemId);
+
+    private static bool IsActive(string json)
+    {
+        using var doc = JsonDocument.Parse(json, Options);
+        return !doc.RootElement.TryGetProperty("active", out var active) || active.ValueKind != JsonValueKind.False;
     }
 
     private static string SystemId(string json)

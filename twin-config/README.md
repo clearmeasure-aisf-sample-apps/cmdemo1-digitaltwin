@@ -23,3 +23,5 @@ merged change without a redeploy are later #77 slices; until then the running tw
 ## How the running twin follows this folder (ADR-058)
 
 The twin's config reconciler reads the latest commit to `twin-config/` on the default branch every ten minutes. It validates that commit the same way CI does. A valid commit becomes the twin's last good config. An invalid commit is rejected, and the twin keeps the last good config. `GET /api/config` (behind the twin key) shows the revision, which commit added each system, and the add and retire plan against the running twin.
+
+A system file can set `"active": false` to keep a system in the config without starting it (ADR-060). When a merged commit adds an active system, the twin restarts once to start it. When a merged commit removes a system or makes it inactive, the twin retires it: its connectors stop, and its history stays readable (ADR-059). The primary system cannot be removed or made inactive.
