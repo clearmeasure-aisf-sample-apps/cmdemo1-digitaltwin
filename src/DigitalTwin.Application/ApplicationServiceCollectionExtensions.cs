@@ -1,3 +1,4 @@
+using DigitalTwin.Application.Configuration;
 using DigitalTwin.Application.Pipelines;
 using DigitalTwin.Application.Connectors;
 using DigitalTwin.Core.Connectors;
@@ -30,7 +31,7 @@ public static class ApplicationServiceCollectionExtensions
         services.Configure<ReconciliationOptions>(configuration.GetSection("Twin:Reconciliation"));
         services.AddSingleton<ReconciliationService>();
         services.AddHostedService<ReconciliationHostedService>();
-        services.AddSingleton<DigitalTwin.Application.Configuration.TwinConfigReconciler>();
+        services.AddSingleton<TwinConfigReconciler>();
         services.AddHostedService<TwinConfigHostedService>();
         services.Configure<AlertRuleOptions>(configuration.GetSection("Twin:Alerts"));
         services.AddSingleton<AlertService>();

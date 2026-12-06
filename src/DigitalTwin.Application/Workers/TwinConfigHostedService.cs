@@ -13,7 +13,7 @@ public sealed partial class TwinConfigHostedService(
     TimeProvider timeProvider,
     ILogger<TwinConfigHostedService> logger) : BackgroundService
 {
-    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Twin config: {State} at {Revision}")]
     private partial void LogRun(string state, string? revision);

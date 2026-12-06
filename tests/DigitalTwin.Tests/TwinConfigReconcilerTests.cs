@@ -76,6 +76,8 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
             var system = Assert.Single(status.Systems);
             Assert.Equal("cmdemo1", system.SystemId);
             Assert.Equal(First, system.AddedIn);
+            Assert.Equal("cmdemo1.system.json", system.File);
+            Assert.Equal(("jpalermo", Now.AddDays(-2)), (system.AddedIn!.Author, system.AddedIn.At));
             Assert.Equal(Now, status.CheckedAt);
         }
 
@@ -225,22 +227,22 @@ public sealed class TwinConfigReconcilerTests : IAsyncLifetime
 
         private static string? Respond(string path)
         {
-            const string Repo = "/repos/clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin/";
+            const string repo = "/repos/clearmeasure-aisf-sample-apps/cmdemo1-digitaltwin/";
             return path switch
             {
-                _ when path.StartsWith(Repo + "commits?path=twin-config&", StringComparison.Ordinal) => Commits(("head123", "jpalermo", null, Now)),
-                _ when path.StartsWith(Repo + "commits?path=twin-config/systems/cmdemo1", StringComparison.Ordinal)
+                _ when path.StartsWith(repo + "commits?path=twin-config&", StringComparison.Ordinal) => Commits(("head123", "jpalermo", null, Now)),
+                _ when path.StartsWith(repo + "commits?path=twin-config/systems/cmdemo1", StringComparison.Ordinal)
                     => Commits(("head123", "jpalermo", null, Now), ("first-cmdemo1", "jpalermo", null, Now.AddDays(-5))),
-                _ when path.StartsWith(Repo + "commits?path=twin-config/systems/contoso", StringComparison.Ordinal)
+                _ when path.StartsWith(repo + "commits?path=twin-config/systems/contoso", StringComparison.Ordinal)
                     => Commits(("first-contoso", null, "Someone Else", Now.AddDays(-3))),
-                _ when path == Repo + "contents/twin-config/systems?ref=head123"
+                _ when path == repo + "contents/twin-config/systems?ref=head123"
                     => """[{"name":"README.md"},{"name":"contoso.system.json"},{"name":"cmdemo1.system.json"}]""",
-                _ when path == Repo + "contents/twin-config/systems/cmdemo1.system.json?ref=head123"
+                _ when path == repo + "contents/twin-config/systems/cmdemo1.system.json?ref=head123"
                     => File("""{"system":"cmdemo1","platform":"docs/platforms/cmdemo1.platform.json","connectors":[]}"""),
-                _ when path == Repo + "contents/twin-config/systems/contoso.system.json?ref=head123"
+                _ when path == repo + "contents/twin-config/systems/contoso.system.json?ref=head123"
                     => File("""{"system":"contoso","platform":"docs/platforms/contoso.platform.json","connectors":[]}"""),
-                _ when path == Repo + "contents/docs/platforms/cmdemo1.platform.json?ref=head123" => File("""{"systemSlug":"cmdemo1"}"""),
-                _ when path == Repo + "contents/docs/platforms/contoso.platform.json?ref=head123" => File("""{"systemSlug":"contoso"}"""),
+                _ when path == repo + "contents/docs/platforms/cmdemo1.platform.json?ref=head123" => File("""{"systemSlug":"cmdemo1"}"""),
+                _ when path == repo + "contents/docs/platforms/contoso.platform.json?ref=head123" => File("""{"systemSlug":"contoso"}"""),
                 _ => null
             };
         }
