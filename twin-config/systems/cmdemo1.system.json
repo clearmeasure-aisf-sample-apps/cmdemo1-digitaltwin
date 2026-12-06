@@ -1,0 +1,7 @@
+{
+  "$comment": "cmdemo1, the twin's primary system. Its four default connectors (github, octopus, azure, probes) are implied; list only extra instances here. Secrets are Key Vault references, never values (#77).",
+  "system": "cmdemo1",
+  "platform": "docs/platforms/cmdemo1.platform.json",
+  "connectors": [],
+  "overrides": {}
+}
