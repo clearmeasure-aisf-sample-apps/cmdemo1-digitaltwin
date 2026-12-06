@@ -542,6 +542,8 @@ public sealed partial class OctopusSyncService(
     }
 
     /// <summary>History backfill page limits (100 items a page): deployments, releases, tasks and interruptions; audit events.</summary>
+    private const int RateLimitRetries = 5;
+    private static readonly TimeSpan HistoryPageDelay = TimeSpan.FromMilliseconds(300);
     private const int HistoryMaxPages = 50;
     private const int MaxMissingReleasesPerSync = 40;
     private const int HistoryMaxEventPages = 200;
@@ -558,6 +560,10 @@ public sealed partial class OctopusSyncService(
         var items = new List<JsonElement>();
         for (var page = 0; page < maxPages; page++)
         {
+            if (page > 0)
+            {
+                await Task.Delay(HistoryPageDelay, ct); // pace deep reads so three twins do not trip Octopus' rate limit
+            }
             var json = await GetRequiredAsync(client, $"{path}{separator}take={pageSize}&skip={page * pageSize}", ct);
             using var doc = JsonDocument.Parse(json);
             var pageItems = doc.RootElement.GetProperty("Items").EnumerateArray().ToList();
@@ -769,14 +775,31 @@ public sealed partial class OctopusSyncService(
 
     private static async Task<string> GetRequiredAsync(HttpClient client, string path, CancellationToken ct)
     {
-        using var resp = await client.GetAsync(path, ct);
+        using var resp = await GetWithBackoffAsync(client, path, ct);
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct);
     }
 
+    /// <summary>Octopus answers 429 when many reads arrive together (a history backfill pages deeply on three twins): wait as
+    /// told by Retry-After, else 5, 10, 20, 40 s, and ask again, up to 5 times (ADR-066).</summary>
+    private static async Task<HttpResponseMessage> GetWithBackoffAsync(HttpClient client, string path, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var resp = await client.GetAsync(path, ct);
+            if (resp.StatusCode != System.Net.HttpStatusCode.TooManyRequests || attempt >= RateLimitRetries)
+            {
+                return resp;
+            }
+            var wait = resp.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(5 * Math.Pow(2, attempt));
+            resp.Dispose();
+            await Task.Delay(wait > TimeSpan.FromSeconds(90) ? TimeSpan.FromSeconds(90) : wait, ct);
+        }
+    }
+
     private static async Task<string?> GetOptionalAsync(HttpClient client, string path, CancellationToken ct)
     {
-        using var resp = await client.GetAsync(path, ct);
+        using var resp = await GetWithBackoffAsync(client, path, ct);
         return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct) : null;
     }
 

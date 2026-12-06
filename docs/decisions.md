@@ -763,4 +763,5 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - A run reads more of Octopus: about 15 pages per list for 14 days at current volume. It is an operator job, not a poll.
   - Webhook-only facts from before a twin's raw horizon cannot be re-read; only polled sources are reconciled.
+  - Octopus answered 429 to the first live backfill on tdd (Dec 6, 2026). Every Octopus read now waits and retries on 429 (Retry-After, else 5, 10, 20, 40 s; 5 tries), and history pages are 300 ms apart, so the backfill slows down instead of failing.
 
