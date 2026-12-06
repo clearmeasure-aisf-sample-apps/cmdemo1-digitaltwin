@@ -35,7 +35,9 @@ All three are in `rg-cmdemo1-nonprod`, which is where the twin stays (ADR-056). 
 
 Replay checks (`replay-check.sh`), required in tdd and uat before a release is promoted:
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.
-2. A full rebuild from raw events, twice: pass 1 swaps with identical read models and no failed raw events, and pass 2 is identical in every fingerprint.
+2. Replay (ADR-057):
+   - tdd (every merge to `main`): the bounded check. The newest 2000 processed raw events (`REPLAY_WINDOW`) are normalized twice and must give identical facts. Facts missing from the live journal are reported as a warning. This takes a few minutes.
+   - uat (and `REPLAY_MODE=full` anywhere): a full rebuild from raw events, twice. Pass 1 swaps with identical read models and no failed raw events, and pass 2 is identical in every fingerprint. This takes about an hour on Basic.
 
 Read only, never changed: the `tdd`, `uat` and `prod` environments, the Default Project Group, the `Hosted Ubuntu` worker pool, and the `docker-hub` and built-in feeds. No other project, lifecycle, team or user is touched.
 

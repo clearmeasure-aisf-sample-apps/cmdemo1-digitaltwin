@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Replay checks for the twin's tdd and uat instances (#77): a release must pass them there before prod deploys it.
 #   1. Durable intake: signed test webhooks are captured and processed into the event journal, with no dead letters.
-#   2. Replay: rebuild all twin state from raw events twice. Pass 1 must swap with identical read models and no failed
-#      raw events; pass 2 must be identical in every fingerprint, journal included.
+#   2. Replay. tdd (every merge): the bounded check (ADR-057). uat or REPLAY_MODE=full: rebuild all twin state from raw events
+#      twice; pass 1 must swap with identical read models and no failed raw events; pass 2 must be identical in every
+#      fingerprint, journal included.
 # tdd and uat have their own small database (each mirrors every stage, ADR-055), so the rebuild is quick and never touches prod.
 # Needs TWIN_URL, TWIN_API_KEY and WEBHOOK_SECRET (that environment's own values). Secrets are never echoed.
 set -euo pipefail
@@ -42,6 +43,23 @@ settle
 echo "$INTAKE" | jq -c '{transport, depth, deadLetterCount, capturedTotal, processedTotal}'
 echo "$INTAKE" | jq -e '.depth == 0 and .deadLetterCount == 0 and .capturedTotal == .processedTotal' >/dev/null \
   || { echo "Intake did not settle with zero dead letters" >&2; exit 1; }
+
+# ADR-057: which replay check runs. tdd follows every merge to main, so it runs the bounded check (minutes): the newest
+# REPLAY_WINDOW processed raw events normalized twice must give identical facts that are already in the journal. uat (and
+# REPLAY_MODE=full anywhere) keeps the full double rebuild below, which takes about an hour on the Basic tier.
+REPLAY_MODE="${REPLAY_MODE:-$([ "${TWIN_ENVIRONMENT:-}" = "uat" ] && echo full || echo bounded)}"
+if [ "$REPLAY_MODE" = "bounded" ]; then
+  echo "== Replay check 2 (bounded, ADR-057): newest ${REPLAY_WINDOW:-2000} raw events normalized twice"
+  REPORT=$(curl -fsS -m 600 --retry 2 --retry-all-errors --retry-delay 15 -X POST -H "$K" "${TWIN_URL}/api/admin/replay-check?window=${REPLAY_WINDOW:-2000}")
+  echo "$REPORT" | jq -c '{rawEvents, facts, passA, passB, identical, journalComplete, missingFromJournal, stateFactsMissingFromJournal, failures, sampleMissing, sampleFailures}'
+  echo "$REPORT" | jq -e '.passed == true' >/dev/null \
+    || { echo "Bounded replay check failed: the two passes differ or a raw event did not normalize" >&2; exit 1; }
+  # Reported, not yet failed (ADR-057): facts in the window that are not in the live journal.
+  echo "$REPORT" | jq -e '.journalComplete == true' >/dev/null \
+    || echo "::warning::$(echo "$REPORT" | jq -r .missingFromJournal) facts in the window are not in the live journal (see sampleMissing)"
+  echo "Replay checks passed: $(echo "$REPORT" | jq -r .rawEvents) raw events normalized twice with identical facts ($(echo "$REPORT" | jq -r .passA))"
+  exit 0
+fi
 
 echo "== Replay check 2: rebuild from raw events twice"
 rebuild() {

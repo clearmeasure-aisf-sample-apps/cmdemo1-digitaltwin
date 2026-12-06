@@ -656,3 +656,15 @@ Following the domain research in the prompt's prior-art references:
   - The twin's lifecycle, RBAC and cost stay tied to cmdemo1 nonprod. ADR-003's separate Container Apps environment still keeps it clear of the cmdemo1 deployment-stack deny assignments.
   - The deploy and runtime principal keeps Contributor on both cmdemo1 groups, so the "read only on cmdemo1" goal from #74 is not met. Narrowing it needs a role change, which is out of scope here.
 
+
+## ADR-057: The Per-Merge tdd Replay Check Runs on a Bounded Window; the Full Double Rebuild Moves to uat
+- **Context**: Every merge to `main` deploys to tdd, and tdd's verify ran the full replay check: two complete rebuilds of about 70k raw events. On the Basic SQL tier each rebuild takes 20–25 minutes, so the verify took 60–80 minutes. That held up every merge, and it outlived the GitHub job's one-hour Octopus OIDC token. On Dec 5, 2026 (6:19 PM CT) Jeffrey approved making the tdd check faster.
+- **Decision**:
+  - In tdd, replay check 2 is `POST /api/admin/replay-check?window=N` (default 2000, max 20000). It reads the newest N processed, not dead-lettered raw events and normalizes them twice with `IntakePartitioner`, the same path the intake and a rebuild use. The two passes must give identical facts (a sorted SHA-256 over every fact's system, keys, type, subject, time and payload), and every raw event must normalize. That is the determinism guarantee for the bounded set, and it fails the release if it breaks.
+  - The response also says whether the primary system's facts in the window are already in the live journal (`journalComplete`, `missingFromJournal`). State observations are counted on their own, because journal compaction may fold them. For now a gap is a warning, not a failure. It becomes a failure once tdd has shown it at zero.
+  - Replay check 1 (signed webhooks captured, processed and settled with no dead letters) is unchanged.
+  - uat (`TWIN_ENVIRONMENT=uat`), or `REPLAY_MODE=full` anywhere, keeps the full double rebuild: pass 1 swaps with identical read models, and pass 2 is identical in every fingerprint. Every promotion to uat, and so to prod, still proves a full replay.
+  - A nightly full rebuild from GitHub is not added. It would need the tdd API key in GitHub, and no new secrets are allowed. If a nightly run is wanted, it belongs in an Octopus runbook that uses the variables Octopus already holds.
+- **Trade-offs**:
+  - A merge to `main` no longer proves that a full rebuild reproduces the read models. A defect that only shows on older events, or only in projection rebuild (not normalization), is caught at the next uat promotion, not at merge.
+  - The tdd verify drops from about an hour to a few minutes, so merges no longer queue behind it.
