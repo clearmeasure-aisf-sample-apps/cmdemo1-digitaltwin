@@ -136,6 +136,8 @@ public interface IRebuildTarget
     bool IsSupported { get; }
     /// <summary>Discards any previous shadow and returns a store bound to new, empty shadow tables.</summary>
     Task<ITwinStore> CreateAsync(CancellationToken ct);
+    /// <summary>After replay, before fingerprints: builds what only the comparison reads, in one pass over the finished shadow.</summary>
+    Task PrepareForComparisonAsync(CancellationToken ct);
     Task SwapAsync(CancellationToken ct);
     Task DiscardAsync(CancellationToken ct);
 }

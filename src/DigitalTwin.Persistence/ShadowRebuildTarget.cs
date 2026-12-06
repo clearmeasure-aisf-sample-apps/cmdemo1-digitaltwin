@@ -37,6 +37,7 @@ public sealed class ShadowRebuildTarget(IDbContextFactory<TwinDbContext> live, I
             await db.Database.ExecuteSqlRawAsync(batch, ct);
         }
         await db.Database.ExecuteSqlRawAsync(TwinDbContext.RecentJournalIndexDdl(ShadowTwinDbContext.SchemaName), ct);
+        await db.Database.ExecuteSqlRawAsync(TwinDbContext.LegacyJournalIndexDdl(ShadowTwinDbContext.SchemaName), ct);
         return new EfTwinStore(new AsTwinContextFactory(shadow));
     }
 
@@ -86,6 +87,17 @@ public sealed class ShadowRebuildTarget(IDbContextFactory<TwinDbContext> live, I
         }
         await DropTablesAsync(db, ShadowTwinDbContext.SchemaName, ct);
         await DropTablesAsync(db, RetiredSchema, ct);
+    }
+
+    /// <summary>
+    /// The journal fingerprint index is built once the shadow is full: maintaining it row by row during replay roughly
+    /// doubled a rebuild on the Basic tier (tdd 1.0.292 ran past 45 minutes), while one build of it takes about a minute.
+    /// </summary>
+    public async Task PrepareForComparisonAsync(CancellationToken ct)
+    {
+        await using var db = await shadow.CreateDbContextAsync(ct);
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(15));
+        await db.Database.ExecuteSqlRawAsync(TwinDbContext.FingerprintIndexDdl(ShadowTwinDbContext.SchemaName), ct);
     }
 
     private static List<string> SwappedTables(TwinDbContext db)
