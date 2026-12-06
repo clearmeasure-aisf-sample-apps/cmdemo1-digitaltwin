@@ -45,7 +45,9 @@ public enum ConnectorStatus
     /// <summary>Not run yet.</summary>
     Pending,
     Healthy,
-    Unhealthy
+    Unhealthy,
+    /// <summary>Its system was removed from the twin's config, so it no longer polls (ADR-059).</summary>
+    Retired
 }
 
 /// <summary>A connector instance's health as operators see it. <see cref="LastError"/> is an exception message, never a secret.</summary>

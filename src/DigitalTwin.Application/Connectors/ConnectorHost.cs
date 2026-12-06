@@ -1,3 +1,4 @@
+using DigitalTwin.Core.Systems;
 using DigitalTwin.Core.Connectors;
 using Microsoft.Extensions.Logging;
 
@@ -16,13 +17,15 @@ public sealed partial class ConnectorHost
     private readonly TimeProvider _clock;
     private readonly ILogger<ConnectorHost> _logger;
     private readonly Dictionary<string, HealthState> _health;
+    private readonly SystemLifecycle? _lifecycle;
 
-    public ConnectorHost(IEnumerable<ITwinConnector> connectors, TimeProvider clock, ILogger<ConnectorHost> logger)
+    public ConnectorHost(IEnumerable<ITwinConnector> connectors, TimeProvider clock, ILogger<ConnectorHost> logger, SystemLifecycle? lifecycle = null)
     {
         ArgumentNullException.ThrowIfNull(connectors);
         _connectors = connectors.ToList();
         _clock = clock;
         _logger = logger;
+        _lifecycle = lifecycle;
         var duplicates = _connectors.GroupBy(c => c.Descriptor.InstanceId, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         if (duplicates.Count > 0)
         {
@@ -47,13 +50,18 @@ public sealed partial class ConnectorHost
     public async Task<bool> RunOnceAsync(ITwinConnector connector, string scheduleName, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connector);
+        if (IsRetired(connector))
+        {
+            // ADR-059: a retired system is no longer observed; its connectors stay listed, marked retired.
+            return true;
+        }
         return await RecordAsync(connector, scheduleName, () => connector.PollAsync(scheduleName, ct), ct) is null;
     }
 
     /// <summary>Backfills every connector in parallel; one failing does not stop the others.</summary>
     public async Task<IReadOnlyList<ConnectorBackfillResult>> BackfillAllAsync(Func<ITwinConnector, bool>? include, CancellationToken ct)
     {
-        var selected = _connectors.Where(c => include?.Invoke(c) ?? true).ToList();
+        var selected = _connectors.Where(c => !IsRetired(c) && (include?.Invoke(c) ?? true)).ToList();
         // Task.Run: a connector's synchronous start (e.g. building a client) never delays the others or the caller's thread.
         var results = await Task.WhenAll(selected.Select(c => Task.Run(async () =>
         {
@@ -87,7 +95,9 @@ public sealed partial class ConnectorHost
             var h = _health[d.InstanceId];
             lock (h)
             {
-                var status = h.Runs == 0 ? ConnectorStatus.Pending : h.ConsecutiveFailures > 0 ? ConnectorStatus.Unhealthy : ConnectorStatus.Healthy;
+                var status = IsRetired(c) ? ConnectorStatus.Retired
+                    : h.Runs == 0 ? ConnectorStatus.Pending
+                    : h.ConsecutiveFailures > 0 ? ConnectorStatus.Unhealthy : ConnectorStatus.Healthy;
                 return new ConnectorHealth(d.InstanceId, d.Kind, d.SystemId, d.Scope, status, h.LastAttemptAt, h.LastSuccessAt,
                     h.LastSuccessAt is { } ok ? Math.Round((now - ok).TotalSeconds, 1) : null,
                     h.ConsecutiveFailures, h.LastError, h.Runs, h.LastShapeSignalAt, h.LastShapeSignal,
@@ -95,6 +105,8 @@ public sealed partial class ConnectorHost
             }
         }).ToList();
     }
+
+    private bool IsRetired(ITwinConnector connector) => _lifecycle?.IsRetired(connector.Descriptor.SystemId) ?? false;
 
     private async Task RunScheduleAsync(ITwinConnector connector, ConnectorSchedule schedule, CancellationToken ct)
     {

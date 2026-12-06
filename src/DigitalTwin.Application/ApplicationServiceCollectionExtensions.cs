@@ -30,6 +30,7 @@ public static class ApplicationServiceCollectionExtensions
         services.Configure<ReconciliationOptions>(configuration.GetSection("Twin:Reconciliation"));
         services.AddSingleton<ReconciliationService>();
         services.AddHostedService<ReconciliationHostedService>();
+        services.AddSingleton<DigitalTwin.Core.Systems.SystemLifecycle>();
         services.AddSingleton<DigitalTwin.Application.Configuration.TwinConfigReconciler>();
         services.AddHostedService<TwinConfigHostedService>();
         services.Configure<AlertRuleOptions>(configuration.GetSection("Twin:Alerts"));

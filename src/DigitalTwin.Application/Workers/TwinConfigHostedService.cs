@@ -27,6 +27,15 @@ public sealed partial class TwinConfigHostedService(
         {
             return;
         }
+        try
+        {
+            // ADR-059: retirements in the stored last good config apply before the first poll.
+            await reconciler.ApplyStoredAsync(stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            LogFailed(ex);
+        }
         await Task.Delay(TimeSpan.FromMinutes(2), timeProvider, stoppingToken);
         using var timer = new PeriodicTimer(Interval, timeProvider);
         do

@@ -20,7 +20,8 @@ public sealed record SystemSummaryDto(
     string ProductionStage,
     IReadOnlyDictionary<string, string> ProductionVersions,
     int? ActiveDriftCount,
-    int EventsLast24Hours);
+    int EventsLast24Hours,
+    bool Retired = false);
 
 public sealed record PlatformSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<SystemSummaryDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours, bool ScanLimitReached);
 
@@ -32,7 +33,8 @@ public sealed record DashboardSystemDto(
     string ProductionStage,
     IReadOnlyDictionary<string, string> ProductionVersions,
     int? ActiveDriftCount,
-    int EventsLast24Hours);
+    int EventsLast24Hours,
+    bool Retired = false);
 
 public sealed record DashboardSystemsDto(DateTimeOffset GeneratedAt, IReadOnlyList<DashboardSystemDto> Systems, int PlatformEventsLast24Hours, int UnrecognizedEventsLast24Hours, bool ScanLimitReached);
 
@@ -72,7 +74,7 @@ public sealed record UnrecognizedEventsDto(DateTimeOffset Since, int Count, IRea
 /// Routing happens on read, so the journal is scanned with a bounded over-fetch and then filtered. ADR-055: the scan covers every
 /// watched system's partition, and each system's deliveries and drift come from its own partition.
 /// </summary>
-public sealed class SystemQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, ISystemStores? partitions = null)
+public sealed class SystemQueryService(ITwinStore store, SystemRouter router, TimeProvider clock, ISystemStores? partitions = null, SystemLifecycle? lifecycle = null)
 {
     private IEnumerable<ITwinStore> Partitions => partitions is null ? [store] : partitions.SystemIds.Select(partitions.Partition);
 
@@ -118,7 +120,9 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
             system.ProductionStage,
             ProductionVersions(system, deliveriesBySystem[system.SystemSlug]),
             driftBySystem[system.SystemSlug],
-            recent.Count(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase))))
+            recent.Count(r => r.Route.Scope == FactScope.System && string.Equals(r.Route.SystemId, system.SystemSlug, StringComparison.OrdinalIgnoreCase)),
+            // ADR-059: a retired system stays listed, with its history, and is marked retired.
+            lifecycle?.IsRetired(system.SystemSlug) ?? false))
             .ToList();
 
         return new PlatformSystemsDto(
@@ -146,7 +150,7 @@ public sealed class SystemQueryService(ITwinStore store, SystemRouter router, Ti
         var all = await ListSystemsAsync(ct);
         return new DashboardSystemsDto(
             all.GeneratedAt,
-            all.Systems.Select(s => new DashboardSystemDto(s.Id, s.Name, s.Stages, s.ProductionStage, s.ProductionVersions, s.ActiveDriftCount, s.EventsLast24Hours)).ToList(),
+            all.Systems.Select(s => new DashboardSystemDto(s.Id, s.Name, s.Stages, s.ProductionStage, s.ProductionVersions, s.ActiveDriftCount, s.EventsLast24Hours, s.Retired)).ToList(),
             all.PlatformEventsLast24Hours,
             all.UnrecognizedEventsLast24Hours,
             all.ScanLimitReached);

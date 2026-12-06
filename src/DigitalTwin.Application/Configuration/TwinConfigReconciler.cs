@@ -7,9 +7,9 @@ using DigitalTwin.Core.Systems;
 namespace DigitalTwin.Application.Configuration;
 
 /// <summary>
-/// Where the twin's config stands (#77). <see cref="State"/> is <c>in-sync</c>, <c>pending</c> (the last good config adds or retires
-/// systems), <c>rejected</c> (the latest revision failed validation, so the last good config stays), <c>unreachable</c> or
-/// <c>not-checked</c>.
+/// Where the twin's config stands (#77). <see cref="State"/> is <c>in-sync</c>, <c>pending</c> (the last good config adds systems
+/// this twin does not run yet), <c>rejected</c> (the latest revision failed validation, so the last good config stays),
+/// <c>unreachable</c> or <c>not-checked</c>. Systems the last good config removed are retired at once (ADR-059).
 /// </summary>
 public sealed record TwinConfigStatus(
     string State,
@@ -18,7 +18,8 @@ public sealed record TwinConfigStatus(
     IReadOnlyList<TwinConfigSystem> Systems,
     TwinConfigPlan? Plan,
     TwinConfigRevision? Rejected,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems,
+    IReadOnlyList<string> Retired);
 
 /// <summary>
 /// The twin config reconciler (#77, ADR-058). Each run reads the latest config revision and validates it with
@@ -26,7 +27,7 @@ public sealed record TwinConfigStatus(
 /// and is compared with the systems this twin runs. An invalid revision is rejected with its problems, and the last good config
 /// stays in force.
 /// </summary>
-public sealed class TwinConfigReconciler(ITwinConfigSource source, ITwinStore store, SystemRegistry registry, TimeProvider clock) : IDisposable
+public sealed class TwinConfigReconciler(ITwinConfigSource source, ITwinStore store, SystemRegistry registry, SystemLifecycle lifecycle, TimeProvider clock) : IDisposable
 {
     public const string CursorKey = "twin-config";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -46,7 +47,11 @@ public sealed class TwinConfigReconciler(ITwinConfigSource source, ITwinStore st
                 return _status = Status("unreachable", now, lastGood, null, []);
             }
 
-            var problems = TwinConfigValidator.Validate(snapshot.Files, path => snapshot.Platforms.GetValueOrDefault(path));
+            var problems = TwinConfigValidator.Validate(snapshot.Files, path => snapshot.Platforms.GetValueOrDefault(path)).ToList();
+            if (problems.Count == 0 && !TwinConfigReconciliation.Systems(snapshot).Any(s => string.Equals(s.SystemId, registry.Primary.SystemSlug, StringComparison.OrdinalIgnoreCase)))
+            {
+                problems.Add($"The primary system '{registry.Primary.SystemSlug}' cannot be removed from the config; it is never retired.");
+            }
             if (problems.Count > 0)
             {
                 return _status = Status("rejected", now, lastGood, snapshot.Revision, problems);
@@ -75,11 +80,21 @@ public sealed class TwinConfigReconciler(ITwinConfigSource source, ITwinStore st
     public async Task<TwinConfigStatus> GetStatusAsync(CancellationToken ct)
         => _status ?? Status("not-checked", null, await LoadLastGoodAsync(ct), null, []);
 
+    /// <summary>At startup: applies the stored last good config (its retirements) before the first read from GitHub.</summary>
+    public async Task<TwinConfigStatus> ApplyStoredAsync(CancellationToken ct)
+    {
+        var status = await GetStatusAsync(ct);
+        _status ??= status;
+        return status;
+    }
+
     private TwinConfigStatus Status(string? state, DateTimeOffset? checkedAt, LastGood? good, TwinConfigRevision? rejected, IReadOnlyList<string> problems)
     {
         var plan = good is null ? null : TwinConfigReconciliation.Plan(registry.Systems.Select(s => s.SystemSlug), good.Systems.Select(s => s.SystemId));
-        var resolved = state ?? (plan!.InSync ? "in-sync" : "pending");
-        return new TwinConfigStatus(resolved, checkedAt, good?.Revision, good?.Systems ?? [], plan, rejected, problems);
+        // ADR-059: the last good config's retirements apply at once; systems it adds start at the next deploy.
+        var retired = plan is null ? lifecycle.Retired.Order(StringComparer.OrdinalIgnoreCase).ToList() : lifecycle.Apply(plan.Retired);
+        var resolved = state ?? (plan!.Added.Count == 0 ? "in-sync" : "pending");
+        return new TwinConfigStatus(resolved, checkedAt, good?.Revision, good?.Systems ?? [], plan, rejected, problems, retired);
     }
 
     private async Task<LastGood?> LoadLastGoodAsync(CancellationToken ct)
