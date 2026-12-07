@@ -32,7 +32,7 @@ jobs:
   # warnings-as-errors, G2 format, G3/G4 tests, G5 coverage ratchet, G5b CRAP, G6 CodeQL, G7 vulnerable dependencies,
   # G8 secrets, G10 Qodana, G12 10-minute integration build) with the settings in pipeline.json.
   ci:
-    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.2
+    uses: clearmeasure-aisf-sample-apps/cmdemo1-system/.github/workflows/std-ci.yml@std-v1.4
     with:
       std-ref: std-v1.2
     permissions:
