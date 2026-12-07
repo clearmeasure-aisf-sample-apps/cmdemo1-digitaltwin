@@ -140,7 +140,31 @@ public sealed partial class ReleasePipelineTests
         Assert.Contains("::add-mask::", workflow, StringComparison.Ordinal);
         // ADR-066: the reconciliation backfill is a maintenance job too, detached from the ingress timeout.
         Assert.Contains("/api/admin/backfill/history?days=${DAYS}&wait=false", workflow, StringComparison.Ordinal);
-        Assert.Contains("/api/admin/retention/run?wait=false", workflow, StringComparison.Ordinal);
+        Assert.Contains("bash deploy/scripts/raw-retention.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("/api/admin/retention/run?wait=false", File.ReadAllText(Path.Combine(root, "deploy", "scripts", "raw-retention.sh")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheWeeklyJournalCompactionRunbookEmbedsTheMaintenanceScriptsAndRunsSundayNightsCentral()
+    {
+        // ADR-068: the runbook needs no package; its step embeds the two scripts (base64) and fails on any error.
+        var root = RepoRoot();
+        var runbook = File.ReadAllText(Path.Combine(root, "deploy", "octopus", "terraform", "runbook.tf"));
+        var step = File.ReadAllText(Path.Combine(root, "deploy", "octopus", "runbooks", "journal-compaction.sh"));
+        var config = File.ReadAllText(Path.Combine(root, ".github", "workflows", "octopus-config.yml"));
+        Assert.Contains("base64encode(file(\"${path.module}/../../scripts/journal-retention.sh\"))", runbook, StringComparison.Ordinal);
+        Assert.Contains("base64encode(file(\"${path.module}/../../scripts/raw-retention.sh\"))", runbook, StringComparison.Ordinal);
+        Assert.Contains("timezone    = \"Central Standard Time\"", runbook, StringComparison.Ordinal);
+        foreach (var cron in new[] { "tdd  = \"0 45 2 * * Sun\"", "uat  = \"0 15 3 * * Sun\"", "prod = \"0 45 3 * * Sun\"" })
+        {
+            Assert.Contains(cron, runbook, StringComparison.Ordinal);
+        }
+        Assert.Contains("'__JOURNAL_RETENTION_SH__'", step, StringComparison.Ordinal);
+        Assert.Contains("'__RAW_RETENTION_SH__'", step, StringComparison.Ordinal);
+        Assert.Contains("set -euo pipefail", step, StringComparison.Ordinal);
+        Assert.DoesNotContain("#{", step, StringComparison.Ordinal);
+        Assert.DoesNotContain("echo \"$TWIN_API_KEY", step, StringComparison.Ordinal);
+        Assert.Contains("runbookSnapshots?publish=true", config, StringComparison.Ordinal);
     }
 
     [Fact]

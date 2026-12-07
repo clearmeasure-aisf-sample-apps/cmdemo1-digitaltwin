@@ -777,3 +777,17 @@ Following the domain research in the prompt's prior-art references:
 - **Trade-offs**:
   - Reorganizing reads and rewrites the journal's pages. On S0 and Basic that saturates IO for minutes, so it is an operator choice and scheduled runs never do it.
   - Each subject's newest state observation stays in SQL by design (pipeline runs and artifacts are subjects too), so the floor of the journal grows with the number of subjects, not days. If prod is still over budget after reorganizing, that floor is the next thing to bound.
+
+## ADR-068: Weekly Journal Compaction Runs as an Octopus Runbook of the Twin's Own Project
+- **Context**: On Dec 6, 2026 ADR-067's operator job brought every journal under its 250 MB budget, (tdd 196.4 to 155.1 MB, uat 351.3 to 136.3 MB, prod 509.3 to 197.4 MB), and on prod the reorganize did most of the work (491.7 to 197.4 MB). Prod keeps about 50 MB of headroom, and compaction leaves half-empty pages behind again. Jeffrey approved a weekly run (Dec 6, 18:22 CT).
+- **Decision**:
+  - The twin's project (Projects-1121) has a runbook, "Journal compaction", in tdd, uat and prod. One Bash step runs `deploy/scripts/journal-retention.sh 30 true`: one day per call until no backlog is left, then reorganize. It then runs `deploy/scripts/raw-retention.sh`.
+  - Both scripts are embedded in the step at apply time (base64, so Octopus substitutes nothing in them), so the runbook needs no package.
+  - The step signs in with the project's `Azure.*` variables and reads the instance's API key from its container app into a variable, never printed.
+  - Every call honors the maintenance lock. A call that stays skipped after 4 tries, an error, or a failed reorganize fails the run with a message naming the environment.
+  - Three scheduled triggers run it on Sundays, in Central time (`Central Standard Time`, which follows daylight saving): tdd 02:45, uat 03:15, prod 03:45. The gaps let tdd prove each week's run first. The times stay clear of cmdemo1-system's schedules (the hourly health report at :36 and the Sunday restore test at 04:36 CT) and of working-hours deploys.
+  - The runbook, its process and its triggers belong to `deploy/octopus/terraform` (runbook.tf), applied by the octopus-config workflow. That workflow publishes a snapshot after every apply, because a schedule runs the published snapshot. The project and its deployment process stay with cmdemo1-system `octopus/twin.tf`, and nothing outside Projects-1121 changes.
+  - The "Twin maintenance" workflow (`journal-retention`, `raw-retention`) stays the manual fallback. Its `raw-retention` now runs the same `raw-retention.sh`.
+- **Trade-offs**:
+  - The scripts in a published snapshot are the ones from the last octopus-config apply, not from the newest twin release. A change to either script reaches the schedule when that workflow next applies (it runs on changes under `deploy/octopus/terraform` or by dispatch).
+  - A deploy that restarts the instance mid-run fails that week's run (its status calls fail), and the next Sunday catches up. Archiving is verified per day, so nothing is lost.

@@ -37,6 +37,8 @@ Replay checks (`replay-check.sh`), required in tdd and uat before a release is p
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.
 2. Replay (ADR-057/058/064), every environment: the bounded check. The newest processed raw events (`REPLAY_WINDOW`: 2000 in tdd, 5000 elsewhere) are normalized twice and must give identical facts. Facts missing from the live journal are reported as a warning. This takes a few minutes. No rebuild runs in a deploy: journal rows from before ADR-055 are reported with a pointer to the maintenance job.
 
+Runbook "Journal compaction" (ADR-068, `deploy/octopus/terraform/runbook.tf`): in tdd, uat and prod, journal retention one day per call until no backlog is left, then reorganize, then raw retention (`deploy/scripts/journal-retention.sh`, `raw-retention.sh`, embedded in the step). Scheduled Sundays, Central time: tdd 02:45, uat 03:15, prod 03:45. The octopus-config workflow publishes its snapshot after every apply. The "Twin maintenance" workflow is the manual fallback.
+
 Rebuilds (a forced semantic rebuild, or the full double rebuild) run only from the "Twin maintenance" workflow (`deploy/scripts/twin-rebuild.sh`), on demand.
 
 Read only, never changed: the `tdd`, `uat` and `prod` environments, the Default Project Group, the `Hosted Ubuntu` worker pool, and the `docker-hub` and built-in feeds. No other project, lifecycle, team or user is touched.
