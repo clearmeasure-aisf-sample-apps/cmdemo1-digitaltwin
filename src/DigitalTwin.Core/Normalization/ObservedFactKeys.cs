@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using DigitalTwin.Core.Intake;
 using DigitalTwin.Core.Observation;
 using DigitalTwin.Core.Translation;
 
@@ -31,6 +32,12 @@ public static class ObservedFactKeys
             {
                 return FactKeys.None;
             }
+            if (IsStub(root))
+            {
+                return root.TryGetProperty(JournalPayload.KeysMember, out var kept) && kept.ValueKind == JsonValueKind.Object
+                    ? kept.Deserialize<FactKeys>(IntakeJson.Options) ?? FactKeys.None
+                    : FactKeys.None;
+            }
             return octopusStep ? OctopusStep(root) : fact.Source == EventSourceKind.GitHub ? GitHub(fact, root) : Azure(root);
         }
         catch (JsonException)
@@ -38,6 +45,10 @@ public static class ObservedFactKeys
             return FactKeys.None;
         }
     }
+
+    /// <summary>A journal payload that <see cref="JournalPayload.Bound"/> replaced; its keys travel in the stub.</summary>
+    private static bool IsStub(JsonElement root)
+        => root.TryGetProperty("omitted", out var omitted) && omitted.ValueKind == JsonValueKind.True;
 
     private static FactKeys GitHub(ObservedEvent fact, JsonElement root)
     {
