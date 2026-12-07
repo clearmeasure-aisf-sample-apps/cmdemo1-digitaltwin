@@ -7,5 +7,5 @@ output "project_url" {
 }
 
 output "lifecycle_id" {
-  value = octopusdeploy_lifecycle.twin.id
+  value = local.lifecycle_id
 }

@@ -6,7 +6,7 @@ The twin's release pipeline is defined in this repository and applied to Octopus
 
 Created and owned by the twin (`deploy/octopus/terraform`):
 - **Project** `cmdemo1-digitaltwin`, in the existing Default Project Group, untenanted, allowing deployments with no targets.
-- **Lifecycle**: the project is promoted on the existing shared `cmdemo1-lifecycle` (looked up by name, never changed): `tdd` automatic, `uat` and `prod` manual (#77). The twin's former own lifecycle `cmdemo1-digitaltwin lifecycle` stays in state, unused, until retiring it is approved.
+- **Lifecycle**: the project is promoted on the existing shared `cmdemo1-lifecycle` (looked up by name, never changed): `tdd` automatic, `uat` and `prod` manual (#77). The twin's former own lifecycle `cmdemo1-digitaltwin lifecycle` was retired outside this module by Dec 6, 2026; a `removed` block (destroy = false) forgets it so an apply does not recreate it.
 - **Project variables**:
   - 11 string variables (resource group, app, registry, image `<acr>.azurecr.io/cmdemo1/digitaltwin:#{Octopus.Release.Number}`, Octopus URL and space, Event Grid switch, slug, GitHub org, platform file, rollout environment).
   - 8 sensitive variables, holding the same values as the repository secrets: `Azure.*`, `Twin.OctopusApiKey`, `Twin.GitHubPat`, `Twin.WebhookSecret`, `Twin.ApiKey`.
