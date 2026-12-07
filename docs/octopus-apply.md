@@ -6,7 +6,7 @@ The twin's release pipeline is defined in this repository and applied to Octopus
 
 Created and owned by the twin (`deploy/octopus/terraform`):
 - **Project** `cmdemo1-digitaltwin`, in the existing Default Project Group, untenanted, allowing deployments with no targets.
-- **Lifecycle**: the project is promoted on the existing shared `cmdemo1-lifecycle` (looked up by name, never changed): `tdd` automatic, `uat` and `prod` manual (#77). The twin's former own lifecycle `cmdemo1-digitaltwin lifecycle` stays in state, unused, until retiring it is approved.
+- **Lifecycle**: the project is promoted on the existing shared `cmdemo1-lifecycle` (looked up by name, never changed): `tdd` automatic, `uat` and `prod` manual (#77). The twin's former own lifecycle `cmdemo1-digitaltwin lifecycle` was retired outside this module by Dec 6, 2026; a `removed` block (destroy = false) forgets it so an apply does not recreate it.
 - **Project variables**:
   - 11 string variables (resource group, app, registry, image `<acr>.azurecr.io/cmdemo1/digitaltwin:#{Octopus.Release.Number}`, Octopus URL and space, Event Grid switch, slug, GitHub org, platform file, rollout environment).
   - 8 sensitive variables, holding the same values as the repository secrets: `Azure.*`, `Twin.OctopusApiKey`, `Twin.GitHubPat`, `Twin.WebhookSecret`, `Twin.ApiKey`.
@@ -36,6 +36,8 @@ All three are in `rg-cmdemo1-nonprod`, which is where the twin stays (ADR-056). 
 Replay checks (`replay-check.sh`), required in tdd and uat before a release is promoted:
 1. Three signed test webhooks are captured and processed into the journal, and intake settles with zero dead letters.
 2. Replay (ADR-057/058/064), every environment: the bounded check. The newest processed raw events (`REPLAY_WINDOW`: 2000 in tdd, 5000 elsewhere) are normalized twice and must give identical facts. Facts missing from the live journal are reported as a warning. This takes a few minutes. No rebuild runs in a deploy: journal rows from before ADR-055 are reported with a pointer to the maintenance job.
+
+Runbook "Journal compaction" (ADR-068, `deploy/octopus/terraform/runbook.tf`): in tdd, uat and prod, journal retention one day per call until no backlog is left, then reorganize, then raw retention (`deploy/scripts/journal-retention.sh`, `raw-retention.sh`, embedded in the step). Scheduled Sundays, Central time: tdd 02:45, uat 03:15, prod 03:45. The octopus-config workflow publishes its snapshot after every apply. The "Twin maintenance" workflow is the manual fallback.
 
 Rebuilds (a forced semantic rebuild, or the full double rebuild) run only from the "Twin maintenance" workflow (`deploy/scripts/twin-rebuild.sh`), on demand.
 

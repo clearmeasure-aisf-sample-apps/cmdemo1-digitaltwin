@@ -1,7 +1,6 @@
 # The twin's own Octopus project. It creates only the project, its variables and its process; environments, the project
 # group, the worker pool, the feeds and the shared cmdemo1 lifecycle (tdd -> uat -> prod) are existing space resources that
-# are looked up and never changed. octopusdeploy_lifecycle.twin is the twin's former own lifecycle, kept (unused) until
-# retiring it is approved.
+# are looked up and never changed. The twin's former own lifecycle is retired (see the removed block below).
 # Applied by .github/workflows/octopus-config.yml; see docs/octopus-apply.md.
 
 data "octopusdeploy_environments" "stage" {
@@ -44,19 +43,12 @@ locals {
   container_feed   = var.worker_container_feed_name == "" ? null : one([for f in data.octopusdeploy_feeds.container[0].feeds : f.id if f.name == var.worker_container_feed_name])
 }
 
-resource "octopusdeploy_lifecycle" "twin" {
-  name        = "${var.project_name} lifecycle"
-  description = "The twin's own promotion path: ${join(" -> ", var.environment_names)}. Only the ${var.project_name} project uses it."
-
-  dynamic "phase" {
-    for_each = var.environment_names
-    content {
-      name                                  = phase.value
-      automatic_deployment_targets          = var.auto_deploy ? [data.octopusdeploy_environments.stage[phase.value].environments[0].id] : []
-      optional_deployment_targets           = var.auto_deploy ? [] : [data.octopusdeploy_environments.stage[phase.value].environments[0].id]
-      minimum_environments_before_promotion = 0
-      is_optional_phase                     = false
-    }
+# The twin's former own lifecycle "cmdemo1-digitaltwin lifecycle" was retired outside this module (gone from Spaces-355 by
+# Dec 6 2026; the project uses cmdemo1-lifecycle). Forget it so an apply does not recreate it (ADR-068).
+removed {
+  from = octopusdeploy_lifecycle.twin
+  lifecycle {
+    destroy = false
   }
 }
 

@@ -1,6 +1,7 @@
 name: Twin Octopus project (Terraform)
 
-# The twin's own Octopus project, lifecycle, variables and process (deploy/octopus/terraform).
+# The twin's own Octopus project variables, lifecycle and the Journal compaction runbook with its weekly schedules
+# (deploy/octopus/terraform, ADR-068).
 # Plans on pull requests, applies on main. It creates nothing else in the space: environments, the project group,
 # the worker pool and the feeds are looked up only.
 on:
@@ -93,3 +94,22 @@ jobs:
           grep -E 'Creation complete|Modifications complete|Destruction complete|^Apply complete' apply.txt || true
           terraform output -no-color project_id
           terraform output -no-color project_url
+
+      # ADR-068: a schedule runs the runbook's published snapshot, which Terraform does not create. One per apply; the
+      # snapshot name carries the workflow run, so a re-run publishes again. The API key is a masked secret.
+      - name: Publish the journal compaction runbook
+        if: github.event_name != 'pull_request'
+        env:
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          SNAPSHOT: run ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          PROJECT=$(terraform output -raw project_id)
+          RUNBOOK=$(terraform output -raw journal_compaction_runbook_id)
+          SPACE=$(terraform output -raw space_id)
+          jq -n --arg p "$PROJECT" --arg r "$RUNBOOK" --arg n "Journal compaction $SNAPSHOT" \
+            '{ProjectId: $p, RunbookId: $r, Name: $n, Notes: "Published by the octopus-config workflow (ADR-068)"}' \
+            | curl -fsS -X POST -H "X-Octopus-ApiKey: ${OCTOPUS_API_KEY}" -H "Content-Type: application/json" \
+                "${OCTOPUS_URL}/api/${SPACE}/runbookSnapshots?publish=true" -d @- \
+            | jq -r '"Published Journal compaction: snapshot \(.Name) (\(.Id))"'
