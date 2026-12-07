@@ -5,10 +5,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WolverineFx" Version="6.66.1" />
-    <PackageReference Include="WolverineFx.SqlServer" Version="6.66.1" />
-    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="6.66.1" />
-    <PackageReference Include="WolverineFx.AzureServiceBus" Version="6.66.1" />
+    <PackageReference Include="WolverineFx" Version="6.67.1" />
+    <PackageReference Include="WolverineFx.SqlServer" Version="6.67.1" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="6.67.1" />
+    <PackageReference Include="WolverineFx.AzureServiceBus" Version="6.67.1" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.0" />
   </ItemGroup>
