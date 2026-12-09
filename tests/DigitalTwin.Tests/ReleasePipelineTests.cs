@@ -155,10 +155,12 @@ public sealed partial class ReleasePipelineTests
         Assert.Contains("base64encode(file(\"${path.module}/../../scripts/journal-retention.sh\"))", runbook, StringComparison.Ordinal);
         Assert.Contains("base64encode(file(\"${path.module}/../../scripts/raw-retention.sh\"))", runbook, StringComparison.Ordinal);
         Assert.Contains("timezone    = \"Central Standard Time\"", runbook, StringComparison.Ordinal);
-        foreach (var cron in new[] { "tdd  = \"0 45 2 * * Sun\"", "uat  = \"0 15 3 * * Sun\"", "prod = \"0 45 3 * * Sun\"" })
+        // In lifecycle order (tdd -> uat -> staging -> prod); a trigger exists only for an environment the space has.
+        foreach (var cron in new[] { "tdd     = \"0 45 2 * * Sun\"", "uat     = \"0 15 3 * * Sun\"", "staging = \"0 30 3 * * Sun\"", "prod    = \"0 45 3 * * Sun\"" })
         {
             Assert.Contains(cron, runbook, StringComparison.Ordinal);
         }
+        Assert.Contains("if contains(local.present_environments, name)", runbook, StringComparison.Ordinal);
         Assert.Contains("'__JOURNAL_RETENTION_SH__'", step, StringComparison.Ordinal);
         Assert.Contains("'__RAW_RETENTION_SH__'", step, StringComparison.Ordinal);
         Assert.Contains("set -euo pipefail", step, StringComparison.Ordinal);
