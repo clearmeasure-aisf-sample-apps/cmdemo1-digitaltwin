@@ -322,6 +322,7 @@ public sealed class PlatformDefinition
                 {
                     ["Environments-621"] = "tdd",
                     ["Environments-622"] = "uat",
+                    ["Environments-781"] = "staging",
                     ["Environments-623"] = "prod"
                 }
             },
@@ -355,13 +356,18 @@ public sealed class PlatformDefinition
                 new("tdd", "nonprod", "cae-cmdemo1-tdd", nonprod, 1, AutoDeploy: true, HasAcceptanceTests: true, RequiresRestorePoint: false),
                 new("uat", "nonprod", "cae-cmdemo1-tdd", nonprod, 2, AutoDeploy: false, HasAcceptanceTests: false, RequiresRestorePoint: false),
                 new("prod", "prod", "cae-cmdemo1-prod-ekdi", prod, 3, AutoDeploy: false, HasAcceptanceTests: false, RequiresRestorePoint: true),
-                new("pool", "nonprod", "cae-cmdemo1-pool", nonprod, 4, AutoDeploy: false, HasAcceptanceTests: true, RequiresRestorePoint: false, IsDeclaredOnly: true)
+                new("pool", "nonprod", "cae-cmdemo1-pool", nonprod, 4, AutoDeploy: false, HasAcceptanceTests: true, RequiresRestorePoint: false, IsDeclaredOnly: true),
+                // staging (cmdemo1-system, Dec 9 2026) sits between uat and prod. The change chain has three delivery slots (first,
+                // middle, prod), so staging is observed and named (its Octopus environment, resources and hosting) but is not a
+                // chain slot yet: a fourth slot is a model change of its own.
+                new("staging", "prod", "cae-cmdemo1-staging", prod, 5, AutoDeploy: false, HasAcceptanceTests: false, RequiresRestorePoint: true, IsDeclaredOnly: true)
             ],
             HostingBoundaries =
             [
                 new("cae-cmdemo1-tdd", "ContainerAppsEnvironment", nonprod, "southcentralus", ["tdd", "uat"]),
+                new("cae-cmdemo1-staging", "ContainerAppsEnvironment", prod, "southcentralus", ["staging"]),
                 new("cae-cmdemo1-prod-ekdi", "ContainerAppsEnvironment", prod, "southcentralus", ["prod"]),
-                new("swa-centralus", "StaticWebAppsEdge", $"{nonprod},{prod}", "centralus", ["tdd", "uat", "prod"]),
+                new("swa-centralus", "StaticWebAppsEdge", $"{nonprod},{prod}", "centralus", ["tdd", "uat", "staging", "prod"]),
                 new("cae-cmdemo1-twin", "ContainerAppsEnvironment (Platform Twin)", nonprod, "southcentralus", ["platform-twin"])
             ],
             RepositoryPipelines = new(StringComparer.OrdinalIgnoreCase)
@@ -415,6 +421,8 @@ public sealed class PlatformDefinition
                 new("twin", ["twin"], []),
                 new("tdd", ["-tdd", "cmdemo1tdd"], []),
                 new("uat", ["-uat", "cmdemo1uat"], []),
+                // Before prod: staging's resources are in the prod group, which the prod rule matches.
+                new("staging", ["-staging", "cmdemo1staging"], []),
                 new("prod", ["-prod", "cmdemo1prod"], [prod]),
                 new("pool", ["-pool", "cmdemo1pool"], [])
             ],

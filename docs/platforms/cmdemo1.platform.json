@@ -55,6 +55,7 @@
     "environmentNamesById": {
       "Environments-621": "tdd",
       "Environments-622": "uat",
+      "Environments-781": "staging",
       "Environments-623": "prod"
     }
   },
@@ -178,6 +179,17 @@
       "hasAcceptanceTests": true,
       "requiresRestorePoint": false,
       "isDeclaredOnly": true
+    },
+    {
+      "name": "staging",
+      "tier": "prod",
+      "hostingBoundary": "cae-cmdemo1-staging",
+      "resourceGroup": "rg-cmdemo1-prod",
+      "order": 5,
+      "autoDeploy": false,
+      "hasAcceptanceTests": false,
+      "requiresRestorePoint": true,
+      "isDeclaredOnly": true
     }
   ],
   "hostingBoundaries": [
@@ -189,6 +201,15 @@
       "hostedStages": [
         "tdd",
         "uat"
+      ]
+    },
+    {
+      "name": "cae-cmdemo1-staging",
+      "kind": "ContainerAppsEnvironment",
+      "resourceGroup": "rg-cmdemo1-prod",
+      "location": "southcentralus",
+      "hostedStages": [
+        "staging"
       ]
     },
     {
@@ -208,6 +229,7 @@
       "hostedStages": [
         "tdd",
         "uat",
+        "staging",
         "prod"
       ]
     },
@@ -284,6 +306,14 @@
       "nameContains": [
         "-uat",
         "cmdemo1uat"
+      ],
+      "resourceGroups": []
+    },
+    {
+      "stage": "staging",
+      "nameContains": [
+        "-staging",
+        "cmdemo1staging"
       ],
       "resourceGroups": []
     },
