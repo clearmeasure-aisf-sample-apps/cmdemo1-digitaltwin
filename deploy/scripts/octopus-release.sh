@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pushes one release candidate package to the space's built-in feed, creates the release, then follows it through
-# tdd -> uat -> prod on the cmdemo1 lifecycle (#77). tdd is an automatic phase; uat and prod are manual phases, so once
+# tdd -> uat -> staging -> prod on the cmdemo1 lifecycle (#77). tdd is an automatic phase; uat, staging and prod are manual phases, so once
 # the previous environment's deployment has succeeded this script deploys the release to the next one (the way the
 # other cmdemo1 projects are promoted from GitHub). Fails, and promotes no further, as soon as one deployment does not
 # succeed. PROMOTE=false only follows deployments the lifecycle or a person starts.
@@ -10,7 +10,7 @@ exec 3>&1  # the step's stdout, for workflow commands issued inside captured cal
 : "${OCTOPUS_URL:?}" "${VERSION:?}" "${PACKAGE_FILE:?}"
 SPACE="${SPACE:-Spaces-355}"
 PROJECT="${PROJECT:-cmdemo1-digitaltwin}"
-ENVIRONMENTS="${ENVIRONMENTS:-tdd uat prod}"
+ENVIRONMENTS="${ENVIRONMENTS:-tdd uat staging prod}"
 PROMOTE="${PROMOTE:-true}"
 B="${OCTOPUS_URL%/}"
 if [ -n "${OCTOPUS_ACCESS_TOKEN:-}" ]; then H="Authorization: Bearer ${OCTOPUS_ACCESS_TOKEN}"

@@ -29,9 +29,9 @@ variable "project_group_name" {
 }
 
 variable "environment_names" {
-  description = "Existing environments the twin's lifecycle promotes through, in order (looked up, never changed)."
+  description = "Environments the twin's lifecycle promotes through, in order (looked up, never changed). One the space does not have yet (staging before cmdemo1-system adds it) is skipped until it exists."
   type        = list(string)
-  default     = ["tdd", "uat", "prod"]
+  default     = ["tdd", "uat", "staging", "prod"]
 }
 
 variable "rollout_environment" {
@@ -41,7 +41,7 @@ variable "rollout_environment" {
 }
 
 variable "lifecycle_name" {
-  description = "Existing space lifecycle the twin is promoted on (looked up, never changed): tdd automatic, uat and prod manual. deploy/scripts/octopus-release.sh promotes each manual phase once the previous one succeeds."
+  description = "Existing space lifecycle the twin is promoted on (looked up, never changed): tdd automatic, uat, staging and prod manual. deploy/scripts/octopus-release.sh promotes each manual phase once the previous one succeeds."
   type        = string
   default     = "cmdemo1-lifecycle"
 }

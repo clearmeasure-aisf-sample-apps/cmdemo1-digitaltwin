@@ -1,4 +1,4 @@
-# Octopus runbook "Journal compaction" (ADR-068), Bash, for the run's environment (tdd, uat or prod):
+# Octopus runbook "Journal compaction" (ADR-068), Bash, for the run's environment (tdd, uat, staging or prod):
 #   1. journal retention one day per call until no backlog is left, then reorganize (deploy/scripts/journal-retention.sh)
 #   2. raw intake retention (deploy/scripts/raw-retention.sh)
 # Both scripts are embedded at apply time by deploy/octopus/terraform/runbook.tf (base64, so Octopus substitutes nothing

@@ -4,7 +4,7 @@
 # TWIN_WHAT_IF=true is the gate used before the rollout: the image must be in the registry and a Bicep what-if of the
 # release must delete nothing; nothing is deployed.
 # Used by GitHub Actions (ci-deploy.yml) and by the Octopus process in deploy/octopus/terraform.
-# TWIN_ENVIRONMENT (tdd | uat | prod, default prod) picks the twin instance (#77): tdd and uat get <app>-<env>, their own
+# TWIN_ENVIRONMENT (tdd | uat | staging | prod, default prod) picks the twin instance (#77): tdd, uat and staging get <app>-<env>, their own
 # Basic database and intake queue, and their own API key and webhook secret from Key Vault (twin-env-secrets.sh).
 # Expects an Azure CLI session (deploy/scripts/azure-login.sh). Secrets come from the environment only and are never echoed.
 set -euo pipefail
@@ -20,7 +20,7 @@ RG="${TWIN_RESOURCE_GROUP:-rg-${SLUG}-nonprod}"
 TWIN_ENVIRONMENT="${TWIN_ENVIRONMENT:-prod}"
 # Keep az warnings (e.g. the containerapp extension's "behavior altered" notice) off stderr; errors still show (#1384).
 export AZURE_CORE_ONLY_SHOW_ERRORS=true
-case "$TWIN_ENVIRONMENT" in tdd|uat|prod) ;; *) echo "TWIN_ENVIRONMENT must be tdd, uat or prod (was ${TWIN_ENVIRONMENT})" >&2; exit 1 ;; esac
+case "$TWIN_ENVIRONMENT" in tdd|uat|staging|prod) ;; *) echo "TWIN_ENVIRONMENT must be tdd, uat, staging or prod (was ${TWIN_ENVIRONMENT})" >&2; exit 1 ;; esac
 ENV_SUFFIX=""; [ "$TWIN_ENVIRONMENT" = "prod" ] || ENV_SUFFIX="-${TWIN_ENVIRONMENT}"
 APP="${TWIN_APP_NAME:-ca-${SLUG}-twin}${ENV_SUFFIX}"
 ACR_NAME="${ACR_NAME:-acrcmdemo1chu4gq}"
@@ -147,7 +147,7 @@ if [ -n "$NAME_SUFFIX" ]; then
   chmod 600 "$PARAMS_FILE"
 fi
 # The twin databases stay on Basic (decided Nov 22, 2026): the template only ever sets Basic 2 GB, and this script never
-# passes or keeps another tier. tdd and uat are always deployed Basic. If prod's database is off Basic (S0 since Nov 29),
+# passes or keeps another tier. tdd, uat and staging are always deployed Basic. If prod's database is off Basic (S0 since Nov 29),
 # the deploy leaves it untouched and says so: shrinking prod's tier is a decision for a person, not a release.
 DB_SUFFIX=""; [ "$TWIN_ENVIRONMENT" != "prod" ] && [ -n "$TWIN_ENVIRONMENT" ] && DB_SUFFIX="-${TWIN_ENVIRONMENT}"
 if [ -z "$DB_SUFFIX" ]; then
@@ -188,7 +188,7 @@ if [ "$WHAT_IF" = "true" ]; then
   echo "$CHANGES" | cut -f1 | sort | uniq -c
   echo "$CHANGES" | awk -F'\t' '$1 != "Ignore" && $1 != "NoChange" { print "  " $1 ": " $2 }' | sed -E 's#/subscriptions/[^/]+#/subscriptions/<sub>#'
   if echo "$CHANGES" | grep -q '^Delete'; then echo "What-if would delete resources; refusing to promote ${VERSION}" >&2; exit 1; fi
-  # A first tdd or uat release has no app yet; the what-if above shows it being created.
+  # A first tdd, uat or staging release has no app yet; the what-if above shows it being created.
   FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv 2>/dev/null || true)
   if [ -n "${TWIN_OUTPUT_FILE:-}" ] && [ -n "$FQDN" ]; then echo "https://${FQDN}" > "$TWIN_OUTPUT_FILE"; fi
   echo "Gate passed for ${VERSION}"
@@ -225,9 +225,9 @@ if [ "$READY_OK" != "true" ]; then
 fi
 echo "Revision ${LATEST} is ready and serving ${VERSION}"
 
-# ADR-055: a mirroring tdd or uat twin takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
+# ADR-055: a mirroring non-prod twin (tdd, uat, staging) takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
 # an Event Grid subscription on every resource group of the system), registered with its own webhook secret. The Octopus "Register hooks"
-# step does this for prod; tdd and uat do it here, so the Octopus process needs no change. Idempotent.
+# step does this for prod; the non-prod twins do it here, so the Octopus process needs no change. Idempotent.
 if [ "$TWIN_ENVIRONMENT" != "prod" ] && [ "${TWIN_MIRROR_ENVIRONMENT:-true}" != "false" ]; then
   echo "== Registering ${TWIN_ENVIRONMENT} twin hooks (mirrors all stages)"
   TWIN_URL="$TWIN_URL" TWIN_ENVIRONMENT="$TWIN_ENVIRONMENT" ENABLE_EVENT_GRID_DEPLOY="${ENABLE_EVENT_GRID_DEPLOY:-true}" \
