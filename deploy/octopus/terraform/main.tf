@@ -1,5 +1,5 @@
 # The twin's own Octopus project. It creates only the project, its variables and its process; environments, the project
-# group, the worker pool, the feeds and the shared cmdemo1 lifecycle (tdd -> uat -> prod) are existing space resources that
+# group, the worker pool, the feeds and the shared cmdemo1 lifecycle (tdd -> uat -> staging -> prod) are existing space resources that
 # are looked up and never changed. The twin's former own lifecycle is retired (see the removed block below).
 # Applied by .github/workflows/octopus-config.yml; see docs/octopus-apply.md.
 
@@ -34,13 +34,15 @@ data "octopusdeploy_feeds" "container" {
 }
 
 locals {
-  environment_ids  = [for name in var.environment_names : data.octopusdeploy_environments.stage[name].environments[0].id]
-  rollout_id       = data.octopusdeploy_environments.stage[var.rollout_environment].environments[0].id
-  lifecycle_id     = one([for l in data.octopusdeploy_lifecycles.shared.lifecycles : l.id if l.name == var.lifecycle_name])
-  project_group_id = one([for g in data.octopusdeploy_project_groups.twin.project_groups : g.id if g.name == var.project_group_name])
-  built_in_feed_id = data.octopusdeploy_feeds.built_in.feeds[0].id
-  worker_pool_id   = var.worker_pool_id != "" ? var.worker_pool_id : try(data.octopusdeploy_worker_pools.linux.worker_pools[0].id, null)
-  container_feed   = var.worker_container_feed_name == "" ? null : one([for f in data.octopusdeploy_feeds.container[0].feeds : f.id if f.name == var.worker_container_feed_name])
+  # An environment the space does not have yet is skipped (staging lands in cmdemo1-system after this list names it).
+  present_environments = [for name in var.environment_names : name if length(data.octopusdeploy_environments.stage[name].environments) > 0]
+  environment_ids      = [for name in local.present_environments : data.octopusdeploy_environments.stage[name].environments[0].id]
+  rollout_id           = data.octopusdeploy_environments.stage[var.rollout_environment].environments[0].id
+  lifecycle_id         = one([for l in data.octopusdeploy_lifecycles.shared.lifecycles : l.id if l.name == var.lifecycle_name])
+  project_group_id     = one([for g in data.octopusdeploy_project_groups.twin.project_groups : g.id if g.name == var.project_group_name])
+  built_in_feed_id     = data.octopusdeploy_feeds.built_in.feeds[0].id
+  worker_pool_id       = var.worker_pool_id != "" ? var.worker_pool_id : try(data.octopusdeploy_worker_pools.linux.worker_pools[0].id, null)
+  container_feed       = var.worker_container_feed_name == "" ? null : one([for f in data.octopusdeploy_feeds.container[0].feeds : f.id if f.name == var.worker_container_feed_name])
 }
 
 # The twin's former own lifecycle "cmdemo1-digitaltwin lifecycle" was retired outside this module (gone from Spaces-355 by

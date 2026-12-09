@@ -7,7 +7,7 @@ param webhookEndpointUrl string
 @description('Short name of the observed system (resource tag).')
 param systemSlug string = 'cmdemo1'
 
-@description('Event subscription name: twin-observer for the prod twin, twin-observer-<env> for the tdd and uat twins; every twin subscribes to both resource groups (ADR-055).')
+@description('Event subscription name: twin-observer for the prod twin, twin-observer-<env> for the non-prod twins (tdd, uat, staging); every twin subscribes to both resource groups (ADR-055).')
 param subscriptionName string = 'twin-observer'
 
 var rgName = resourceGroup().name

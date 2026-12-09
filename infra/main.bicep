@@ -98,10 +98,11 @@ param platformJson string = ''
 @description('The twin databases stay on Basic (5 DTU, 2 GB; decided Nov 22, 2026): this template only ever sets Basic. false leaves an existing database untouched (deploy-twin.sh passes it for prod while prod is off Basic, so a release neither keeps that tier by setting it nor shrinks it without a decision).')
 param manageSqlDatabaseTier bool = true
 
-@description('The twin\'s own environment (#77). prod is the live twin (names unchanged). tdd and uat test a release first: their own Container App, Basic database and intake queue, scale to zero, no archive, no polling or live webhooks.')
+@description('The twin\'s own environment (#77). prod is the live twin (names unchanged). tdd, uat and staging test a release first (the system lifecycle tdd -> uat -> staging -> prod): their own Container App, Basic database and intake queue, scale to zero, no archive, no polling or live webhooks.')
 @allowed([
   'tdd'
   'uat'
+  'staging'
   'prod'
 ])
 param environmentName string = 'prod'

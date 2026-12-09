@@ -12,13 +12,16 @@ locals {
     ),
     "__RAW_RETENTION_SH__", base64encode(file("${path.module}/../../scripts/raw-retention.sh"))
   )
-  # Sunday nights, Central time (Octopus follows daylight saving), 30 minutes apart so tdd proves a run before uat and
-  # prod; clear of cmdemo1-system's schedules (health report hourly at :36, restore test Sunday 04:36 CT).
-  journal_compaction_schedule = {
-    tdd  = "0 45 2 * * Sun"
-    uat  = "0 15 3 * * Sun"
-    prod = "0 45 3 * * Sun"
+  # Sunday nights, Central time (Octopus follows daylight saving), in lifecycle order so tdd proves a run before uat,
+  # staging and prod; clear of cmdemo1-system's schedules (health report hourly at :36, restore test Sunday 04:36 CT).
+  # Only environments the space has get a trigger (local.present_environments).
+  journal_compaction_schedule_all = {
+    tdd     = "0 45 2 * * Sun"
+    uat     = "0 15 3 * * Sun"
+    staging = "0 30 3 * * Sun"
+    prod    = "0 45 3 * * Sun"
   }
+  journal_compaction_schedule = { for name, cron in local.journal_compaction_schedule_all : name => cron if contains(local.present_environments, name) }
 }
 
 resource "octopusdeploy_runbook" "journal_compaction" {
