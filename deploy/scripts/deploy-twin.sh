@@ -170,9 +170,13 @@ if [ -z "$DB_SUFFIX" ]; then
   fi
 fi
 # TWIN_INTAKE_TRANSPORT=SqlServer is the fallback switch off Service Bus (the namespace stays); empty keeps the Bicep default.
-# ADR-055: each instance mirrors every environment of the watched systems live (default). TWIN_MIRROR_ENVIRONMENT=false goes
-# back to release-proving tdd and uat (no polling or webhooks).
-if [ "${TWIN_MIRROR_ENVIRONMENT:-true}" = "false" ]; then
+# Cost (Jeffrey, Dec 9 2026): tdd, uat and staging prove releases only and scale to zero (no polling or webhooks) unless
+# TWIN_MIRROR_ENVIRONMENT=true asks for live mirroring (ADR-055). prod always mirrors.
+TWIN_MIRROR_ENVIRONMENT="${TWIN_MIRROR_ENVIRONMENT:-false}"
+if [ "$TWIN_MIRROR_ENVIRONMENT" = "true" ]; then
+  jq '.parameters.mirrorEnvironment = { value: true }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
+  chmod 600 "$PARAMS_FILE"
+else
   jq '.parameters.mirrorEnvironment = { value: false }' "$PARAMS_FILE" > "${PARAMS_FILE}.tmp" && mv "${PARAMS_FILE}.tmp" "$PARAMS_FILE"
   chmod 600 "$PARAMS_FILE"
 fi
@@ -228,10 +232,15 @@ echo "Revision ${LATEST} is ready and serving ${VERSION}"
 # ADR-055: a mirroring non-prod twin (tdd, uat, staging) takes live webhooks of its own (GitHub repository hooks, an Octopus subscription and
 # an Event Grid subscription on every resource group of the system), registered with its own webhook secret. The Octopus "Register hooks"
 # step does this for prod; the non-prod twins do it here, so the Octopus process needs no change. Idempotent.
-if [ "$TWIN_ENVIRONMENT" != "prod" ] && [ "${TWIN_MIRROR_ENVIRONMENT:-true}" != "false" ]; then
+if [ "$TWIN_ENVIRONMENT" != "prod" ] && [ "$TWIN_MIRROR_ENVIRONMENT" = "true" ]; then
   echo "== Registering ${TWIN_ENVIRONMENT} twin hooks (mirrors all stages)"
   TWIN_URL="$TWIN_URL" TWIN_ENVIRONMENT="$TWIN_ENVIRONMENT" ENABLE_EVENT_GRID_DEPLOY="${ENABLE_EVENT_GRID_DEPLOY:-true}" \
     bash "$ROOT/scripts/register-hooks.sh"
+elif [ "$TWIN_ENVIRONMENT" != "prod" ]; then
+  # A release-proving twin takes no live calls, so it can scale to zero: remove hooks an earlier mirroring release made.
+  echo "== Removing ${TWIN_ENVIRONMENT} twin hooks (release-proving only, scales to zero)"
+  TWIN_URL="$TWIN_URL" TWIN_ENVIRONMENT="$TWIN_ENVIRONMENT" bash "$ROOT/scripts/unregister-hooks.sh" \
+    || echo "WARNING: could not remove every ${TWIN_ENVIRONMENT} twin hook; a remaining hook only wakes the app"
 fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "twin_url=${TWIN_URL}" >> "$GITHUB_OUTPUT"; fi
