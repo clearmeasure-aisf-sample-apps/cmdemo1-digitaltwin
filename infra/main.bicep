@@ -107,8 +107,8 @@ param manageSqlDatabaseTier bool = true
 ])
 param environmentName string = 'prod'
 
-@description('ADR-055: this instance mirrors live (polls, takes webhooks): every environment of every watched system, whatever stage the twin itself is deployed to. false: release-proving only in tdd and uat (no polling or webhooks).')
-param mirrorEnvironment bool = true
+@description('ADR-055: this instance mirrors live (polls, takes webhooks): every environment of every watched system, whatever stage the twin itself is deployed to. false (default since the cost decision of Dec 9 2026): release-proving only in tdd, uat and staging (no polling or webhooks, scales to zero); prod always keeps one replica.')
+param mirrorEnvironment bool = false
 
 var compactSlug = replace(toLower(systemSlug), '-', '')
 @description('Suffix of the globally named resources (Key Vault, SQL server, storage). Empty: derived from the resource group. deploy-twin.sh passes the existing one, so the names stay the same after an in-place move to another resource group (#74).')
@@ -150,6 +150,10 @@ resource logWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
       name: 'PerGB2018'
     }
     retentionInDays: 30
+    // Cost (Jeffrey, Dec 9 2026): at most 1 GB a day is ingested; above it the day's logs are dropped until midnight UTC.
+    workspaceCapping: {
+      dailyQuotaGb: 1
+    }
   }
 }
 
@@ -369,7 +373,16 @@ var intakeEnv = serviceBusUsesKey
 // twin itself runs in (reported by /health as deployStage). Without live mirroring, tdd and uat only prove a release:
 // no polling, no follow-up refreshes, no live webhooks. Mirroring tdd and uat poll GitHub less often than prod, because
 // the three instances share one GitHub token and its hourly quota (webhooks carry the news; polls are the backstop).
-var environmentEnv = concat([
+// Cost (Jeffrey, Dec 9 2026): console logs at Warning (errors and warnings kept; EF Core SQL text and HttpClient
+// request lines at Information were most of log-cmdemo1-twin's ingestion), and the health probe of the watched apps
+// once an hour, so the apps it probes can scale to zero between reads.
+var loggingEnv = [
+  { name: 'Logging__LogLevel__Default', value: 'Warning' }
+  { name: 'Logging__LogLevel__Microsoft.Hosting.Lifetime', value: 'Information' }
+  { name: 'Twin__ProbeIntervalSeconds', value: '3600' }
+]
+
+var environmentEnv = concat(loggingEnv, [
   { name: 'Twin__EnvironmentName', value: environmentName }
 ], isProd ? [] : mirrorEnvironment ? [
   { name: 'Twin__GitHubPollSeconds', value: '1800' }
