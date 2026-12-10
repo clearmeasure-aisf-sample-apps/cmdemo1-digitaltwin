@@ -401,7 +401,8 @@ resource twinApp 'Microsoft.App/containerApps@2025-01-01' = {
     sqlDatabase
     allowAzureServices
     archiveContainer
-    archiveContainerEnvironment
+    // archiveContainerEnvironment is not listed: with mirrorEnvironment false (tdd, uat, staging since ADR-070) it is not
+    // deployed, and ARM refuses a dependsOn on it ("not defined in the template"). The app only needs its connection string.
   ]
   identity: intakeOnServiceBus && serviceBusAuth == 'ManagedIdentity'
     ? {
