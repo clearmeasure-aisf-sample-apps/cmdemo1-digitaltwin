@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Octopus package for one release candidate: cmdemo1-digitaltwin.<VERSION>.zip
-# (compiled ARM template, Bicep sources, deploy/verify scripts, hook registration, release.json).
+# (compiled ARM template, Bicep sources, deploy/verify scripts, hook registration and removal, release.json).
 set -euo pipefail
 : "${VERSION:?VERSION is required}"
 : "${IMAGE:?IMAGE is required}"
@@ -12,7 +12,7 @@ rm -rf "$STAGE" && mkdir -p "$STAGE/infra" "$STAGE/deploy/scripts" "$STAGE/scrip
 cp "$ROOT"/infra/*.bicep "$STAGE/infra/"
 az bicep build --file "$ROOT/infra/main.bicep" --outfile "$STAGE/infra/main.json"
 cp "$ROOT"/deploy/scripts/*.sh "$STAGE/deploy/scripts/"
-cp "$ROOT/scripts/register-hooks.sh" "$STAGE/scripts/"
+cp "$ROOT/scripts/register-hooks.sh" "$ROOT/scripts/unregister-hooks.sh" "$STAGE/scripts/"
 cp "$ROOT"/docs/platforms/*.platform.json "$STAGE/docs/platforms/"
 chmod +x "$STAGE"/deploy/scripts/*.sh "$STAGE"/scripts/*.sh
 jq -n --arg id "$PACKAGE_ID" --arg v "$VERSION" --arg img "$IMAGE" --arg sha "${COMMIT_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}" \
