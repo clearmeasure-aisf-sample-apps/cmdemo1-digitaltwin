@@ -56,7 +56,7 @@ jobs:
       RG: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
       SLUG: ${{ vars.TWIN_SYSTEM_SLUG || 'cmdemo1' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Azure login
         env:

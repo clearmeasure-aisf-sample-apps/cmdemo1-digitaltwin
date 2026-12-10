@@ -57,7 +57,7 @@ jobs:
           echo "ci: ${CI_RESULT}"
           test "${CI_RESULT}" = "success"
 
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
       # Reports, never gates (#83): the numbers the twin shows for this build's steps, read from std-ci's test results
       # (trx and Cobertura). Compile warnings need no report: G1 builds with warnings as errors, so a green ci has none.
@@ -115,7 +115,7 @@ jobs:
       version: ${{ steps.rc.outputs.version }}
       image: ${{ steps.rc.outputs.image }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
       # Pipeline standard step 9: the image is pushed as id-cmdemo1-acr-push through GitHub OIDC (federated credential
       # github-release-twin, subject <repo>:environment:release), like the other cmdemo1 apps: no client secret and no
@@ -177,7 +177,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
       - name: Octopus login (OIDC)
         uses: OctopusDeploy/login@v2
@@ -217,7 +217,7 @@ jobs:
       && (vars.TWIN_DEPLOY_VIA_OCTOPUS == 'false' || contains(vars.TWIN_OCTOPUS_ENVIRONMENTS || 'tdd', 'prod'))
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
       - name: Azure login
         env:
