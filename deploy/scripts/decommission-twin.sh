@@ -68,10 +68,13 @@ remove_hooks() {
   done
 
   echo "=== GitHub repository hooks on ${app_host}"
-  repos=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=1" | jq -r '.[] | select(.archived | not) | .name')
-  repos="$repos $(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=2" | jq -r '.[] | select(.archived | not) | .name')"
+  repos=""
+  for page in $(seq 1 20); do
+    chunk=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=${page}" | jq -r '.[] | select(.archived | not) | .name')
+    [ -z "$chunk" ] && break
+    repos="$repos $chunk"
+  done
   echo "  repositories read: $(echo $repos | wc -w), of ${SLUG}: $(echo $repos | tr ' ' '\n' | grep -c "^${SLUG}-" || true)"
   for repo in $repos; do
     case "$repo" in "${SLUG}"-*) ;; *) continue ;; esac
