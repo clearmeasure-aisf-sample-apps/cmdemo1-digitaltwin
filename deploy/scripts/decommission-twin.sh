@@ -71,9 +71,9 @@ remove_hooks() {
   repos=""
   for page in $(seq 1 20); do
     chunk=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-        "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=${page}" | jq -r '.[] | select(.archived | not) | .name')
+        "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=${page}" | jq -r '.[] | .name + " " + (.archived | tostring)')
     [ -z "$chunk" ] && break
-    repos="$repos $chunk"
+    repos="$repos $(echo "$chunk" | awk '$2 == "false" {print $1}')"
   done
   echo "  repositories read: $(echo $repos | wc -w), of ${SLUG}: $(echo $repos | tr ' ' '\n' | grep -c "^${SLUG}-" || true)"
   for repo in $repos; do
