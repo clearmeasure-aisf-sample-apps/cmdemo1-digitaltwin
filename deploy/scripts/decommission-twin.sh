@@ -69,14 +69,19 @@ remove_hooks() {
 
   echo "=== GitHub repository hooks on ${app_host}"
   repos=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all" | jq -r '.[] | select(.archived | not) | .name')
+      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=1" | jq -r '.[] | select(.archived | not) | .name')
+  repos="$repos $(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/orgs/${GITHUB_ORG}/repos?per_page=100&type=all&page=2" | jq -r '.[] | select(.archived | not) | .name')"
   for repo in $repos; do
-    ids=$(curl -fsSL -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-        "https://api.github.com/repos/${GITHUB_ORG}/${repo}/hooks?per_page=100" 2>/dev/null \
-      | jq -r --arg host "$app_host" '.[]? | select((.config.url // "") | test("^https://" + $host + "\\.[^/]+/hooks/github$")) | .id' || true)
+    case "$repo" in "${SLUG}"-*) ;; *) continue ;; esac
+    code=$(curl -sS -o /tmp/hooks.json -w '%{http_code}' -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/${GITHUB_ORG}/${repo}/hooks?per_page=100" || echo 000)
+    if [ "$code" != "200" ]; then echo "  ${repo}: cannot list hooks (HTTP ${code}: $(jq -r '.message // empty' /tmp/hooks.json 2>/dev/null))"; continue; fi
+    ids=$(jq -r --arg host "$app_host" '.[]? | select((.config.url // "") | test("^https://" + $host + "\\.[^/]+/hooks/github$")) | .id' /tmp/hooks.json)
     for id in $ids; do
-      curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
-        "https://api.github.com/repos/${GITHUB_ORG}/${repo}/hooks/${id}" && echo "  ${repo}: deleted hook ${id}"
+      code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer ${GH_PAT}" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/${GITHUB_ORG}/${repo}/hooks/${id}" || echo 000)
+      if [ "$code" = "204" ]; then echo "  ${repo}: deleted hook ${id}"; else echo "  ${repo}: hook ${id} not deleted (HTTP ${code})"; fi
     done
   done
 }
