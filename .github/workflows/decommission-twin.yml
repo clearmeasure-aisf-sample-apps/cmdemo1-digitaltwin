@@ -1,0 +1,62 @@
+name: Decommission twin
+
+# The digital twin is deprecated (Jeffrey Palermo, Dec 9 2026: "Deprecate twin application. Remove from all environments").
+# Run on demand with workflow_dispatch: it removes each instance (hooks, container app, database) in the order tdd, uat,
+# staging, prod, then what they shared. Idempotent. See deploy/scripts/decommission-twin.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type decommission to proceed
+        type: string
+        required: true
+      scope:
+        description: Which part
+        type: choice
+        options: [all, tdd, uat, staging, prod, shared]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decommission-twin
+  cancel-in-progress: false
+
+jobs:
+  decommission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Confirmed
+        run: test "${{ inputs.confirm }}" = "decommission"
+
+      - uses: actions/checkout@v7.0.1
+
+      - name: Azure login
+        env:
+          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          bash deploy/scripts/azure-login.sh
+          az extension add --name containerapp --upgrade --only-show-errors --output none
+
+      - name: Remove the twin
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          TWIN_SYSTEM_SLUG: ${{ vars.TWIN_SYSTEM_SLUG || 'cmdemo1' }}
+          TWIN_RESOURCE_GROUP: ${{ vars.TWIN_RESOURCE_GROUP || 'rg-cmdemo1-nonprod' }}
+          TWIN_OCTOPUS_SPACE: ${{ vars.TWIN_OCTOPUS_SPACE || 'Spaces-355' }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          if [ "$SCOPE" = "all" ]; then parts="tdd uat staging prod shared"; else parts="$SCOPE"; fi
+          for part in $parts; do
+            echo "::group::${part}"
+            bash deploy/scripts/decommission-twin.sh "$part"
+            echo "::endgroup::"
+          done

@@ -1,3 +1,5 @@
+> **Deprecated (Dec 9 2026).** The digital twin is retired and removed from every environment (tdd, uat, staging, prod). It builds no releases any more. `.github/workflows/decommission-twin.yml` removes its Azure resources, hooks and subscriptions; see `deploy/scripts/decommission-twin.sh`.
+
 # cmdemo1-digitaltwin
 
 Platform-level DevOps Digital Twin of the `cmdemo1` environment (`clearmeasure-aisf-sample-apps`), built on **.NET 11**, ASP.NET Core Minimal APIs, EF Core (Azure SQL), **Wolverine** (durable intake queue with transactional outbox), SignalR / Server-Sent Events, and the official **Model Context Protocol (MCP)** C# SDK.

@@ -101,9 +101,11 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
 
+  # The twin is deprecated (Jeffrey Palermo, Dec 9 2026): no release candidate is built any more, so no Octopus release
+  # and no deployment follows. octopus-release and deploy need this job and are skipped with it.
   release-candidate:
     needs: build-and-test
-    if: github.event_name != 'pull_request' && needs.build-and-test.result == 'success'
+    if: false
     runs-on: ubuntu-24.04
     environment: release
     permissions:
