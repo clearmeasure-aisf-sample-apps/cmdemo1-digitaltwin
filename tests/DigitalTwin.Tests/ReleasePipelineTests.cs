@@ -68,6 +68,16 @@ public sealed partial class ReleasePipelineTests
     }
 
     [Fact]
+    public void TheFirstUseSecretMessageGoesToStdoutNotStderr()
+    {
+        // Octopus logs a script's stderr at Error level, which ends the step SuccessWithWarning and makes the promoter
+        // hold the release as "Deployment or health failed" (digitaltwin 1.0.360, staging, Dec 9 2026).
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "scripts", "twin-env-secrets.sh"));
+        var line = script.Split('\n').Single(l => l.Contains("Generated Key Vault secret", StringComparison.Ordinal));
+        Assert.DoesNotContain(">&2", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheGitHubDeployAndTheOctopusStepsRunTheSameScripts()
     {
         var workflow = File.ReadAllText(Path.Combine(RepoRoot(), ".github", "workflows", "ci-deploy.yml"));

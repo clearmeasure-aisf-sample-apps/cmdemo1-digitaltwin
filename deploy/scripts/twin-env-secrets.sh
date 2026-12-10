@@ -17,7 +17,7 @@ if [ "$TWIN_ENVIRONMENT" != "prod" ]; then
       local file; file=$(mktemp); chmod 600 "$file"; printf '%s' "$value" > "$file"
       az keyvault secret set --vault-name "$_twin_kv" --name "$name" --file "$file" --output none
       rm -f "$file"
-      echo "Generated Key Vault secret ${name} in ${_twin_kv}" >&2
+      echo "Generated Key Vault secret ${name} in ${_twin_kv}"
     fi
     if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::${value}"; fi
     printf -v "$var" '%s' "$value"
